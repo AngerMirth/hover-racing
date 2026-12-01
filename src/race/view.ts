@@ -53,6 +53,13 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     for (const lat of [a, b]) scene.add(ribbon(t, j.s, j.s + j.length, 1, 1, (s, i) => [lat, i ? groundHeight(t, Math.min(s, j.s + j.length - 0.001), lat) + 0.03 : 0], 9, std({ color: '#2b303a' })));
   }
 
+  // broken surface: dark, pitted and shaped to match the bumps the cars feel
+  const brokenTex = repeat(canvas(256, 256, (c) => { c.fillStyle = '#3b3633'; c.fillRect(0, 0, 256, 256); for (let i = 0; i < 700; i++) { c.fillStyle = r() > 0.5 ? '#2a2623' : '#4c4540'; c.fillRect(r() * 256, r() * 256, 4 + r() * 10, 3 + r() * 6); } c.fillStyle = '#d89a18'; for (let y = 0; y < 256; y += 64) c.fillRect(0, y, 256, 10); }));
+  for (const z of t.rough) {
+    const a = Math.max(-t.half, z.latMin), b = Math.min(t.half, z.latMax);
+    scene.add(ribbon(t, z.s, z.s + z.length, 8, 1, (s, i) => { const lat = b - (i / 8) * (b - a); return [lat, groundHeight(t, s, lat) + 0.035]; }, 8, std({ map: brokenTex, roughness: 0.95 })));
+  }
+
   const ads = ['OKKA', 'HALVERSEN', 'VANTA CELL', 'MERIDIAN', 'NOVA TEU'];
   const wallTex = repeat(canvas(2048, 64, (c) => { const cols = ['#b8402c', '#e9e6dc', '#244a58', '#d89a18', '#1b1e26']; ads.forEach((a, i) => { c.fillStyle = cols[i]; c.fillRect(i * 410, 0, 410, 64); c.fillStyle = i === 1 || i === 3 ? '#14171d' : '#f4efe2'; c.font = `italic 700 40px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(a, i * 410 + 205, 34, 370); c.fillStyle = '#12151b'; c.fillRect(i * 410, 0, 8, 64); }); }));
   for (const side of [1, -1]) {
@@ -83,11 +90,18 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     o.position.set(p.x + p.tz * lat, 2.5, p.z - p.tx * lat); o.rotation.y = Math.atan2(-p.tx, -p.tz) + (left ? -0.5 : 0.5); scene.add(o); last = p.s;
   }
 
+  const gantries: { s: number; top: THREE.Group }[] = [];
+  const warn = new THREE.MeshBasicMaterial({ map: board('ROUGH SURFACE', '#d89a18', '#14171d', 512, 96), side: THREE.DoubleSide });
+  for (const z of t.rough) for (const side of [1, -1]) {
+    const a = sampleAt(t, z.s - 12), lat = side * (t.half + 1.1), o = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 0.9), warn);
+    o.position.set(a.x + a.tz * lat, 1.5, a.z - a.tx * lat); o.rotation.y = Math.atan2(-a.tx, -a.tz) + side * 0.35; scene.add(o);
+  }
   const gantry = (s: number, text: string, start = false) => {
     const a = sampleAt(t, s), g = new THREE.Group(); g.position.set(a.x, 0, a.z); g.rotation.y = Math.atan2(a.tx, a.tz);
     for (const x of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.8, 9, 0.8), std({ color: '#d89a18' })); p.position.set(x * (t.half + 1.2), 4.5, 0); g.add(p); }
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(t.half * 2 + 3.4, 2.2, 0.7), std({ color: '#1b1e26' })); beam.position.y = 8; g.add(beam);
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(t.half * 1.7, 1.8), new THREE.MeshBasicMaterial({ map: board(text, start ? '#b8402c' : '#12303a', '#f4efe2', 1024, 108) })); sign.position.set(0, 8, -0.37); sign.rotation.y = Math.PI; g.add(sign); scene.add(g);
+    const top = new THREE.Group(); g.add(top); gantries.push({ s, top });
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(t.half * 2 + 3.4, 2.2, 0.7), std({ color: '#1b1e26' })); beam.position.y = 8; top.add(beam);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(t.half * 1.7, 1.8), new THREE.MeshBasicMaterial({ map: board(text, start ? '#b8402c' : '#12303a', '#f4efe2', 1024, 108) })); sign.position.set(0, 8, -0.37); sign.rotation.y = Math.PI; top.add(sign); scene.add(g);
   };
   gantry(2, 'PROVING LOOP  ·  START', true);
   [0.24, 0.47, 0.7].forEach((f, i) => gantry(t.length * f, ads[i]));
@@ -116,8 +130,24 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const sparks = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#ffc457', size: 0.22, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }));
   sparks.frustumCulled = false; scene.add(sparks);
   let next = 0;
+  // speed streaks: loose specks in the air that stay put while the car passes, so they stretch into lines at speed
+  const SN = 70, sp = new Float32Array(SN * 6), sx = Array.from({ length: SN }, () => ({ x: 0, y: -50, z: 0 }));
+  const stg = new THREE.BufferGeometry(); stg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+  const streakMat = new THREE.LineBasicMaterial({ color: '#d6e8ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const streaks = new THREE.LineSegments(stg, streakMat); streaks.frustumCulled = false; scene.add(streaks);
   return {
-    scene, key,
+    scene, key, gantries,
+    /** Call each frame with the car's position and velocity; amount is 0..1. */
+    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number) {
+      streakMat.opacity = amount * 0.5; streaks.visible = amount > 0.01; if (!streaks.visible) return;
+      const sp2 = Math.hypot(vx, vz) || 1, dx = vx / sp2, dz = vz / sp2, len = 0.05 * sp2 * (0.4 + amount);
+      for (let i = 0; i < SN; i++) {
+        const q = sx[i], ahead = (q.x - x) * dx + (q.z - z) * dz;
+        if (q.y < -40 || ahead < -18 || ahead > 70) { const f = 10 + Math.random() * 55, side = (Math.random() - 0.5) * 30; q.x = x + dx * f - dz * side; q.z = z + dz * f + dx * side; q.y = y + 0.3 + Math.random() * 7; }
+        sp.set([q.x, q.y, q.z, q.x - dx * len, q.y, q.z - dz * len], i * 6);
+      }
+      stg.attributes.position.needsUpdate = true;
+    },
     burst(x: number, y: number, z: number, vx: number, vz: number, n: number) { for (let i = 0; i < n; i++) { const k = next++ % MAX; p.set([x, y, z], k * 3); v[k] = { x: vx * 0.6 + (Math.random() - 0.5) * 14, y: Math.random() * 7, z: vz * 0.6 + (Math.random() - 0.5) * 14, life: 0.3 + Math.random() * 0.4 }; } },
     tick(dt: number) { for (let k = 0; k < MAX; k++) { const s = v[k]; if (s.life <= 0) continue; s.life -= dt; s.y -= 20 * dt; p[k * 3] += s.x * dt; p[k * 3 + 1] = s.life > 0 ? Math.max(0.05, p[k * 3 + 1] + s.y * dt) : -99; p[k * 3 + 2] += s.z * dt; } sg.attributes.position.needsUpdate = true; },
     dispose() { scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); (scene.background as THREE.Texture).dispose(); },

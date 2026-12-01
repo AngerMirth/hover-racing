@@ -46,6 +46,9 @@ dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-tran
 .seg { display:flex; gap:2px; text-shadow:none; } .seg button[aria-pressed=true] { background:var(--cool); border-color:var(--cool); color:#071416; }
 #ridebar span { display:inline-block; padding:1px 7px; border:1px solid var(--line); margin-left:3px; background:rgba(16,20,27,.7); } #ridebar span.on { background:var(--accent); color:#17110a; text-shadow:none; }
 .meter { width:200px; height:9px; margin:6px 0 0 auto; background:rgba(16,20,27,.75); border:1px solid var(--line); } .meter i { display:block; height:100%; background:var(--cool); } .meter i.low { background:#ff6a3d; }
+#vignette { position:absolute; inset:0; pointer-events:none; opacity:0; background:radial-gradient(ellipse at 50% 55%, transparent 52%, rgba(4,6,12,.62) 100%); }
+#ridebar span.pend { animation:blink .35s steps(2) infinite; } @keyframes blink { 50% { background:var(--accent); color:#17110a; } }
+#fpsline { font-size:13px; color:var(--dim); }
 #banner { position:absolute; top:24%; left:0; right:0; text-align:center; font:italic 700 46px var(--display); text-shadow:0 3px 10px #000; pointer-events:none; }
 #results { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); background:rgba(16,20,27,.94); border:1px solid var(--line); padding:20px 26px; width:min(360px,86vw); box-sizing:border-box; } #results strong { font:italic 700 26px var(--display); }
 @media (max-width:700px) { .bl { display:none; } .tr { top:76px; } .tr button { padding:5px 8px; font-size:12px; } }
@@ -98,7 +101,8 @@ dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-tran
   <p id="carline"></p>
   <div class="row"><button id="go-you" class="primary">Drive it yourself</button><button id="go-ai">Watch the AI drive</button></div>
   <p class="note"><kbd>W</kbd> thrust, <kbd>S</kbd> brake then reverse, <kbd>A</kbd> <kbd>D</kbd> steer, <kbd>Space</kbd> ride height, <kbd>P</kbd> pause. Use the mouse to hand over to the AI at any moment.</p>
-  <p class="note"><b>Ride height:</b> low corners hardest but slams into the ground off ramps. High lands softly and slides more in bends.</p>
+  <p class="note"><b>Ride height</b> (changes wait half a second, then the emitters travel, so decide early): <b>low</b> turns in sharply and accelerates and brakes hardest, but the rear can step out if you hold full steering with the power on, bumps slow you and ramps slam you. <b>Mid</b> is the balance. <b>High</b> is very stable and soaks up bumps and landings, but steers late and floaty and is slower to accelerate and brake. Rough sections are marked on the map and by yellow boards.</p>
+  <p class="note"><b>Camera:</b> follows behind and swings slightly into corners. Mouse wheel zooms; the View button switches 30°, 40° and 50°.</p>
 </section>
 <section id="saves" hidden>
   <h2>Controls</h2>
@@ -112,14 +116,16 @@ dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-tran
 </div>
 <div id="race" hidden>
   <div id="racecanvas"></div>
-  <div class="hud tl"><div id="lapline"></div><div id="times"></div></div>
+  <div class="hud tl"><div id="lapline"></div><div id="times"></div><div id="fpsline" hidden></div></div>
   <div class="hud tr">
     <div class="seg" role="group" aria-label="Who is driving"><button id="who-you">You</button><button id="who-ai">AI driver</button></div>
     <div class="seg" id="approaches" role="group" aria-label="AI approach"><button data-a="aggressive">Aggressive</button><button data-a="balanced">Balanced</button><button data-a="defensive">Defensive</button></div>
+    <div class="seg"><button id="view">View 40°</button><button id="fps">FPS</button></div>
     <div class="seg"><button id="mute">Sound on</button><button id="racepause">Pause (P)</button></div>
   </div>
   <div class="hud bl"><canvas id="minimap" width="180" height="180" aria-label="Track map"></canvas></div>
-  <div class="hud br"><div><b id="speed">0</b> km/h</div><div id="ridebar">Ride <span data-r="low">Low</span><span data-r="medium">Mid</span><span data-r="high">High</span></div><div class="meter" title="Landing cushion left"><i id="cushion"></i></div><small>landing cushion</small></div>
+  <div class="hud br"><div><b id="speed">0</b> km/h</div><div id="ridebar">Ride <span data-r="low">Low</span><span data-r="medium">Mid</span><span data-r="high">High</span></div><div class="meter" title="Landing cushion left"><i id="cushion"></i></div><small>landing cushion</small><div class="meter" title="Rear grip being used"><i id="slide"></i></div><small>rear grip</small></div>
+  <div id="vignette"></div>
   <div id="banner" aria-live="polite"></div>
   <div id="results" hidden><strong>Run complete</strong><ul id="laps"></ul><p id="total"></p><div class="row"><button id="again" class="primary">Run again</button><button id="leave">Leave the track</button></div></div>
 </div>
