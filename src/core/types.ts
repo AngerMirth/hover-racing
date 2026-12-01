@@ -1,0 +1,70 @@
+// Career-first data contracts. Racing code receives a RaceEntry and returns a RaceReport;
+// it never reads or writes career state directly.
+
+export type Mount = 'stacked' | 'central' | 'spaced';
+export type ChassisId = 'needle' | 'maul' | 'warden';
+export type EngineId = 'cyclone' | 'lance';
+export type ControlId = 'blade' | 'delta' | 'plank';
+export type Finish = 'feeder' | 'league1';
+export type RideHeight = 'low' | 'medium' | 'high';
+export type PanelClass = 'full' | 'slim' | 'none';
+
+export interface Aero {
+  frontWing: boolean; canards: boolean; fenders: boolean;
+  rearWing: boolean; winglets: boolean; diffuser: boolean;
+}
+
+export interface CarBuild {
+  chassis: ChassisId;
+  mount: Mount;
+  engines: [EngineId, EngineId]; // chosen independently
+  emitters: 4 | 5 | 6 | 7 | 8;   // one model for all emitters
+  control: ControlId;            // always a matched pair
+  aero: Aero;
+  finish: Finish;
+  livery: string;
+  number: number;
+}
+
+// Four separate things that must never be merged:
+/** What a part can do right now (can drop during a race, restored by servicing). */
+export type PerformanceState = number; // 0..1
+/** Service life / health. Routine wear here never reduces performance. */
+export type MaintenanceState = number; // 0..1
+/** Equipment: shapes how commands reach the car (applies to manual and AI driving). */
+export interface DriverAssistSpec { response: number; precision: number; stability: number }
+/** Race Control catch-up aid. 1 = none. 1.25 is a ceiling, never an automatic bonus. */
+export interface CatchUpAssist { multiplier: number }
+export const CATCH_UP_CEILING = 1.25;
+
+export type Approach = 'aggressive' | 'balanced' | 'defensive';
+/** Public-facing character that drifts to reflect how the player has been driving. */
+export interface DriverPersona { aggression: number; discipline: number }
+export interface DriverProfile {
+  id: string; name: string; pace: number; consistency: number; racecraft: number;
+  persona: DriverPersona;
+}
+
+export interface CarEntry { teamId: string; driverId: string; build: CarBuild }
+export interface Team { id: string; name: string; entries: CarEntry[] } // player: exactly 1; rivals: 1 or 2
+
+export interface RaceFormat { kind: 'sprint' | 'endurance'; laps: number; trackId: string }
+export interface RaceEntry { format: RaceFormat; cars: CarEntry[]; drivers: DriverProfile[]; seed: number }
+export interface RaceEvent { time: number; kind: string; cars: string[]; detail?: string }
+export interface RaceReport { order: string[]; events: RaceEvent[] }
+
+export interface CareerState {
+  league: 'feeder' | 'league3' | 'league2' | 'league1';
+  season: number;
+  team: Team;
+  driver: DriverProfile;
+  memories: RaceEvent[];
+}
+
+/** Saved only outside races. There is deliberately no race state in here. */
+export interface SaveGame {
+  version: 1;
+  savedAt: number;
+  career: CareerState;
+  settings: { rideHeight: RideHeight };
+}

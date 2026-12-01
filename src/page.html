@@ -1,0 +1,92 @@
+<title>Hover Racing</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Chakra+Petch:ital,wght@0,600;0,700;1,700&display=swap">
+<style>
+/* Layout: game bar; car viewport with parts bench beside it; workshop is a 16:9 composed scene. One deliberate dark look. */
+:root { --bg:#10141b; --panel:#1a202a; --line:#303949; --fg:#e9edf3; --dim:#9aa6b8; --accent:#ffb21e; --cool:#4fe0e6; --display:'Chakra Petch','Arial Narrow',sans-serif; --body:Barlow,system-ui,sans-serif; color-scheme:dark; }
+body { background:var(--bg); color:var(--fg); font:15px/1.45 var(--body); }
+.wrap { max-width:1500px; margin:0 auto; padding-block:12px 28px; padding-left:max(16px,env(safe-area-inset-left,0px)); padding-right:max(16px,env(safe-area-inset-right,0px)); }
+header { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; border-bottom:2px solid var(--line); padding-bottom:10px; margin-bottom:14px; }
+h1 { font:italic 700 24px var(--display); margin:0; letter-spacing:.04em; text-transform:uppercase; } h1 em { color:var(--accent); }
+h2 { font:700 13px var(--display); text-transform:uppercase; letter-spacing:.12em; color:var(--dim); margin:16px 0 8px; }
+nav { display:flex; gap:4px; flex-wrap:wrap; } .grow { flex:1; }
+button,select,textarea { font:600 14px var(--body); color:var(--fg); background:var(--panel); border:1px solid var(--line); border-radius:3px; }
+button { padding:7px 13px; cursor:pointer; } button:hover { border-color:var(--accent); }
+:focus-visible { outline:2px solid var(--cool); outline-offset:2px; }
+nav button[aria-selected=true], #presets button[aria-pressed=true], #moods button[aria-pressed=true], .primary { background:var(--accent); border-color:var(--accent); color:#17110a; }
+#savestate { color:var(--dim); font-size:13px; }
+#hangar { display:grid; grid-template-columns:minmax(0,1fr) 330px; gap:16px; }
+#viewport { position:relative; height:min(66vh,640px); min-height:340px; background:radial-gradient(120% 90% at 50% 15%,#34405a 0%,#171c27 55%,#0d1016 100%); border:1px solid var(--line); overflow:hidden; }
+canvas { display:block; width:100%; height:100%; touch-action:none; }
+#angles { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+#keys { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; margin-top:12px; color:var(--dim); }
+kbd { display:inline-block; min-width:26px; text-align:center; font:700 12px var(--display); border:1px solid var(--line); border-bottom-width:3px; border-radius:3px; padding:3px 6px; color:var(--fg); }
+kbd.on { background:var(--cool); border-color:var(--cool); color:#071416; }
+#ride { color:var(--accent); font:700 15px var(--display); text-transform:uppercase; }
+aside { min-width:0; } aside h2:first-child { margin-top:0; }
+#presets { display:grid; gap:6px; } #presets button { text-align:left; display:grid; } #presets b { font:700 15px var(--display); } #presets span { font-weight:400; font-size:12.5px; opacity:.8; }
+#parts { display:grid; grid-template-columns:1fr 1fr; gap:8px; } #parts label { display:grid; gap:3px; font-size:12px; color:var(--dim); min-width:0; } select { padding:6px; width:100%; min-width:0; }
+#aero { display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; font-size:13px; } label input { margin:0 6px 0 0; accent-color:var(--accent); }
+dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-transform:uppercase; letter-spacing:.08em; margin-top:8px; } dd { margin:0; }
+#shop { position:relative; aspect-ratio:16/9; max-width:100%; overflow:hidden; border:1px solid var(--line); }
+#shop > * { position:absolute; inset:0; width:100%; height:100%; }
+#moods { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
+#saves { max-width:640px; } textarea { width:100%; box-sizing:border-box; min-height:130px; padding:8px; font:12px ui-monospace,monospace; }
+.row { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
+#pause { position:fixed; inset:0; background:rgba(6,8,12,.82); z-index:20; display:grid; place-content:center; justify-items:center; gap:14px; padding:env(safe-area-inset-top,0px) 16px env(safe-area-inset-bottom,0px); }
+#pause strong { font:italic 700 54px var(--display); letter-spacing:.1em; }
+.note { color:var(--dim); max-width:68ch; }
+@media (max-width:900px) { #hangar { grid-template-columns:minmax(0,1fr); } #viewport { height:62vw; min-height:260px; } }
+</style>
+<div class="wrap">
+<header>
+  <h1>Hover <em>Racing</em></h1>
+  <nav role="tablist">
+    <button id="tab-hangar" role="tab">Car look test</button>
+    <button id="tab-workshop" role="tab">Workshop look test</button>
+    <button id="tab-saves" role="tab">Saves and controls</button>
+  </nav>
+  <span class="grow"></span>
+  <span id="savestate" aria-live="polite"></span>
+  <button id="savebtn" class="primary">Save</button>
+  <button id="pausebtn">Pause (P)</button>
+  <button id="full">Fullscreen</button>
+</header>
+<p id="loading" class="note">Building the car&hellip;</p>
+<section id="hangar">
+  <div>
+    <div id="viewport"></div>
+    <div id="angles"></div>
+    <div id="keys">
+      <span><kbd data-key="forward">W</kbd> <kbd data-key="reverse">S</kbd> thrust</span>
+      <span><kbd data-key="left">A</kbd> <kbd data-key="right">D</kbd> steer</span>
+      <span><kbd data-key="ride">Space</kbd> ride height: <span id="ride"></span></span>
+      <span>Arrow keys also work. Drag to turn, scroll to zoom.</span>
+    </div>
+  </div>
+  <aside>
+    <h2>Example cars</h2><div id="presets"></div>
+    <h2>Swap parts</h2><div id="parts"></div>
+    <h2>Aero</h2><div id="aero"></div>
+    <h2>Condition</h2><label><input type="checkbox" id="damage">Show damage (lost emitter and panel)</label>
+    <h2>What this build means</h2><dl id="facts"></dl>
+  </aside>
+</section>
+<section id="workshop" hidden>
+  <div id="shop"><div id="shopcar"></div></div>
+  <div id="moods"></div>
+  <p class="note">Your current car from the look test stands here on its service cradles.</p>
+  <span id="stand" hidden></span>
+</section>
+<section id="saves" hidden>
+  <h2>Controls</h2>
+  <p><kbd>W</kbd> forward, <kbd>S</kbd> reverse, <kbd>A</kbd> <kbd>D</kbd> steer, <kbd>Space</kbd> cycles ride height, <kbd>P</kbd> or <kbd>Esc</kbd> pauses. Driving arrives in the next stage; these keys already move the car's surfaces, engines and emitters.</p>
+  <h2>Save backup</h2>
+  <p class="note">Save keeps your car build and ride height. A backup is plain text you can store anywhere and paste back.</p>
+  <textarea id="backup" aria-label="Save backup text" spellcheck="false"></textarea>
+  <div class="row"><button id="copy">Copy backup</button><button id="restore">Load pasted backup</button></div>
+  <p id="savemsg" aria-live="polite"></p>
+</section>
+</div>
+<div id="pause" hidden><strong>PAUSED</strong><button id="resume" class="primary">Resume (P)</button></div>
+<script type="module" src="app.js"></script>
