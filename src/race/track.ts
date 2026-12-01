@@ -1,6 +1,8 @@
 export interface Sample { x: number; z: number; tx: number; tz: number; s: number; k: number }
 export interface Jump { s: number; length: number; height: number; latMin: number; latMax: number }
-export interface Track { id: string; name: string; samples: Sample[]; length: number; step: number; half: number; jumps: Jump[] }
+/** Broken surface: a run of low humps that works the cushion. lat range gives a choice of line. */
+export interface Rough { s: number; length: number; height: number; wavelength: number; latMin: number; latMax: number }
+export interface Track { id: string; name: string; samples: Sample[]; length: number; step: number; half: number; jumps: Jump[]; rough: Rough[] }
 
 const POINTS: [number, number][] = [[0, -40], [0, 90], [0, 220], [35, 290], [130, 330], [250, 305], [300, 230], [255, 150], [265, 65], [340, 25], [420, -40], [405, -150], [320, -210], [190, -215], [75, -218], [15, -150]];
 const SCALE = 1.2;
@@ -22,11 +24,17 @@ export function createTrack(): Track {
   const samples: Sample[] = [];
   for (let i = 0; i < count; i++) { const s = i * step, a = at(s - 1), b = at(s + 1), c = at(s), len = Math.hypot(b[0] - a[0], b[1] - a[1]); samples.push({ x: c[0], z: c[1], s, tx: (b[0] - a[0]) / len, tz: (b[1] - a[1]) / len, k: 0 }); }
   for (let i = 0; i < count; i++) { const a = samples[(i - 3 + count) % count], b = samples[(i + 3) % count]; samples[i].k = Math.atan2(a.tz * b.tx - a.tx * b.tz, a.tx * b.tx + a.tz * b.tz) / (6 * step); } // + = left
-  const track: Track = { id: 'proving', name: 'Proving Loop', samples, length, step, half: 12, jumps: [] };
+  const track: Track = { id: 'proving', name: 'Proving Loop', samples, length, step, half: 12, jumps: [], rough: [] };
   const near = (x: number, z: number) => project(track, x * SCALE, z * SCALE).s;
   track.jumps = [
     { s: near(0, 105), length: 22, height: 1.6, latMin: -13, latMax: 13 },
     { s: near(262, -212), length: 22, height: 1.5, latMin: -13, latMax: 0 }, // half width: a choice of line
+  ];
+  track.rough = [
+    { s: 300, length: 120, height: 0.17, wavelength: 9, latMin: -13, latMax: 13 }, // fast sweeper
+    { s: 775, length: 110, height: 0.17, wavelength: 8, latMin: -1, latMax: 13 }, // left half of the tight section
+    { s: 1210, length: 115, height: 0.16, wavelength: 10, latMin: -13, latMax: 13 },
+    { s: 1905, length: 90, height: 0.15, wavelength: 8, latMin: -13, latMax: 13 }, // main straight
   ];
   return track;
 }
@@ -42,12 +50,29 @@ export function project(t: Track, x: number, z: number, hint = -1) {
   return { index: best, s: (s + t.length) % t.length, lat: dx * p.tz - dz * p.tx, sample: p };
 }
 
+const along = (t: Track, from: number, s: number) => (((s - from) % t.length) + t.length) % t.length;
+const sideFade = (z: { latMin: number; latMax: number }, lat: number) => Math.max(0, 1 - Math.max(0, z.latMin - lat, lat - z.latMax) / 1.6);
+
+/** 0 on smooth road, up to 1 in the middle of a broken section. */
+export function roughness(t: Track, s: number, lat: number) {
+  for (const z of t.rough) {
+    const d = along(t, z.s, s);
+    if (d <= z.length) return Math.min(1, d / 8, (z.length - d) / 8) * sideFade(z, lat);
+  }
+  return 0;
+}
 export function groundHeight(t: Track, s: number, lat: number) {
   for (const j of t.jumps) {
-    const u = (((s - j.s) % t.length) + t.length) % t.length / j.length;
+    const u = along(t, j.s, s) / j.length;
     if (u > 1) continue;
-    const side = Math.max(0, j.latMin - lat, lat - j.latMax), m = Math.max(0, 1 - side / 1.6);
-    return j.height * u ** 1.5 * m;
+    return j.height * u ** 1.5 * sideFade(j, lat);
+  }
+  for (const z of t.rough) {
+    const d = along(t, z.s, s);
+    if (d > z.length) continue;
+    // uneven humps: a second, longer wave keeps them from feeling like a washboard
+    const wave = 0.5 - 0.5 * Math.cos((d / z.wavelength) * Math.PI * 2), vary = 0.72 + 0.28 * Math.sin(d * 0.23 + lat * 0.5);
+    return z.height * wave * vary * Math.min(1, d / 8, (z.length - d) / 8) * sideFade(z, lat);
   }
   return 0;
 }

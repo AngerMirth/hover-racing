@@ -1,9 +1,34 @@
 import type { CarBuild, ChassisId, ControlId, EngineId, RideHeight } from './types.ts';
+import { RIDE } from './build.ts';
 
 // Every component effect lives here and is calculated once (one level only). All numbers are tunable placeholders.
 export interface CarStats { mass: number; thrust: number; topSpeed: number; drag: number; grip: number; brake: number; turn: number; stability: number; lift: number }
 export const GRAVITY = 15;
-export const RIDE_GRIP: Record<RideHeight, number> = { low: 1.12, medium: 1, high: 0.87 };
+
+/** Ride height changes how the same car behaves. The car's own parts decide how good it is; this decides its character. */
+export interface Handling {
+  grip: number;   // cornering grip multiplier
+  accel: number;  // engine drive multiplier
+  brake: number;  // braking multiplier
+  spool: number;  // how quickly engine power builds (1/s): the car's inertia under the throttle
+  steer: number;  // how quickly steering follows the input (1/s)
+  yaw: number;    // how quickly the nose responds to that steering (1/s)
+  hold: number;   // how quickly sideways motion is cancelled: low values feel floaty
+  limit: number;  // load the rear takes before it starts to step out
+  spring: number; // cushion stiffness
+}
+export const HANDLING: Record<RideHeight, Handling> = {
+  low: { grip: 1.045, accel: 1.045, brake: 1.04, spool: 5.6, steer: 13, yaw: 11.5, hold: 10, limit: 0.93, spring: 105 },
+  medium: { grip: 1, accel: 1, brake: 1, spool: 3.9, steer: 8.5, yaw: 7.8, hold: 7.5, limit: 1.13, spring: 75 },
+  high: { grip: 0.99, accel: 0.99, brake: 0.985, spool: 2.7, steer: 4.8, yaw: 4.4, hold: 4.8, limit: 1.6, spring: 52 },
+};
+/** Handling at any emitter height, so a switch blends smoothly instead of snapping between settings. */
+export function handlingAt(height: number): Handling {
+  const [a, b] = height < RIDE.medium ? (['low', 'medium'] as const) : (['medium', 'high'] as const);
+  const u = Math.max(0, Math.min(1, (height - RIDE[a]) / (RIDE[b] - RIDE[a]))), out = {} as Handling;
+  for (const k of Object.keys(HANDLING.low) as (keyof Handling)[]) out[k] = HANDLING[a][k] + (HANDLING[b][k] - HANDLING[a][k]) * u;
+  return out;
+}
 
 const CHASSIS: Record<ChassisId, { mass: number; drag: number; stability: number }> = { needle: { mass: 0.92, drag: 0.93, stability: -0.15 }, warden: { mass: 1, drag: 1, stability: 0 }, maul: { mass: 1.14, drag: 1.08, stability: 0.35 } };
 const ENGINE: Record<EngineId, { thrust: number; top: number; mass: number }> = { cyclone: { thrust: 13.5, top: 70, mass: 0.03 }, lance: { thrust: 11, top: 79, mass: 0.01 } };

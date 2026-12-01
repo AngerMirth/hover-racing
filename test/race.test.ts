@@ -3,14 +3,16 @@ import assert from 'node:assert/strict';
 import { PRESETS, newSave } from '../src/core/build.ts';
 import type { Approach, CarBuild, DriverProfile, RideHeight } from '../src/core/types.ts';
 import { createTrack, project } from '../src/race/track.ts';
-import { STEP, createRace, step, type Commands } from '../src/race/sim.ts';
+import { STEP, SWITCH_DELAY, createRace, setRide, step, type Commands } from '../src/race/sim.ts';
 import { createAi } from '../src/race/ai.ts';
 
 const track = createTrack();
+const aiForTests = createAi(newSave().career.driver);
+const createAiOnce = (r: ReturnType<typeof enter>, c: ReturnType<typeof enter>['cars'][0]) => aiForTests(r, c, 'balanced', STEP);
 const driver = newSave().career.driver;
 const enter = (build: CarBuild, laps = 2) => createRace({ format: { kind: 'sprint', laps, trackId: track.id }, cars: [{ teamId: 't', driverId: 'player', build }], drivers: [driver], seed: 1 }, track);
 function run(build: CarBuild, a: Approach, d: DriverProfile = driver, ride?: RideHeight) {
-  const r = enter(build), ai = createAi(d), c = r.cars[0];
+  const r = enter(build), ai = createAi(d), c = r.cars[0]; if (ride) setRide(c, ride);
   let top = 0;
   while (!c.finished && r.time < 240) { const cmd = ai(r, c, a, STEP); step(r, [ride ? { ...cmd, ride } : cmd]); top = Math.max(top, Math.hypot(c.vx, c.vz)); assert.ok(Number.isFinite(c.x + c.y + c.z)); }
   const n = (k: string) => r.events.filter((e) => e.kind === k).length;
@@ -33,16 +35,44 @@ test('AI finishes cleanly in every example car with every approach', () => {
     assert.ok(o.done, `${p.id} ${a} did not finish`); assert.ok(o.walls <= 4, `${p.id} ${a} walls ${o.walls}`); assert.ok(o.jumps >= 2);
   }
 });
-test('approach and driver ability change the driving', () => {
-  const car = PRESETS[2].build;
-  assert.ok(run(car, 'aggressive').time < run(car, 'defensive').time);
+test('all three approaches aim at the same lap time; driver ability still matters', () => {
+  const car = PRESETS[2].build, fast = run(car, 'aggressive').best, slow = run(car, 'defensive').best;
+  assert.ok(Math.abs(fast - slow) < 0.6, `approaches differ by ${Math.abs(fast - slow)}`);
   const rookie = { ...driver, pace: 0.4, racecraft: 0.2 };
-  assert.ok(run(car, 'aggressive', rookie).time > run(car, 'aggressive').time);
+  assert.ok(run(car, 'aggressive', rookie).best > run(car, 'aggressive').best + 0.5);
 });
-test('lower ride height bottoms out harder on jumps than high', () => {
+test('every ride height is a viable way to race; low bottoms out more than high', () => {
   const car = PRESETS[0].build, low = run(car, 'balanced', driver, 'low'), med = run(car, 'balanced', driver, 'medium'), high = run(car, 'balanced', driver, 'high');
-  console.log('bottomed low/med/high', low.bottomed, med.bottomed, high.bottomed);
+  console.log('best lap low/med/high', low.best.toFixed(1), med.best.toFixed(1), high.best.toFixed(1), 'bottomed', low.bottomed, med.bottomed, high.bottomed);
+  for (const o of [low, med, high]) { assert.ok(o.done); assert.ok(o.walls <= 4); }
   assert.ok(low.bottomed > high.bottomed);
+  assert.ok(Math.max(low.best, med.best, high.best) - Math.min(low.best, med.best, high.best) < 2, 'ride heights should be within about a second or two a lap');
+});
+test('ride height changes wait before they start, then take time', () => {
+  const r = enter(PRESETS[0].build), c = r.cars[0]; r.countdown = 0; setRide(c, 'low');
+  const go = (n: number) => { for (let i = 0; i < n; i++) step(r, [{ steer: 0, throttle: 0, ride: 'high' }]); };
+  go(Math.floor((SWITCH_DELAY - 0.1) / STEP)); assert.equal(c.ride, 'low'); assert.equal(c.target, 0.62);
+  go(Math.ceil(0.3 / STEP)); assert.equal(c.ride, 'high'); assert.ok(c.target > 0.62 && c.target < 1.18, 'still travelling');
+  go(60); assert.ok(Math.abs(c.target - 1.18) < 1e-9);
+  // changing your mind inside the delay cancels it
+  setRide(c, 'low'); for (let i = 0; i < 20; i++) step(r, [{ steer: 0, throttle: 0, ride: 'high' }]);
+  for (let i = 0; i < 120; i++) step(r, [{ steer: 0, throttle: 0, ride: 'low' }]); assert.equal(c.ride, 'low'); assert.equal(c.target, 0.62);
+});
+test('holding left on low can spin the car; high is stable; the control system saves a medium slide', () => {
+  const hold = (ride: RideHeight) => {
+    const r = enter(PRESETS[2].build), c = r.cars[0]; setRide(c, ride); let spun = false, slide = 0;
+    for (let i = 0; i < 480; i++) step(r, [{ steer: 0, throttle: 1, ride }]);
+    for (let i = 0; i < 360; i++) { step(r, [{ steer: 1, throttle: 1, ride }]); spun ||= c.spinning; slide = Math.max(slide, c.slide); }
+    return { spun, slide };
+  };
+  const low = hold('low'), med = hold('medium'), high = hold('high');
+  console.log('hold left', JSON.stringify({ low, med, high }));
+  assert.ok(low.spun, 'low spins'); assert.ok(!high.spun && high.slide < 0.1, 'high stays stable'); assert.ok(!med.spun && med.slide > 0.3, 'medium slides but is caught');
+});
+test('rough sections cost low ride height more than high', () => {
+  const car = PRESETS[0].build, drive = (ride: RideHeight) => { const r = enter(car), c = r.cars[0]; setRide(c, ride); r.countdown = 0; let worst = 0;
+    while (!c.finished && r.time < 90) { const cmd = createAiOnce(r, c); step(r, [{ ...cmd, ride }]); worst = Math.max(worst, c.compression); } return worst; };
+  assert.ok(drive('low') > drive('high') + 0.2);
 });
 test('reverse, spins and recovery work; runs are repeatable', () => {
   const drive = (r: ReturnType<typeof enter>, cmd: Commands, seconds: number) => { for (let i = 0; i < seconds * 60; i++) step(r, [cmd]); };
