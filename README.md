@@ -1,3 +1,5 @@
 # Hover Racing
 
-npm install; npm test; npm run build. Output in dist/. See the project development record for status.
+`npm ci && npm test && npm run build`, then publish `dist/hover.html` with `dist/app.js`.
+Status and decisions live in the claude.ai project's development record.
+Active branch: `development`.

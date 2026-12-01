@@ -1,0 +1,54 @@
+export interface Sample { x: number; z: number; tx: number; tz: number; s: number; k: number }
+export interface Jump { s: number; length: number; height: number; latMin: number; latMax: number }
+export interface Track { id: string; name: string; samples: Sample[]; length: number; step: number; half: number; jumps: Jump[] }
+
+const POINTS: [number, number][] = [[0, -40], [0, 90], [0, 220], [35, 290], [130, 330], [250, 305], [300, 230], [255, 150], [265, 65], [340, 25], [420, -40], [405, -150], [320, -210], [190, -215], [75, -218], [15, -150]];
+const SCALE = 1.2;
+
+function spline(p: [number, number][], i: number, t: number): [number, number] {
+  const n = p.length, q = [-1, 0, 1, 2].map((d) => p[(i + d + n) % n]);
+  return [0, 1].map((a) => 0.5 * (2 * q[1][a] + (q[2][a] - q[0][a]) * t + (2 * q[0][a] - 5 * q[1][a] + 4 * q[2][a] - q[3][a]) * t * t + (3 * q[1][a] - q[0][a] - 3 * q[2][a] + q[3][a]) * t * t * t)) as [number, number];
+}
+
+export function createTrack(): Track {
+  const fine: [number, number][] = [];
+  const p = POINTS.map(([x, z]) => [x * SCALE, z * SCALE] as [number, number]);
+  for (let i = 0; i < p.length; i++) for (let k = 0; k < 80; k++) fine.push(spline(p, i, k / 80));
+  const dist = [0];
+  for (let i = 1; i <= fine.length; i++) { const a = fine[i - 1], b = fine[i % fine.length]; dist.push(dist[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1])); }
+  const length = dist[fine.length], count = Math.round(length / 2), step = length / count;
+  // s = 0 is the start line, 60 m into the main straight
+  const offset = 100, at = (s: number) => { s = (((s + offset) % length) + length) % length; let lo = 0, hi = fine.length; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (dist[m] <= s) lo = m; else hi = m; } const t = (s - dist[lo]) / (dist[lo + 1] - dist[lo]), a = fine[lo], b = fine[(lo + 1) % fine.length]; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
+  const samples: Sample[] = [];
+  for (let i = 0; i < count; i++) { const s = i * step, a = at(s - 1), b = at(s + 1), c = at(s), len = Math.hypot(b[0] - a[0], b[1] - a[1]); samples.push({ x: c[0], z: c[1], s, tx: (b[0] - a[0]) / len, tz: (b[1] - a[1]) / len, k: 0 }); }
+  for (let i = 0; i < count; i++) { const a = samples[(i - 3 + count) % count], b = samples[(i + 3) % count]; samples[i].k = Math.atan2(a.tz * b.tx - a.tx * b.tz, a.tx * b.tx + a.tz * b.tz) / (6 * step); } // + = left
+  const track: Track = { id: 'proving', name: 'Proving Loop', samples, length, step, half: 12, jumps: [] };
+  const near = (x: number, z: number) => project(track, x * SCALE, z * SCALE).s;
+  track.jumps = [
+    { s: near(0, 105), length: 22, height: 1.6, latMin: -13, latMax: 13 },
+    { s: near(262, -212), length: 22, height: 1.5, latMin: -13, latMax: 0 }, // half width: a choice of line
+  ];
+  return track;
+}
+
+/** Position relative to the track. Pass the last index as a hint; -1 searches the whole lap. lat + = left. */
+export function project(t: Track, x: number, z: number, hint = -1) {
+  const n = t.samples.length;
+  let best = 0, bd = Infinity;
+  const from = hint < 0 ? 0 : hint - 12, to = hint < 0 ? n - 1 : hint + 12;
+  for (let j = from; j <= to; j++) { const i = (j + n) % n, p = t.samples[i], d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < bd) { bd = d; best = i; } }
+  const p = t.samples[best], dx = x - p.x, dz = z - p.z;
+  const s = p.s + Math.max(-t.step, Math.min(t.step, dx * p.tx + dz * p.tz));
+  return { index: best, s: (s + t.length) % t.length, lat: dx * p.tz - dz * p.tx, sample: p };
+}
+
+export function groundHeight(t: Track, s: number, lat: number) {
+  for (const j of t.jumps) {
+    const u = (((s - j.s) % t.length) + t.length) % t.length / j.length;
+    if (u > 1) continue;
+    const side = Math.max(0, j.latMin - lat, lat - j.latMax), m = Math.max(0, 1 - side / 1.6);
+    return j.height * u ** 1.5 * m;
+  }
+  return 0;
+}
+export const sampleAt = (t: Track, s: number) => t.samples[((Math.round(s / t.step) % t.samples.length) + t.samples.length) % t.samples.length];

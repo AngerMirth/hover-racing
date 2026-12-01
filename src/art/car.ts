@@ -13,7 +13,8 @@ const HULLS: Record<ChassisId, { st: Station[]; cockpit: number; deck: number; h
 let glowTex: THREE.Texture | null = null;
 const radial = () => (glowTex ??= canvas(128, 128, (c) => { const g = c.createRadialGradient(64, 64, 4, 64, 64, 64); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,.45)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 128, 128); }));
 
-export interface Drive { ride: RideHeight; steer: number; throttle: number; parked?: boolean }
+/** altitude/pitch come from the race simulation; without them the car idles on display. */
+export interface Drive { ride: RideHeight; steer: number; throttle: number; parked?: boolean; altitude?: number; pitch?: number }
 export interface CarModel { group: THREE.Group; update(t: number, dt: number, d: Drive): void; dispose(): void }
 
 export function buildCar(b: CarBuild, damaged = false): CarModel {
@@ -230,12 +231,13 @@ export function buildCar(b: CarBuild, damaged = false): CarModel {
     update(t, dt, d) {
       const k = 1 - Math.exp(-dt * 6), target = d.parked ? 0.95 : RIDE[d.ride];
       ride = ride ? ride + (target - ride) * k : target; steer += (d.steer - steer) * k; power += ((d.parked ? 0 : 0.3 + Math.max(0, d.throttle) * 0.7 + Math.min(0, d.throttle) * 0.25) - power) * k;
-      const bob = d.parked ? 0 : Math.sin(t * 2.3) * 0.022;
-      body.position.y = ride + bob; body.rotation.z = steer * 0.07 + (d.parked ? 0 : Math.sin(t * 1.4) * 0.006); body.rotation.x = -d.throttle * 0.015 + (damaged && !d.parked ? 0.02 : 0);
+      const live = d.altitude !== undefined, bob = d.parked || live ? 0 : Math.sin(t * 2.3) * 0.022;
+      if (live) ride = d.altitude!;
+      body.position.y = ride + bob; body.rotation.z = -steer * 0.09 + (d.parked || live ? 0 : Math.sin(t * 1.4) * 0.006); body.rotation.x = (d.pitch ?? 0) - d.throttle * 0.015 + (damaged && !d.parked ? 0.02 : 0);
       for (const c of controls) c.rotation.y = steer * 0.38;
       for (const f of flames) { f.visible = !d.parked; f.scale.set(1, 1, power * (1.5 + Math.sin(t * 47 + f.id) * 0.12)); }
       M.hot.color.set(d.parked ? '#2a1d16' : '#ffb066'); M.glow.color.set(d.parked ? '#1d3a40' : '#7ff4ff');
-      ground.visible = !d.parked; M.halo.opacity = Math.max(0.2, 1.25 - ride) * 0.85 + Math.sin(t * 9) * 0.03;
+      ground.visible = !d.parked && ride < 2.2; M.halo.opacity = Math.max(0.2, 1.25 - ride) * 0.85 + Math.sin(t * 9) * 0.03;
     },
     dispose() {
       group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });

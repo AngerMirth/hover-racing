@@ -5,11 +5,12 @@ import { buildCar, type CarModel } from '../art/car.ts';
 import { createStage } from '../art/stage.ts';
 import { workshopArt } from '../art/workshop.ts';
 import { createInput } from './input.ts';
+import { startRace } from './race.ts';
 import { readCloud, readLocal, write } from './store.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 let save: SaveGame = readLocal() ?? newSave();
-let dirty = false, paused = false, damaged = false, view: 'hangar' | 'workshop' | 'saves' = 'hangar';
+let dirty = false, paused = false, damaged = false, view: 'hangar' | 'workshop' | 'track' | 'saves' = 'hangar';
 const build = () => save.career.team.entries[0].build;
 
 async function start() {
@@ -18,10 +19,11 @@ async function start() {
   const shop = workshopArt($('shop'));
   let car: CarModel | null = null, t = 0, yaw = 0.72, pitch = 0.27, dist = 9.4, spin = true;
   const rebuild = () => { car?.dispose(); if (car) scene.remove(car.group); car = buildCar(build(), damaged); scene.add(car.group); car.update(t, 1, drive()); };
-  const input = createInput({ ride: () => { save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused });
+  let race: ReturnType<typeof startRace> | null = null;
+  const input = createInput({ ride: () => { if (race) return race.cycleRide(nextRide); save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused });
   const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: view === 'workshop' });
 
-  function setPause(v: boolean) { paused = v; $('pause').hidden = !v; input.clear(); document.body.classList.toggle('paused', v); if (v) $('resume').focus(); else (document.activeElement as HTMLElement | null)?.blur(); }
+  function setPause(v: boolean) { paused = v; race?.pause(v); $('quit').hidden = !race; $('pause').hidden = !v; input.clear(); document.body.classList.toggle('paused', v); if (v) $('resume').focus(); else (document.activeElement as HTMLElement | null)?.blur(); }
   function markDirty() { dirty = true; $('savestate').textContent = 'Unsaved changes'; }
   function hud() {
     const b = build(), p = PANELS[b.mount];
@@ -79,12 +81,29 @@ async function start() {
   // ---- views
   function show(v: typeof view) {
     view = v;
-    for (const id of ['hangar', 'workshop', 'saves'] as const) { $(id).hidden = id !== v; $(`tab-${id}`).setAttribute('aria-selected', String(id === v)); }
-    if (v !== 'saves') (v === 'hangar' ? host : $('shopcar')).prepend(el);
+    for (const id of ['hangar', 'workshop', 'track', 'saves'] as const) { $(id).hidden = id !== v; $(`tab-${id}`).setAttribute('aria-selected', String(id === v)); }
+    if (v === 'hangar' || v === 'workshop') (v === 'hangar' ? host : $('shopcar')).prepend(el);
+    if (v === 'track') { const b = build(); $('carline').textContent = `Your car: #${b.number}, ${CHASSIS[b.chassis]}, ${MOUNTS[b.mount]}, ${b.emitters} emitters.`; }
     stage.hangar.visible = v === 'hangar'; stage.catcher.visible = v === 'workshop'; $('stand').hidden = true;
     stands.visible = v === 'workshop'; resize();
   }
-  for (const id of ['hangar', 'workshop', 'saves'] as const) $(`tab-${id}`).onclick = () => show(id);
+  for (const id of ['hangar', 'workshop', 'track', 'saves'] as const) $(`tab-${id}`).onclick = () => show(id);
+
+  // ---- test track
+  let lastAi = false;
+  function go(ai: boolean) {
+    race?.dispose(); lastAi = ai; setPause(false);
+    $('race').hidden = false; $('racecanvas').append(el);
+    race = startRace({ renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
+    sizeRace();
+  }
+  function leave() { race?.dispose(); race = null; $('race').hidden = true; setPause(false); show('track'); }
+  function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setSize(w.clientWidth, w.clientHeight, false); }
+  new ResizeObserver(sizeRace).observe($('racecanvas'));
+  const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
+  press('go-you', () => go(false)); press('go-ai', () => go(true)); press('again', () => go(lastAi)); press('leave', leave); press('quit', leave);
+  press('who-you', () => race?.setAi(false)); press('who-ai', () => race?.setAi(true)); press('mute', () => race?.mute()); press('racepause', () => setPause(true));
+  document.querySelectorAll<HTMLButtonElement>('#approaches button').forEach((b) => (b.onclick = () => { race?.setApproach(b.dataset.a as 'balanced'); b.blur(); }));
   const stands = new THREE.Group(); scene.add(stands);
   const steel = new THREE.MeshStandardMaterial({ color: '#e0a126', metalness: 0.6, roughness: 0.45 }), grey = new THREE.MeshStandardMaterial({ color: '#3a404a', metalness: 0.8, roughness: 0.45 });
   for (const z of [-1.1, 0.9]) {
@@ -94,6 +113,7 @@ async function start() {
   }
 
   function resize() {
+    if (race) return;
     const box = el.parentElement!, w = box.clientWidth, h = box.clientHeight; if (!w || !h) return;
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(w, h, false);
     if (view === 'workshop') {
@@ -121,7 +141,9 @@ async function start() {
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    if (paused || view === 'saves' || !car) { if (view !== 'saves' && paused) renderer.render(scene, camera); return; }
+    if (race) { race.frame(dt, paused); renderer.render(race.scene, race.camera); return; }
+    const showing = view === 'hangar' || view === 'workshop';
+    if (paused || !showing || !car) { if (showing && paused) renderer.render(scene, camera); return; }
     t += dt; if (spin && view === 'hangar') yaw += dt * 0.22;
     car.update(t, dt, drive()); shop.update(t);
     if (view === 'hangar') { const tx = 0, ty = 0.75; camera.position.set(tx + Math.sin(yaw) * Math.cos(pitch) * dist, ty + Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist); camera.lookAt(tx, ty, 0); car.group.position.set(0, 0, 0); car.group.rotation.y = 0; }
