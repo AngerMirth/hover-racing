@@ -5,6 +5,7 @@ import type { Approach, CarBuild, DriverProfile, RideHeight } from '../src/core/
 import { createTrack, project } from '../src/race/track.ts';
 import { STEP, SWITCH_DELAY, createRace, setRide, step, type Commands } from '../src/race/sim.ts';
 import { createAi } from '../src/race/ai.ts';
+import { makeField } from '../src/core/field.ts';
 
 const track = createTrack();
 const aiForTests = createAi(newSave().career.driver);
@@ -83,4 +84,33 @@ test('reverse, spins and recovery work; runs are repeatable', () => {
   const a = enter(PRESETS[0].build), b = enter(PRESETS[0].build);
   for (const x of [a, b]) for (let i = 0; i < 900; i++) step(x, [{ steer: Math.sin(i / 40), throttle: 1, ride: 'low' }]);
   assert.deepEqual(a.cars[0], b.cars[0]);
+});
+
+/** A full grid with everyone on the AI. force = every driver uses one approach; regard = how every rival feels about the player. */
+function grid(seed: number, force?: Approach, regard?: number, laps = 2) {
+  const { entry, field } = makeField({ teamId: 'player-team', driverId: 'player', build: PRESETS[0].build }, driver, seed);
+  const relations = regard === undefined ? entry.relations : entry.relations!.map((x) => ({ ...x, regard, respect: regard }));
+  const r = createRace({ format: { kind: 'sprint', laps, trackId: track.id }, ...entry, relations, seed }, track);
+  const ais = entry.drivers.map((d) => createAi(d)), approaches = field.map((f) => force ?? f.approach);
+  while (r.cars.some((c) => !c.finished) && r.time < 400) { step(r, r.cars.map((c, i) => ais[i](r, c, approaches[i], STEP))); for (const c of r.cars) assert.ok(Number.isFinite(c.x + c.y + c.z)); }
+  const n = (k: string, id?: string) => r.events.filter((e) => e.kind === k && (!id || e.cars.includes(id))).length;
+  return { r, finished: r.cars.filter((c) => c.finished).length, time: r.time, contacts: n('contact'), dives: n('dive'), onPlayer: r.events.filter((e) => e.kind === 'contact' && e.cars.includes('player')).length, walls: n('wall') };
+}
+test('a 20-car grid races to the flag in every approach, without getting stuck', () => {
+  const sizes = new Set<number>();
+  for (const a of [undefined, 'aggressive', 'balanced', 'defensive'] as const) {
+    const o = grid(3, a); sizes.add(o.r.cars.length); console.log('grid', a ?? 'mixed', JSON.stringify({ ...o, r: undefined }));
+    assert.equal(o.finished, 20, `${a} finished`); assert.ok(o.time < 200, `${a} took ${o.time}`);
+  }
+  assert.deepEqual([...sizes], [20]);
+});
+test('aggressive fields make far more contact than defensive ones; dislike makes rivals dive on you more', () => {
+  const agg = grid(3, 'aggressive'), def = grid(3, 'defensive');
+  assert.ok(agg.contacts > def.contacts * 1.5, `contacts ${agg.contacts} vs ${def.contacts}`); assert.ok(def.dives === 0 && agg.dives > 20);
+  let hostile = 0, friendly = 0; for (const seed of [5, 6, 7]) { hostile += grid(seed, 'balanced', 0.05).onPlayer; friendly += grid(seed, 'balanced', 0.95).onPlayer; }
+  console.log('contacts on the player, hostile vs friendly', hostile, friendly); assert.ok(hostile > friendly, 'rivals who dislike you challenge you more');
+});
+test('a race with the same seed plays out identically, a different seed does not', () => {
+  const a = grid(9, undefined, undefined, 1), b = grid(9, undefined, undefined, 1), c = grid(10, undefined, undefined, 1);
+  assert.deepEqual(a.r.events, b.r.events); assert.notDeepEqual(a.r.events, c.r.events);
 });

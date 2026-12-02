@@ -21,6 +21,12 @@ export const LIVERIES: Record<string, { name: string; base: string; second: stri
   glacier: { name: 'Glacier', base: '#e9eef2', second: '#0b5cad', accent: '#19d3c5', ink: '#0b1a2b' },
   nightjar: { name: 'Nightjar', base: '#15172b', second: '#6a3df0', accent: '#c8ff3d', ink: '#f2f3ff' },
   marigold: { name: 'Marigold', base: '#f2a900', second: '#1d3b34', accent: '#f4efe2', ink: '#14201c' },
+  verdant: { name: 'Verdant', base: '#2f8f4e', second: '#f1ead6', accent: '#ff7a45', ink: '#f6fff4' },
+  cobalt: { name: 'Cobalt', base: '#1f4fd8', second: '#f1f3f6', accent: '#ffd23d', ink: '#f4f7ff' },
+  orchid: { name: 'Orchid', base: '#c04fb2', second: '#251a35', accent: '#7ff4ff', ink: '#fff2fb' },
+  slate: { name: 'Slate', base: '#5b6573', second: '#f2a900', accent: '#e9eef2', ink: '#fffdf5' },
+  saffron: { name: 'Saffron', base: '#ff8a1f', second: '#f4efe2', accent: '#162a52', ink: '#1a1208' },
+  crimson: { name: 'Crimson', base: '#8e1830', second: '#e9e6dc', accent: '#ffb21e', ink: '#fff3ee' },
 };
 
 export const RIDE: Record<RideHeight, number> = { low: 0.62, medium: 0.88, high: 1.18 };

@@ -53,7 +53,7 @@ export function setRide(c: CarState, ride: RideHeight) { c.ride = c.pending = ri
 
 export function createRace(entry: RaceEntry, track: Track): RaceState {
   const cars = entry.cars.map((c, i): CarState => {
-    const s = (track.length - 8 - i * 7.5) % track.length, p = track.samples[Math.floor(s / track.step)], lat = entry.cars.length > 1 ? (i % 2 ? -4 : 4) : 0;
+    const s = (track.length - 8 - (i >> 1) * 12 - (i % 2) * 5) % track.length, p = track.samples[Math.floor(s / track.step)], lat = entry.cars.length > 1 ? (i % 2 ? -4 : 4) : 0;
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
     return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 },
       x, z, y: RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: 0, index: at.index, s: at.s, lat: at.lat,

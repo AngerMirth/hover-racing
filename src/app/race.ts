@@ -1,33 +1,63 @@
 import * as THREE from 'three';
 import type { Approach, CarBuild, DriverProfile, RideHeight } from '../core/types.ts';
-import { buildCar } from '../art/car.ts';
+import { buildCar, type CarModel } from '../art/car.ts';
+import { buildProxy } from '../art/lod.ts';
+import { makeField } from '../core/field.ts';
+import { LIVERIES } from '../core/build.ts';
 import { createTrack, groundHeight, roughness, sampleAt } from '../race/track.ts';
-import { MIN_CLEARANCE, STEP, createRace, report, setRide, step, wrapAngle, type Commands } from '../race/sim.ts';
+import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
 import { buildTrackScene } from '../race/view.ts';
 import { createAudio } from './audio.ts';
 
 export const TRACK = createTrack();
-const LAPS = 4;
+const LAPS = 4, FIELD = 20, GRID_SLOT = 11, NEAR = 60;
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
 export interface RaceOptions { renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
 
-/** One test run. Nothing about a run in progress is ever saved. */
+/** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
+const CAMS = {
+  race: { label: 'Race Cam', pitch: 40, height: 19, fov: 48, portraitFov: 64, flatten: 7, bend: 0.18, spin: 0.2 },
+  follow: { label: 'Follow Cam', pitch: 14, height: 4.4, fov: 62, portraitFov: 72, flatten: 2, bend: 0.1, spin: 0.14 },
+} as const;
+type CamMode = keyof typeof CAMS;
+
+/** One race. Nothing about a race in progress is ever saved. */
 export function startRace(o: RaceOptions) {
-  const race = createRace({ format: { kind: 'sprint', laps: LAPS, trackId: TRACK.id }, cars: [{ teamId: 'player-team', driverId: o.driver.id, build: o.build }], drivers: [o.driver], seed: (Date.now() & 0x7fffffff) || 1 }, TRACK);
-  const car = race.cars[0]; setRide(car, o.ride);
-  const view = buildTrackScene(TRACK, o.environment), model = buildCar(o.build); view.scene.add(model.group);
-  const camera = new THREE.PerspectiveCamera(48, 1, 0.5, 1500), audio = createAudio(), pilot = createAi(o.driver);
-  let ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, shake = 0, angle = 40, zoom = 1, showFps = false, fpsAcc = 0, fpsN = 0, fpsText = '', heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride], banner = '', bannerFor = 0, count = 4, done = false, t = 0;
-  let prev = pose();
-  function pose() { return { x: car.x, y: car.y, z: car.z, h: car.heading, g: car.ground }; }
+  const seed = (Date.now() & 0x7fffffff) || 1;
+  const { entry, field } = makeField({ teamId: 'player-team', driverId: o.driver.id, build: o.build }, o.driver, seed, FIELD, GRID_SLOT);
+  const race = createRace({ format: { kind: 'sprint', laps: LAPS, trackId: TRACK.id }, ...entry, seed }, TRACK);
+  const N = race.cars.length, pi = race.cars.findIndex((c) => c.id === o.driver.id), car = race.cars[pi];
+  race.cars.forEach((c, i) => setRide(c, i === pi ? o.ride : 'low'));
+  const approaches = field.map((f) => f.approach), names = new Map(entry.drivers.map((d) => [d.id, d.name])), byId = new Map(race.cars.map((c) => [c.id, c]));
+  const pilots = entry.drivers.map((d) => createAi(d));
+
+  const built0 = performance.now(), view = buildTrackScene(TRACK, o.environment);
+  const models: { full: CarModel; proxy: ReturnType<typeof buildProxy> }[] = race.cars.map((c, i) => {
+    const full = buildCar(entry.cars[i].build), proxy = buildProxy(full.group); view.scene.add(full.group, proxy.group); return { full, proxy };
+  });
+  const buildMs = Math.round(performance.now() - built0);
+  const camera = new THREE.PerspectiveCamera(48, 1, 0.5, 1500), lance = o.build.engines.filter((e) => e === 'lance').length / 2, audio = createAudio(lance);
+  let ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, shake = 0, banner = '', bannerFor = 0, count = 4, done = false, t = 0;
+  let mode: CamMode = 'race', zoom = 1, showFps = false, fpsAcc = 0, fpsN = 0, towerClock = 0, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
+  let prev = race.cars.map(pose);
+  function pose(c: CarState) { return { x: c.x, y: c.y, z: c.z, h: c.heading }; }
   const say = (text: string, secs = 1.1) => { banner = text; bannerFor = secs; };
+
+  /** Race order: finishers first in the order they crossed the line, then everyone else by distance covered. */
+  function standings() {
+    const fin = race.finishOrder.map((id) => byId.get(id)!), rest = race.cars.filter((c) => !c.finished).sort((a, b) => b.progress - a.progress);
+    return [...fin, ...rest];
+  }
 
   const map = $('minimap') as HTMLCanvasElement, mc = map.getContext('2d')!;
   const xs = TRACK.samples.map((p) => p.x), zs = TRACK.samples.map((p) => p.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), k = 160 / Math.max(x1 - x0, z1 - z0);
   const onMap = (x: number, z: number): [number, number] => [90 - (x - (x0 + x1) / 2) * k, 90 - (z - (z0 + z1) / 2) * k];
+  const dot = (c: CarState) => LIVERIES[entry.cars[race.cars.indexOf(c)].build.livery]?.base ?? '#fff';
+  const dots = race.cars.map(dot);
   function drawMap() {
     mc.clearRect(0, 0, 180, 180); mc.lineJoin = 'round';
     mc.beginPath(); TRACK.samples.forEach((p, i) => (i ? mc.lineTo(...onMap(p.x, p.z)) : mc.moveTo(...onMap(p.x, p.z)))); mc.closePath();
@@ -36,7 +66,8 @@ export function startRace(o: RaceOptions) {
     mc.strokeStyle = '#d89a18'; mc.lineWidth = 4; mc.setLineDash([3, 3]);
     for (const z of TRACK.rough) { mc.beginPath(); for (let d = 0; d <= z.length; d += 6) { const p = TRACK.samples[Math.floor(((z.s + d) % TRACK.length) / TRACK.step)]; const [mx, my] = onMap(p.x, p.z); d ? mc.lineTo(mx, my) : mc.moveTo(mx, my); } mc.stroke(); }
     mc.setLineDash([]);
-    mc.fillStyle = '#ffb21e'; mc.beginPath(); mc.arc(...onMap(car.x, car.z), 6, 0, 7); mc.fill();
+    race.cars.forEach((c, i) => { if (i === pi) return; mc.fillStyle = dots[i]; mc.beginPath(); mc.arc(...onMap(c.x, c.z), 3, 0, 7); mc.fill(); });
+    mc.fillStyle = '#ffb21e'; mc.strokeStyle = '#000'; mc.lineWidth = 2; mc.beginPath(); mc.arc(...onMap(car.x, car.z), 6, 0, 7); mc.fill(); mc.stroke();
   }
 
   function controls() {
@@ -45,33 +76,56 @@ export function startRace(o: RaceOptions) {
     document.querySelectorAll<HTMLElement>('#approaches button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.a === approach)));
   }
   controls(); $('results').hidden = true; $('mute').textContent = 'Sound on';
-  const viewBtn = () => { $('view').textContent = `View ${angle}°`; $('fps').setAttribute('aria-pressed', String(showFps)); $('fpsline').hidden = !showFps; };
+  const viewBtn = () => { $('view').textContent = CAMS[mode].label; $('fps').setAttribute('aria-pressed', String(showFps)); $('fpsline').hidden = !showFps; };
   viewBtn();
   const wheel = (e: WheelEvent) => { e.preventDefault(); zoom = Math.max(0.7, Math.min(1.6, zoom * Math.exp(e.deltaY * 0.001))); };
   $('racecanvas').addEventListener('wheel', wheel, { passive: false });
 
   function tick() {
     const player: Commands = { ...o.read(), ride };
-    const cmd = ai || car.finished ? pilot(race, car, car.finished ? 'defensive' : approach, STEP) : player;
-    if (ai) ride = cmd.ride; // taking back control keeps the height the AI was using
-    prev = pose(); step(race, [cmd]);
+    const cmds = race.cars.map((c, i): Commands => {
+      if (i !== pi) return pilots[i](race, c, c.finished ? 'defensive' : approaches[i], STEP);
+      return ai || c.finished ? pilots[i](race, c, c.finished ? 'defensive' : approach, STEP) : player;
+    });
+    if (ai) ride = cmds[pi].ride; // taking back control keeps the height the AI was using
+    prev = race.cars.map(pose); step(race, cmds);
     const n = Math.ceil(race.countdown);
     if (n < count) { count = n; say(n ? String(n) : 'GO', n ? 0.9 : 0.8); audio?.beep(n ? 440 : 880); }
     for (; seen < race.events.length; seen++) {
-      const e = race.events[seen], power = Number(e.detail) || 6;
-      if (e.kind === 'wall' || e.kind === 'bottomed') { view.burst(car.x, e.kind === 'wall' ? car.y : car.ground + 0.1, car.z, car.vx * 0.5, car.vz * 0.5, 36); shake = Math.min(0.5, power * 0.035); audio?.thud(power); if (e.kind === 'bottomed') say('BOTTOMED OUT'); }
-      if (e.kind === 'spin') { say('SPIN  ·  CONTROL SYSTEM CATCHING IT'); audio?.spin(); shake = Math.max(shake, 0.15); }
-      if (e.kind === 'ride') { const rank = { low: 0, medium: 1, high: 2 } as const, now = rank[e.detail as keyof typeof rank]; audio?.servo(now > heardRide); heardRide = now; }
-      if (e.kind === 'lap' && Number(e.detail) < LAPS) say(`LAP ${Number(e.detail) + 1}  ·  ${clock(car.lapTimes[car.lapTimes.length - 1])}`, 2);
-      if (e.kind === 'finish') finish();
+      const e = race.events[seen], power = Number(e.detail) || 6, mine = e.cars.includes(car.id);
+      if (e.kind === 'contact' || e.kind === 'wall') {
+        const cs = e.cars.map((id) => byId.get(id)!), mx = cs.reduce((a, c) => a + c.x, 0) / cs.length, mz = cs.reduce((a, c) => a + c.z, 0) / cs.length, my = cs.reduce((a, c) => a + c.y, 0) / cs.length;
+        const near = Math.hypot(mx - car.x, mz - car.z) < 45;
+        if (mine || near) view.burst(mx, my + 0.2, mz, cs[0].vx * 0.4, cs[0].vz * 0.4, mine ? Math.min(40, 10 + power * 3) : 12);
+        if (mine) { shake = Math.max(shake, Math.min(0.5, power * 0.03)); audio?.thud(e.kind === 'contact' ? power * 0.9 : power); }
+      }
+      if (e.kind === 'bottomed' && mine) { view.burst(car.x, car.ground + 0.1, car.z, car.vx * 0.5, car.vz * 0.5, 36); shake = Math.min(0.5, power * 0.035); audio?.thud(power); say('BOTTOMED OUT'); }
+      if (e.kind === 'spin' && mine) { say('SPIN  ·  CONTROL SYSTEM CATCHING IT'); audio?.spin(); shake = Math.max(shake, 0.15); }
+      if (e.kind === 'ride' && mine) { const rank = { low: 0, medium: 1, high: 2 } as const, now = rank[e.detail as keyof typeof rank]; audio?.servo(now > heardRide); heardRide = now; }
+      if (e.kind === 'dive' && e.cars[1] === car.id) say(`${(names.get(e.cars[0]) ?? '').split(' ').pop()?.toUpperCase()} DIVES`, 1.2);
+      if (e.kind === 'lap' && mine && Number(e.detail) < LAPS) say(`LAP ${Number(e.detail) + 1}  ·  ${clock(car.lapTimes[car.lapTimes.length - 1])}`, 2);
+      if (e.kind === 'finish' && mine) finish();
     }
   }
   function finish() {
     done = true; say('');
-    const best = Math.min(...car.lapTimes), list = $('laps'); list.textContent = '';
-    car.lapTimes.forEach((time, i) => { const li = document.createElement('li'); li.textContent = `Lap ${i + 1}  ${clock(time)}${time === best ? '  (best)' : ''}`; list.append(li); });
-    $('total').textContent = `Total ${clock(race.time)}. Hard landings: ${report(race).events.filter((e) => e.kind === 'bottomed').length}. Barrier hits: ${race.events.filter((e) => e.kind === 'wall').length}.`;
+    const order = standings(), pos = order.indexOf(car) + 1, best = Math.min(...car.lapTimes), list = $('laps'); list.textContent = '';
+    order.slice(0, 10).concat(pos > 10 ? [car] : []).forEach((c) => { const li = document.createElement('li'), p = order.indexOf(c) + 1; li.textContent = `${p}. ${c === car ? 'You' : names.get(c.id)}${c === car ? '' : c.finished ? '' : ' (still racing)'}`; if (c === car) li.style.color = 'var(--accent)'; list.append(li); });
+    const own = car.lapTimes.map((x, i) => `L${i + 1} ${clock(x)}${x === best ? '*' : ''}`).join('  ');
+    $('total').textContent = `You finished ${ordinal(pos)} of ${N}. Total ${clock(race.time)}, best lap ${clock(best)}. ${own}. Contacts: ${race.events.filter((e) => e.kind === 'contact' && e.cars.includes(car.id)).length}. Barrier hits: ${race.events.filter((e) => e.kind === 'wall' && e.cars[0] === car.id).length}.`;
     $('results').hidden = false;
+  }
+
+  function placeCar(i: number, a: number, dt: number, paused: boolean, isPlayer: boolean) {
+    const c = race.cars[i], m = models[i], p = prev[i];
+    const x = p.x + (c.x - p.x) * a, y = p.y + (c.y - p.y) * a, z = p.z + (c.z - p.z) * a, h = p.h + wrapAngle(c.heading - p.h) * a, ground = groundHeight(TRACK, c.s, c.lat);
+    const dist = Math.hypot(x - camera.position.x, z - camera.position.z), full = isPlayer || dist < NEAR;
+    m.full.group.visible = full; m.proxy.group.visible = !full;
+    const speed = Math.hypot(c.vx, c.vz), slope = c.airborne ? Math.atan2(c.vy, Math.max(speed, 12)) : Math.atan2(groundHeight(TRACK, c.s + 2, c.lat) - groundHeight(TRACK, c.s - 2, c.lat), 4) * (Math.cos(c.heading - Math.atan2(c.vx, c.vz)) || 1);
+    const pitch = -Math.max(-0.2, Math.min(0.2, slope));
+    if (full) { m.full.group.position.set(x, ground, z); m.full.group.rotation.y = h; m.full.update(t, paused ? 0 : dt, { ride: c.ride, steer: c.steer, throttle: c.throttle, altitude: y - ground, pitch }); }
+    else { const g = m.proxy.group; g.position.set(x, y, z); g.rotation.set(pitch, h, -c.steer * 0.09, 'YXZ'); }
+    return { x, y, z, h, ground, speed };
   }
 
   return {
@@ -80,53 +134,67 @@ export function startRace(o: RaceOptions) {
     setAi(v: boolean) { ai = v; controls(); say(v ? `AI DRIVING  ·  ${approach.toUpperCase()}` : 'YOU HAVE CONTROL'); },
     setApproach(a: Approach) { approach = a; controls(); say(a.toUpperCase()); },
     pause(v: boolean) { audio?.pause(v); },
-    cycleView() { angle = angle === 40 ? 30 : angle === 30 ? 50 : 40; viewBtn(); },
+    cycleView() { mode = mode === 'race' ? 'follow' : 'race'; viewBtn(); },
     toggleFps() { showFps = !showFps; viewBtn(); },
     mute() { if (audio) $('mute').textContent = audio.toggleMute() ? 'Sound off' : 'Sound on'; },
     frame(dt: number, paused: boolean) {
       fpsAcc += dt; fpsN++;
-      if (fpsAcc > 0.5) { fpsText = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms`; fpsAcc = fpsN = 0; if (showFps) $('fpsline').textContent = fpsText; }
+      if (fpsAcc > 0.5) { if (showFps) $('fpsline').textContent = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms  ·  ${N} cars  ·  built in ${buildMs} ms`; fpsAcc = fpsN = 0; }
       const w = $('racecanvas'); camera.aspect = w.clientWidth / Math.max(1, w.clientHeight);
       if (!paused) {
         t += dt; acc += dt; while (acc >= STEP) { tick(); acc -= STEP; }
         bannerFor -= dt; shake *= Math.exp(-7 * dt); view.tick(dt);
       }
       // draw between the last two simulation steps so motion stays smooth on any screen
-      const a = Math.min(1, acc / STEP), x = prev.x + (car.x - prev.x) * a, y = prev.y + (car.y - prev.y) * a, z = prev.z + (car.z - prev.z) * a, h = prev.h + wrapAngle(car.heading - prev.h) * a;
-      const ground = groundHeight(TRACK, car.s, car.lat), speed = Math.hypot(car.vx, car.vz), forward = car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
-      const slope = car.airborne ? Math.atan2(car.vy, Math.max(speed, 12)) : Math.atan2(groundHeight(TRACK, car.s + 2, car.lat) - groundHeight(TRACK, car.s - 2, car.lat), 4) * (Math.cos(car.heading - Math.atan2(car.vx, car.vz)) || 1);
-      model.group.position.set(x, ground, z); model.group.rotation.y = h;
-      model.update(t, paused ? 0 : dt, { ride: car.ride, steer: car.steer, throttle: car.throttle, altitude: y - ground, pitch: -Math.max(-0.2, Math.min(0.2, slope)) });
+      const a = Math.min(1, acc / STEP);
+      const me = placeCar(pi, a, dt, paused, true), { x, y, z, h, ground, speed } = me;
+      const forward = car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
       if (!paused) {
-        // tactical follow camera: high and tilted so the road ahead reads like a map, easing flatter and wider as speed builds
-        const frac = Math.min(1, speed / 75), travel = forward > 8 ? Math.atan2(car.vx, car.vz) : h, want = h + wrapAngle(travel - h) * 0.35;
-        const bend = sampleAt(TRACK, car.s + 25 + speed * 0.7).k, bendWant = Math.max(-0.22, Math.min(0.22, bend * 55)); // swing a little into the coming corner
-        camBend += (bendWant - camBend) * (1 - Math.exp(-1.8 * dt));
-        camYaw += wrapAngle(want + camBend - camYaw) * (1 - Math.exp(-4.2 * dt)); camY += (y - camY) * (1 - Math.exp(-5 * dt));
-        const rad = Math.PI / 180, pitch = (angle - 7 * frac) * rad, fov = (camera.aspect < 1 ? 64 : 48) + 8 * frac, height = (19 + 3 * frac) * zoom;
+        const cam = CAMS[mode], frac = Math.min(1, speed / 75), travel = forward > 8 ? Math.atan2(car.vx, car.vz) : h;
+        // yaw: follow the nose, leaning only a little toward the direction of travel so a slide stays readable
+        const lean = Math.max(-cam.spin, Math.min(cam.spin, wrapAngle(travel - h) * 0.3));
+        // anticipation: look toward where the road is heading beyond the car's own heading, and relax the moment the car catches up with it
+        const ahead = sampleAt(TRACK, car.s + 20 + speed * 0.65), road = Math.atan2(ahead.tx, ahead.tz);
+        const need = Math.max(-cam.bend, Math.min(cam.bend, wrapAngle(road - h) * 0.6)) * Math.min(1, speed / 25) * (1 - 0.8 * car.slide) * (car.spinning ? 0 : 1);
+        camBend += (need - camBend) * (1 - Math.exp(-(Math.abs(need) > Math.abs(camBend) ? 4 : 9) * dt));
+        camYaw += wrapAngle(h + lean + camBend - camYaw) * (1 - Math.exp(-7 * dt)); camY += (y - camY) * (1 - Math.exp(-5 * dt));
+        const rad = Math.PI / 180, pitch = (cam.pitch - cam.flatten * frac) * rad, fov = (camera.aspect < 1 ? cam.portraitFov : cam.fov) + 8 * frac * (mode === 'race' ? 1 : 0.6), height = (cam.height + (mode === 'race' ? 3 : 0.8) * frac) * zoom;
         const back = height / Math.tan(pitch + fov * 0.2 * rad), reach = height / Math.tan(pitch);
         const jig = () => (Math.random() - 0.5) * (shake + 0.04 * frac * frac + car.compression * 0.06);
-        const cx = x - Math.sin(camYaw) * back, cz = z - Math.cos(camYaw) * back, cy = Math.max(ground + 4, camY + height);
+        const cx = x - Math.sin(camYaw) * back, cz = z - Math.cos(camYaw) * back, cy = Math.max(ground + (mode === 'race' ? 4 : 1.8), camY + height);
         camera.position.set(cx + jig(), cy + jig(), cz + jig());
         camera.lookAt(cx + Math.sin(camYaw) * reach, cy - Math.tan(pitch) * reach, cz + Math.cos(camYaw) * reach);
         camera.fov = fov; camera.updateProjectionMatrix();
         // gantry beams would hang between the camera and the car, so they step aside as it passes
         for (const g of view.gantries) { const d = ((car.s - g.s) % TRACK.length + TRACK.length) % TRACK.length; g.top.visible = !(d < back + 6 || d > TRACK.length - 3); }
-        view.streak(x, y, z, car.vx, car.vz, Math.max(0, (speed - 28) / 45));
+        view.streak(x, y, z, car.vx, car.vz, Math.max(0, (speed - 28) / 45), dt, mode === 'follow');
         $('vignette').style.opacity = String(Math.min(1, Math.max(0, (speed - 35) / 45)));
         view.key.position.set(x + 14, y + 26, z - 10); view.key.target.position.set(x, 0, z);
-        audio?.drive({ speed, throttle: car.throttle, slide: car.slide, rough: roughness(TRACK, car.s, car.lat) * (car.airborne ? 0 : 1) });
+      }
+      for (let i = 0; i < N; i++) if (i !== pi) placeCar(i, a, dt, paused, false);
+      if (!paused) {
+        const load = Math.abs(car.steer) * Math.min(1, Math.max(0, (speed - 9) / 17));
+        audio?.drive({ speed, throttle: car.throttle, power: car.power, load, slide: car.slide, rough: roughness(TRACK, car.s, car.lat) * (car.airborne ? 0 : 1) });
+        const order = standings(), pos = order.indexOf(car) + 1;
         $('speed').textContent = String(Math.round(speed * 3.6));
-        $('lapline').textContent = `LAP ${Math.max(1, car.lap)} / ${LAPS}`;
+        $('lapline').textContent = `P${pos}/${N}  ·  LAP ${Math.max(1, car.lap)}/${LAPS}`;
         $('times').textContent = `${clock(car.lap > 0 ? race.time - car.lapStart : 0)}${car.lapTimes.length ? `   best ${clock(Math.min(...car.lapTimes))}` : ''}`;
         document.querySelectorAll<HTMLElement>('#ridebar span').forEach((e) => { e.classList.toggle('on', e.dataset.r === car.ride); e.classList.toggle('pend', e.dataset.r === car.pending && car.pending !== car.ride); });
         $('slide').style.width = `${car.slide * 100}%`; $('slide').classList.toggle('low', car.slide >= 0.7);
         const travelLeft = Math.max(0, Math.min(1, (y - ground - MIN_CLEARANCE) / 0.85));
         $('cushion').style.width = `${travelLeft * 100}%`; $('cushion').classList.toggle('low', travelLeft < 0.18);
         $('banner').textContent = car.wrongWay > 0.8 ? 'WRONG WAY' : bannerFor > 0 && !done ? banner : '';
+        towerClock -= dt;
+        if (towerClock <= 0) { // timing tower: the cars around you, with gaps
+          towerClock = 0.25; const from = Math.max(0, Math.min(N - 7, pos - 4)), rows = order.slice(from, from + 7), tower = $('tower'); tower.textContent = '';
+          for (const c of rows) {
+            const p = order.indexOf(c) + 1, gap = c === car ? '' : `${p < pos ? '-' : '+'}${(Math.abs(c.progress - car.progress) / Math.max(25, speed)).toFixed(1)}`, row = document.createElement('div');
+            row.textContent = `${String(p).padStart(2)}  ${c === car ? 'YOU' : (names.get(c.id) ?? '').toUpperCase().slice(0, 14).padEnd(14)}  ${gap}`; if (c === car) row.className = 'me'; tower.append(row);
+          }
+        }
         drawMap();
       }
     },
-    dispose() { $('racecanvas').removeEventListener('wheel', wheel); $('vignette').style.opacity = '0'; model.dispose(); view.dispose(); audio?.close(); },
+    dispose() { $('racecanvas').removeEventListener('wheel', wheel); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); audio?.close(); },
   };
 }

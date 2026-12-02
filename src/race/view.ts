@@ -39,7 +39,9 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     c.fillStyle = '#30353f'; c.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 5000; i++) { c.fillStyle = r() > 0.5 ? '#3a404b' : '#272b34'; c.fillRect(r() * 512, r() * 512, 3, 3 + r() * 6); }
     c.fillStyle = '#f2a900'; c.fillRect(8, 0, 10, 512); c.fillRect(494, 0, 10, 512);
-    c.fillStyle = '#e9edf3'; c.fillRect(168, 40, 6, 200); c.fillRect(338, 40, 6, 200);
+    c.fillStyle = '#e9edf3'; for (let y = 0; y < 512; y += 64) { c.fillRect(168, y + 8, 5, 28); c.fillRect(339, y + 8, 5, 28); } // short lane dashes every 3 m
+    c.fillStyle = 'rgba(233,237,243,.55)'; for (let y = 0; y < 512; y += 32) { c.fillRect(24, y + 4, 14, 5); c.fillRect(474, y + 4, 14, 5); } // edge ticks every 1.5 m
+    c.fillStyle = 'rgba(255,255,255,.1)'; for (let y = 0; y < 512; y += 128) c.fillRect(44, y + 96, 424, 7); // faint cross bands every 6 m
     c.fillStyle = 'rgba(255,255,255,.13)'; c.fillRect(20, 440, 472, 16);
   }));
   scene.add(ribbon(t, 0, t.length, 8, 2, (_s, i) => [t.half - (i / 8) * t.half * 2, 0], 24, std({ map: asphalt, roughness: 0.78 })));
@@ -80,6 +82,14 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   for (let s = 0; s < t.length; s += 18) for (const side of [1, -1]) { const a = sampleAt(t, s); posts.push({ x: a.x + a.tz * side * (t.half + 2), y: 0, z: a.z - a.tx * side * (t.half + 2) }); }
   scatter(new THREE.BoxGeometry(0.22, 5, 0.22), std({ color: '#161a22' }), posts.map((p) => ({ ...p, y: 2.5 })));
   scatter(new THREE.BoxGeometry(0.42, 0.7, 0.42), lit('#ffe6ad'), posts.map((p) => ({ ...p, y: 5.2 })));
+
+  // sponsor hoardings: a board every ~35 m, alternating sides, set back behind the lamp posts
+  const sponsors = ['OKKA', 'HALVERSEN', 'VANTA CELL', 'MERIDIAN', 'NOVA TEU', 'CORVID', 'BRASA', 'TALLOW', 'RIDGELINE'], hoardCols = ['#b8402c', '#e9e6dc', '#244a58', '#d89a18', '#1b1e26', '#2f8f4e', '#c04fb2', '#1f4fd8', '#5b6573'];
+  sponsors.forEach((name, k) => {
+    const list: { x: number; y: number; z: number; ry: number }[] = [];
+    for (let s = k * 35 + 12, n = 0; s < t.length; s += 9 * 35, n++) { const side = (n + k) % 2 ? 1 : -1, a = sampleAt(t, s), lat = side * (t.half + 4.6); list.push({ x: a.x + a.tz * lat, y: 1.55, z: a.z - a.tx * lat, ry: Math.atan2(-side * a.tz, side * a.tx) }); }
+    scatter(new THREE.PlaneGeometry(8, 1.7), new THREE.MeshBasicMaterial({ map: board(name, hoardCols[k], k === 1 || k === 3 ? '#14171d' : '#f4efe2', 512, 108), side: THREE.DoubleSide }), list);
+  });
 
   // bend markers point the way before tight corners
   const arrow = (dir: number) => canvas(256, 128, (c) => { c.fillStyle = '#ffb21e'; c.fillRect(0, 0, 256, 128); c.fillStyle = '#14171d'; if (dir < 0) { c.translate(256, 0); c.scale(-1, 1); } for (const x of [30, 110]) { c.beginPath(); c.moveTo(x, 14); c.lineTo(x + 70, 64); c.lineTo(x, 114); c.lineTo(x + 38, 114); c.lineTo(x + 108, 64); c.lineTo(x + 38, 14); c.fill(); } });
@@ -130,21 +140,26 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const sparks = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#ffc457', size: 0.22, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }));
   sparks.frustumCulled = false; scene.add(sparks);
   let next = 0;
-  // speed streaks: loose specks in the air that stay put while the car passes, so they stretch into lines at speed
-  const SN = 70, sp = new Float32Array(SN * 6), sx = Array.from({ length: SN }, () => ({ x: 0, y: -50, z: 0 }));
-  const stg = new THREE.BufferGeometry(); stg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
-  const streakMat = new THREE.LineBasicMaterial({ color: '#d6e8ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  // wind: long, faint streaks that flow past the car along its direction of travel, starting beside and above it (never far ahead)
+  const SN = 56, sp = new Float32Array(SN * 6), sc = new Float32Array(SN * 6), sx = Array.from({ length: SN }, () => ({ lat: 0, h: 0, ahead: -99, len: 1 }));
+  for (let i = 0; i < SN; i++) sc.set([1, 1, 1, 0, 0, 0], i * 6); // bright at the head, fading to nothing
+  const stg = new THREE.BufferGeometry(); stg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); stg.setAttribute('color', new THREE.BufferAttribute(sc, 3));
+  const streakMat = new THREE.LineBasicMaterial({ vertexColors: true, color: '#cfe4ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   const streaks = new THREE.LineSegments(stg, streakMat); streaks.frustumCulled = false; scene.add(streaks);
+  let wdx = 0, wdz = 1;
   return {
     scene, key, gantries,
     /** Call each frame with the car's position and velocity; amount is 0..1. */
-    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number) {
-      streakMat.opacity = amount * 0.5; streaks.visible = amount > 0.01; if (!streaks.visible) return;
-      const sp2 = Math.hypot(vx, vz) || 1, dx = vx / sp2, dz = vz / sp2, len = 0.05 * sp2 * (0.4 + amount);
+    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false) {
+      streakMat.opacity = amount * 0.42; streaks.visible = amount > 0.01; if (!streaks.visible) return;
+      const sp2 = Math.hypot(vx, vz) || 1, k = 1 - Math.exp(-9 * dt);
+      wdx += (vx / sp2 - wdx) * k; wdz += (vz / sp2 - wdz) * k; const wl = Math.hypot(wdx, wdz) || 1, dx = wdx / wl, dz = wdz / wl;
+      const len = Math.min(7, 1.2 + 0.07 * sp2) * (0.6 + 0.4 * amount);
       for (let i = 0; i < SN; i++) {
-        const q = sx[i], ahead = (q.x - x) * dx + (q.z - z) * dz;
-        if (q.y < -40 || ahead < -18 || ahead > 70) { const f = 10 + Math.random() * 55, side = (Math.random() - 0.5) * 30; q.x = x + dx * f - dz * side; q.z = z + dz * f + dx * side; q.y = y + 0.3 + Math.random() * 7; }
-        sp.set([q.x, q.y, q.z, q.x - dx * len, q.y, q.z - dz * len], i * 6);
+        const q = sx[i]; q.ahead -= sp2 * 0.8 * dt;
+        if (q.ahead < -18) { q.ahead = 2 + Math.random() * 8; q.lat = (Math.random() < 0.5 ? -1 : 1) * (1.7 + Math.random() * 4.6); q.h = (low ? 0.4 : 0.3) + Math.random() * (low ? 1.6 : 3.4); q.len = 0.6 + Math.random() * 0.8; }
+        const px = x + dx * q.ahead + dz * q.lat, pz = z + dz * q.ahead - dx * q.lat, L = len * q.len;
+        sp.set([px, y + q.h, pz, px + dx * L, y + q.h, pz + dz * L], i * 6);
       }
       stg.attributes.position.needsUpdate = true;
     },

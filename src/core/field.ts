@@ -1,0 +1,38 @@
+// A starting grid for a race. Pure data: later the career decides who is in the field; for now it is generated.
+import type { Approach, CarBuild, CarEntry, DriverProfile, RaceEntry, RaceRelation } from './types.ts';
+import { LIVERIES, PRESETS, clone } from './build.ts';
+import { noise } from '../race/sim.ts';
+
+const FIRST = ['Ines', 'Kofi', 'Mara', 'Teodor', 'Yuki', 'Rafa', 'Delia', 'Oskar', 'Priya', 'Benno', 'Lucia', 'Anders', 'Naomi', 'Cass', 'Viktor', 'Soraya', 'Hale', 'Mirela', 'Jun'];
+const LAST = ['Okafor', 'Brandt', 'Valdez', 'Nakamura', 'Ferreira', 'Holm', 'Duarte', 'Sato', 'Lindqvist', 'Mbeki', 'Rosen', 'Quill', 'Arden', 'Voss', 'Kerr', 'Novak', 'Sims', 'Tanaka', 'Wray'];
+const TEAMS = ['Halverson', 'Okka', 'Meridian', 'Vanta', 'Nova', 'Corvid', 'Brasa', 'Tallow', 'Ridgeline', 'Quill'];
+const TEAM_LIVERY = ['crimson', 'ember', 'glacier', 'nightjar', 'verdant', 'cobalt', 'orchid', 'slate', 'saffron', 'marigold'];
+const BASES = [0, 1, 3, 4, 0, 1, 3, 4, 2]; // preset indexes the rivals' cars start from (placeholder: parts catalogue comes with Stage 5)
+
+export interface FieldCar { entry: CarEntry; driver: DriverProfile; approach: Approach; name: string }
+
+/**
+ * A grid of `size` cars with the player in `slot` (0 = pole). Rivals come in two-car teams.
+ * Placeholder compromises: rival cars are re-skinned example builds, and their regard for the player is drawn from their personality.
+ */
+export function makeField(player: CarEntry, playerDriver: DriverProfile, seed: number, size = 20, slot = 11) {
+  const rnd = (n: number) => noise(seed, 5000 + n);
+  const rivals: FieldCar[] = [];
+  for (let i = 0; i < size - 1; i++) {
+    const team = i >> 1, id = `r${i + 1}`, n = i * 7;
+    const b: CarBuild = clone(PRESETS[BASES[Math.floor(rnd(n) * BASES.length)]].build);
+    b.livery = TEAM_LIVERY[team % TEAM_LIVERY.length]; b.number = 3 + ((i * 11 + team * 5) % 96);
+    if (!(b.livery in LIVERIES)) b.livery = 'ember';
+    const aggression = 0.15 + 0.8 * rnd(n + 1), discipline = 0.2 + 0.7 * rnd(n + 2);
+    const driver: DriverProfile = { id, name: `${FIRST[i % FIRST.length]} ${LAST[(i * 5 + 3) % LAST.length]}`, pace: 0.5 + 0.38 * rnd(n + 3), consistency: 0.35 + 0.55 * rnd(n + 4), racecraft: 0.3 + 0.65 * rnd(n + 5), persona: { aggression, discipline } };
+    const approach: Approach = aggression > 0.65 ? 'aggressive' : aggression < 0.35 ? 'defensive' : 'balanced';
+    rivals.push({ entry: { teamId: `team-${team}`, driverId: id, build: b }, driver, approach, name: TEAMS[team % TEAMS.length] });
+  }
+  // grid order: rivals fill every slot but the player's, ordered by pace with a little qualifying luck
+  const order = [...rivals].sort((a, b) => b.driver.pace + rnd(900 + rivals.indexOf(b)) * 0.25 - (a.driver.pace + rnd(900 + rivals.indexOf(a)) * 0.25));
+  order.splice(Math.min(slot, order.length), 0, { entry: player, driver: playerDriver, approach: 'balanced', name: 'You' });
+  // placeholder relations: rivals with an aggressive streak start out thinking less of the player. The relationship system replaces this.
+  const relations: RaceRelation[] = rivals.map((r) => ({ from: r.driver.id, to: playerDriver.id, regard: Math.max(0.1, Math.min(0.9, 0.55 - (r.driver.persona.aggression - 0.5) * 0.5 + (rnd(+r.driver.id.slice(1) * 7 + 6) - 0.5) * 0.3)), respect: 0.35 + 0.3 * rnd(+r.driver.id.slice(1) * 7 + 6) }));
+  const entry: Pick<RaceEntry, 'cars' | 'drivers' | 'relations'> = { cars: order.map((o) => o.entry), drivers: order.map((o) => o.driver), relations };
+  return { entry, field: order };
+}
