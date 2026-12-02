@@ -1,8 +1,8 @@
 import type { CarBuild, ChassisId, ControlId, EngineId, RideHeight } from './types.ts';
-import { RIDE } from './build.ts';
+import { PANELS, RIDE } from './build.ts';
 
 // Every component effect lives here and is calculated once (one level only). All numbers are tunable placeholders.
-export interface CarStats { mass: number; thrust: number; topSpeed: number; drag: number; grip: number; brake: number; turn: number; stability: number; lift: number }
+export interface CarStats { shield: number; ideal: RideHeight; mass: number; thrust: number; topSpeed: number; drag: number; grip: number; brake: number; turn: number; stability: number; lift: number }
 export const GRAVITY = 15;
 
 /** Ride height changes how the same car behaves. The car's own parts decide how good it is; this decides its character. */
@@ -15,12 +15,13 @@ export interface Handling {
   yaw: number;    // how quickly the nose responds to that steering (1/s)
   hold: number;   // how quickly sideways motion is cancelled: low values feel floaty
   limit: number;  // load the rear takes before it starts to step out
+  under: number;  // how much of its turning ability the car can use: below 1 it pushes wide (understeer)
   spring: number; // cushion stiffness
 }
 export const HANDLING: Record<RideHeight, Handling> = {
-  low: { grip: 1.045, accel: 1.045, brake: 1.04, spool: 5.6, steer: 13, yaw: 11.5, hold: 10, limit: 0.93, spring: 105 },
-  medium: { grip: 1, accel: 1, brake: 1, spool: 3.9, steer: 8.5, yaw: 7.8, hold: 7.5, limit: 1.13, spring: 75 },
-  high: { grip: 0.99, accel: 0.99, brake: 0.985, spool: 2.7, steer: 4.8, yaw: 4.4, hold: 4.8, limit: 1.6, spring: 52 },
+  low: { grip: 1.045, accel: 1.045, brake: 1.04, spool: 5.6, steer: 13, yaw: 11.5, hold: 8.6, limit: 0.93, under: 1.1, spring: 105 },
+  medium: { grip: 1, accel: 1, brake: 1, spool: 3.9, steer: 8.5, yaw: 7.8, hold: 6.3, limit: 1.13, under: 1, spring: 75 },
+  high: { grip: 1.03, accel: 0.99, brake: 0.99, spool: 2.7, steer: 4.8, yaw: 4.4, hold: 3.7, limit: 1.6, under: 0.88, spring: 52 },
 };
 /** Handling at any emitter height, so a switch blends smoothly instead of snapping between settings. */
 export function handlingAt(height: number): Handling {
@@ -41,6 +42,7 @@ export function carStats(b: CarBuild): CarStats {
   let grip = 0, turn = ctl.turn, stability = ctl.stability + ch.stability, drag = ctl.drag * ch.drag;
   for (const k of Object.keys(AERO) as (keyof typeof AERO)[]) if (b.aero[k]) { grip += AERO[k].grip; turn += AERO[k].turn; stability += AERO[k].stability; drag += AERO[k].drag; }
   return {
+    shield: PANELS[b.mount].sideProtection, ideal: 'medium' as RideHeight, // the ride height the car's parts are designed around; manufacturers may favour others later
     mass, drag, turn, stability,
     thrust: (engines[0].thrust + engines[1].thrust) / mass,
     topSpeed: (engines[0].top + engines[1].top) / 2 / Math.sqrt(drag),

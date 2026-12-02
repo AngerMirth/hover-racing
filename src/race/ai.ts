@@ -10,7 +10,7 @@ import { sampleAt } from './track.ts';
  */
 export function driverPlan(d: DriverProfile, _a: Approach) {
   return {
-    corner: 0.9 * (0.78 + 0.28 * d.pace), brake: 0.68, line: 0.55 * (0.6 + 0.5 * d.racecraft),
+    corner: 0.9 * (0.74 + 0.33 * d.pace), brake: 0.68, line: 0.55 * (0.6 + 0.5 * d.racecraft),
     wobble: (1 - d.consistency) * 0.1,
     // how early the driver notices the rear getting loose (share of the limit)
     caution: 0.8 + 0.15 * d.racecraft,
@@ -39,7 +39,7 @@ export function createAi(profile: DriverProfile) {
     const want = Math.atan2(aim.x + aim.tz * offset - c.x, aim.z - aim.tx * offset - c.z);
     const err = wrapAngle(want - c.heading);
     // feed-forward: start turning early enough that a slow-responding car still arrives on the line
-    const cap = Math.min(2.1, (c.stats.grip * h.grip * 1.2) / Math.max(speed, 8)) * c.stats.turn * Math.min(1, 0.35 + speed / 18);
+    const cap = Math.min(2.1, (c.stats.grip * h.grip * 1.2) / Math.max(speed, 8)) * c.stats.turn * h.under * Math.min(1, 0.35 + speed / 18);
     const feed = (speed * sampleAt(t, c.s + speed * lag).k) / Math.max(0.2, cap);
     const steer = Math.max(-1, Math.min(1, feed * 0.9 + err * (1.4 + 0.6 * h.yaw / 11) - c.yawRate * (0.12 + 0.2 * (1 - Math.min(1, h.yaw / 11))) + Math.sin(r.time * 2.3 + profile.pace * 9) * plan.wobble));
 
@@ -55,7 +55,7 @@ export function createAi(profile: DriverProfile) {
       const s = c.s + d, k = Math.abs(sampleAt(t, s).k);
       if (k < 0.002) continue;
       const corner = Math.floor(s / 45), mood = 1 + (noise(r.seed + salt, corner + c.lap * 131) - 0.5) * 0.12 * (1.05 - profile.consistency);
-      const v2 = (c.stats.grip * Math.min(hw.grip, h.grip) * plan.corner * mood * (0.86 + 0.14 * Math.min(1, hw.yaw / 11)) * Math.min(1.1, c.stats.turn)) / k;
+      const v2 = (c.stats.grip * Math.min(hw.grip, h.grip) * plan.corner * mood * Math.min(1.1, c.stats.turn) * Math.min(1, hw.under)) / k;
       limit = Math.min(limit, Math.sqrt(v2 + 2 * c.stats.brake * hw.brake * plan.brake * Math.max(0, d - speed * 0.15)));
     }
     let throttle = speed < limit - 0.5 ? 1 : speed > limit + 1.5 ? -1 : 0.35;

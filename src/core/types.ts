@@ -49,7 +49,10 @@ export interface CarEntry { teamId: string; driverId: string; build: CarBuild }
 export interface Team { id: string; name: string; entries: CarEntry[] } // player: exactly 1; rivals: 1 or 2
 
 export interface RaceFormat { kind: 'sprint' | 'endurance'; laps: number; trackId: string }
-export interface RaceEntry { format: RaceFormat; cars: CarEntry[]; drivers: DriverProfile[]; seed: number }
+/** How one driver feels about another (0..1, 0.5 neutral). Rivals consult this when deciding whether to challenge. Filled in by the relationship system later. */
+export interface RaceRelation { from: string; to: string; regard: number; respect: number }
+/** cars are in grid order (first = pole). */
+export interface RaceEntry { format: RaceFormat; cars: CarEntry[]; drivers: DriverProfile[]; seed: number; relations?: RaceRelation[] }
 export interface RaceEvent { time: number; kind: string; cars: string[]; detail?: string }
 export interface RaceReport { order: string[]; events: RaceEvent[] }
 

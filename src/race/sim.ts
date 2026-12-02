@@ -1,5 +1,5 @@
 // Deterministic race simulation. No graphics, no career access: RaceEntry in, RaceReport out.
-import type { RaceEntry, RaceEvent, RaceReport, RideHeight, DriverAssistSpec } from '../core/types.ts';
+import type { DriverProfile, RaceEntry, RaceEvent, RaceReport, RideHeight, DriverAssistSpec } from '../core/types.ts';
 import { GRAVITY, carStats, handlingAt, type CarStats } from '../core/stats.ts';
 import { RIDE } from '../core/build.ts';
 import { type Track, groundHeight, project, roughness } from './track.ts';
@@ -17,7 +17,7 @@ export const SLIDE_FELT = 0.3, SLIDE_CATCH = 0.7;
 /** The only way to control a car, whether it comes from keys, touch or an AI driver. */
 export interface Commands { steer: number; throttle: number; ride: RideHeight }
 export interface CarState {
-  id: string; stats: CarStats; assist: DriverAssistSpec;
+  id: string; team: string; stats: CarStats; assist: DriverAssistSpec;
   x: number; y: number; z: number; vx: number; vy: number; vz: number; heading: number; yawRate: number;
   steer: number; throttle: number; ride: RideHeight; target: number; ground: number; index: number; s: number; lat: number;
   pending: RideHeight; arm: number;       // requested height, and time left before it engages
@@ -28,7 +28,12 @@ export interface CarState {
   airborne: boolean; spinning: boolean; wrongWay: number; impactCooldown: number;
   progress: number; lap: number; lapStart: number; lapTimes: number[]; finished: boolean;
 }
-export interface RaceState { track: Track; laps: number; seed: number; time: number; countdown: number; cars: CarState[]; events: RaceEvent[] }
+export interface RaceState {
+  track: Track; laps: number; seed: number; time: number; countdown: number; cars: CarState[]; events: RaceEvent[];
+  finishOrder: string[]; touch: Map<string, number>; profiles: Record<string, DriverProfile>; relations: Map<string, { regard: number; respect: number }>;
+}
+/** How `from` feels about `to`. Neutral when nothing is known. */
+export const relation = (r: RaceState, from: string, to: string) => r.relations.get(`${from}>${to}`) ?? { regard: 0.5, respect: 0.5 };
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 export const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -48,18 +53,62 @@ export function setRide(c: CarState, ride: RideHeight) { c.ride = c.pending = ri
 
 export function createRace(entry: RaceEntry, track: Track): RaceState {
   const cars = entry.cars.map((c, i): CarState => {
-    const s = (track.length - 8 - i * 9) % track.length, p = track.samples[Math.floor(s / track.step)], lat = entry.cars.length > 1 ? (i % 2 ? -4 : 4) : 0;
+    const s = (track.length - 8 - i * 7.5) % track.length, p = track.samples[Math.floor(s / track.step)], lat = entry.cars.length > 1 ? (i % 2 ? -4 : 4) : 0;
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
-    return { id: c.driverId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 },
+    return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 },
       x, z, y: RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: 0, index: at.index, s: at.s, lat: at.lat,
       pending: 'medium', arm: 0, power: 0, slide: 0, slideDir: 0, spin: 0, spinRate: 0, compression: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
   });
-  return { track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3, cars, events: [] };
+  const relations = new Map((entry.relations ?? []).map((x) => [`${x.from}>${x.to}`, { regard: x.regard, respect: x.respect }] as const));
+  return { track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3, cars, events: [], finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
 }
 
 export function step(r: RaceState, commands: Commands[], dt = STEP) {
   if (r.countdown > 0) r.countdown = Math.max(0, r.countdown - dt); else r.time += dt;
   r.cars.forEach((c, i) => stepCar(r, c, commands[i], dt));
+  collide(r, dt);
+}
+
+// ---- contact between cars -------------------------------------------------------------
+// Each car is three overlapping circles along its length. Contact pushes cars apart, trades momentum by mass,
+// turns the cars by where they were hit, and rubs speed away along the contact. It is the whole of shoving and blocking.
+const CAR_R = 1.05, OFFSETS = [1.55, 0, -1.55], INERTIA = 1.6, BOUNCE = 0.22, RUB = 0.35;
+function collide(r: RaceState, dt: number) {
+  for (const [k, v] of r.touch) { if (v - dt <= 0) r.touch.delete(k); else r.touch.set(k, v - dt); }
+  const cs = r.cars;
+  for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) {
+    const a = cs[i], b = cs[j];
+    if (Math.abs(a.x - b.x) > 7 || Math.abs(a.z - b.z) > 7 || Math.abs(a.y - b.y) > 1.1) continue;
+    const ma = a.stats.mass, mb = b.stats.mass, ia = ma * INERTIA, ib = mb * INERTIA;
+    const fax = Math.sin(a.heading), faz = Math.cos(a.heading), fbx = Math.sin(b.heading), fbz = Math.cos(b.heading);
+    for (const oa of OFFSETS) for (const ob of OFFSETS) {
+      const rax = fax * oa, raz = faz * oa, rbx = fbx * ob, rbz = fbz * ob;
+      let dx = b.x + rbx - (a.x + rax), dz = b.z + rbz - (a.z + raz); const d = Math.hypot(dx, dz);
+      if (d >= CAR_R * 2) continue;
+      if (d < 1e-4) { dx = Math.cos(a.heading); dz = -Math.sin(a.heading); } else { dx /= d; dz /= d; }
+      const pen = CAR_R * 2 - d, wa = mb / (ma + mb);
+      a.x -= dx * pen * wa * 0.5; a.z -= dz * pen * wa * 0.5; b.x += dx * pen * (1 - wa) * 0.5; b.z += dz * pen * (1 - wa) * 0.5;
+      // relative velocity at the contact point, including each car's rotation
+      const vax = a.vx + a.yawRate * raz, vaz = a.vz - a.yawRate * rax, vbx = b.vx + b.yawRate * rbz, vbz = b.vz - b.yawRate * rbx;
+      const rvx = vbx - vax, rvz = vbz - vaz, vn = rvx * dx + rvz * dz;
+      if (vn >= 0) continue;
+      const ca = raz * dx - rax * dz, cb = rbz * dx - rbx * dz, jn = (-(1 + BOUNCE) * vn) / (1 / ma + 1 / mb + (ca * ca) / ia + (cb * cb) / ib);
+      a.vx -= (jn * dx) / ma; a.vz -= (jn * dz) / ma; b.vx += (jn * dx) / mb; b.vz += (jn * dz) / mb;
+      a.yawRate -= (jn * ca) / ia; b.yawRate += (jn * cb) / ib;
+      // rubbing: sliding along each other drags speed away and trades some of it
+      const tx = rvx - vn * dx, tz = rvz - vn * dz, tl = Math.hypot(tx, tz);
+      if (tl > 0.01) { const f = Math.min(tl, RUB * jn) / tl, ux = tx * f, uz = tz * f; a.vx += (ux * mb) / (ma + mb); a.vz += (uz * mb) / (ma + mb); b.vx -= (ux * ma) / (ma + mb); b.vz -= (uz * ma) / (ma + mb); }
+      const power = -vn, key = `${i}-${j}`;
+      if (power > 1.5 && !r.touch.has(key)) {
+        r.touch.set(key, 0.4); r.events.push({ time: r.time, kind: 'contact', cars: [a.id, b.id], detail: power.toFixed(1) });
+        // a hit from the side unsettles a car more when its side protection is poor
+        for (const [c, n] of [[a, dx], [b, -dx]] as const) {
+          const fx = Math.sin(c.heading), fz = Math.cos(c.heading), sideways = Math.abs(n * fz - (n === dx ? dz : -dz) * fx);
+          if (power > 3 && c.spin <= 0) { c.slide = Math.min(0.85, c.slide + power * 0.014 * (0.4 + sideways) * (1.35 - 0.5 * c.stats.shield)); c.slideDir = Math.sign(c.yawRate) || c.slideDir; }
+        }
+      }
+    }
+  }
 }
 
 function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
@@ -85,14 +134,18 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
 
   // the rear: cornering, drive and braking all draw on the same grip. Ask for too much and it steps out.
   const turnDir = Math.abs(c.steer) > 0.08 ? Math.sign(c.steer) : 0;
+  let load = 0;
+  const esc = clamp((1.4 - h.limit) / 0.5, 0, 1); // how strongly a slipping tail escalates: strong on low, mild on mid, absent on high
   const countering = c.slide > 0.1 && turnDir !== 0 && turnDir !== c.slideDir;
   if (c.spin <= 0) {
     const pace = vf > 0 ? clamp((speed - 9) / 17, 0, 1) : 0;
-    const load = countering || !grounded ? 0 : Math.abs(c.steer) * pace;
+    load = countering || !grounded ? 0 : Math.abs(c.steer) * pace;
     const drive = Math.max(0, c.power) * (1 - 0.35 * clamp(vf / k.topSpeed, 0, 1)), braking = Math.max(0, -c.power);
     const limit = h.limit * grip * (1 - 0.2 * c.compression) * (0.94 + 0.12 * c.assist.stability);
     const excess = load * (0.8 + 0.6 * drive + 0.3 * braking) - limit;
-    if (excess > 0) { if (c.slide < 0.05) c.slideDir = turnDir; c.slide += excess * 1.35 * dt; }
+    // once the tail has swung out, the swing itself feeds the slide: a power drift that escalates unless it is caught
+    const swing = c.slide > SLIDE_FELT && !countering ? Math.max(0, Math.abs(Math.atan2(vl, Math.abs(vf))) - 0.1) * 1.25 * esc : 0;
+    if (excess > 0 || swing > 0.05) { if (c.slide < 0.05) c.slideDir = turnDir || c.slideDir; c.slide += (Math.max(0, excess) * 1.35 + swing) * dt; }
     else c.slide -= (0.8 - excess * 1.4 + (countering ? 1.4 : 0)) * dt;
     if (c.slide > SLIDE_CATCH) { c.slide -= (0.08 + 0.16 * c.assist.stability) * dt; vf *= 1 - 0.3 * dt; } // control system saves it at the cost of speed
     c.slide = clamp(c.slide, 0, 1);
@@ -107,7 +160,9 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   // thrust, braking, reverse
   const air = grounded ? 0 : 1, th = c.spinning ? 0 : c.power;
   let af = 0;
-  if (th > 0) af = vf < -0.5 ? k.brake * h.brake * th : k.thrust * h.accel * th * (1 - clamp(vf / k.topSpeed, 0, 1) ** 3) * (air ? 0.35 : 1) * (1 - 0.4 * c.slide);
+  // thrust always pushes along the nose; the control system trims it in hard cornering, but never to nothing
+  const trim = 1 - 0.3 * clamp(load - 0.55, 0, 1);
+  if (th > 0) af = vf < -0.5 ? k.brake * h.brake * th : k.thrust * h.accel * th * trim * (1 - clamp(vf / k.topSpeed, 0, 1) ** 3) * (air ? 0.35 : 1) * (1 - 0.4 * c.slide);
   else if (th < 0) af = vf > 0.5 ? k.brake * h.brake * th * (air ? 0.15 : 1) : 9 * th * (1 - clamp(-vf / 16, 0, 1));
   af -= vf * Math.abs(vf) * 0.0006 * k.drag + (Math.abs(c.throttle) < 0.05 ? clamp(vf, -1, 1) * 2.2 : 0);
   vf += af * dt;
@@ -121,9 +176,9 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
 
   // heading: control surfaces steer; stability pulls the nose toward the direction of travel
   const slip = Math.atan2(vl, Math.abs(vf));
-  const cap = Math.min(2.1, (k.grip * h.grip * 1.2) / Math.max(speed, 8)) * k.turn * Math.min(1, 0.35 + speed / 18);
+  const cap = Math.min(2.1, (k.grip * h.grip * 1.2) / Math.max(speed, 8)) * k.turn * h.under * Math.min(1, 0.35 + speed / 18);
   const target = c.steer * cap * (vf < -0.5 ? -1 : 1) + (vf < 0 ? 0 : slip * k.stability * Math.min(1, speed / 20) * (1 - 0.7 * c.slide))
-    + c.slideDir * Math.max(0, c.slide - SLIDE_FELT * 0.8) * 1.15 * (countering ? 0.2 : 1);
+    + c.slideDir * Math.max(0, c.slide - SLIDE_FELT * 0.6) ** 1.3 * 2.1 * (0.3 + 0.7 * esc) * (countering ? 0.25 : 1);
   c.yawRate += (target - c.yawRate) * approach(grounded ? h.yaw : 0.7, dt);
 
   c.vx = fx * vf + lx * vl; c.vz = fz * vf + lz * vl;
@@ -197,10 +252,13 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   if (live && !c.finished && c.progress >= c.lap * t.length) {
     if (c.lap > 0) { c.lapTimes.push(r.time - c.lapStart); event('lap', String(c.lap)); }
     c.lapStart = c.lap > 0 ? r.time : 0; c.lap++;
-    if (c.lap > r.laps) { c.finished = true; c.lap = r.laps; event('finish'); }
+    if (c.lap > r.laps) { c.finished = true; c.lap = r.laps; event('finish'); r.finishOrder.push(c.id); }
   }
 }
 
-export function report(r: RaceState): RaceReport {
-  return { order: [...r.cars].sort((a, b) => b.progress - a.progress).map((c) => c.id), events: r.events };
+/** Race order: finishers in the order they crossed the line, then everyone else by distance covered. */
+export function ranking(r: RaceState): string[] {
+  const rest = r.cars.filter((c) => !c.finished).sort((a, b) => b.progress - a.progress).map((c) => c.id);
+  return [...r.finishOrder, ...rest];
 }
+export function report(r: RaceState): RaceReport { return { order: ranking(r), events: r.events }; }
