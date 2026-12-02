@@ -25,6 +25,7 @@ export interface CarState {
   slide: number; slideDir: number;        // how far the rear has stepped out (0..1) and which way
   spin: number; spinRate: number;         // seconds of spin left, and its rotation speed
   compression: number;                    // how much of the cushion is currently used up (0..1)
+  shake: number;                          // composure lost to contact (0..1.2): momentum persists, the nose wobbles, control is dulled
   airborne: boolean; spinning: boolean; wrongWay: number; impactCooldown: number;
   progress: number; lap: number; lapStart: number; lapTimes: number[]; finished: boolean;
 }
@@ -57,7 +58,7 @@ export function createRace(entry: RaceEntry, track: Track): RaceState {
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
     return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 },
       x, z, y: RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: 0, index: at.index, s: at.s, lat: at.lat,
-      pending: 'medium', arm: 0, power: 0, slide: 0, slideDir: 0, spin: 0, spinRate: 0, compression: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
+      pending: 'medium', arm: 0, power: 0, slide: 0, slideDir: 0, spin: 0, spinRate: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
   });
   const relations = new Map((entry.relations ?? []).map((x) => [`${x.from}>${x.to}`, { regard: x.regard, respect: x.respect }] as const));
   return { track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3, cars, events: [], finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
@@ -70,9 +71,15 @@ export function step(r: RaceState, commands: Commands[], dt = STEP) {
 }
 
 // ---- contact between cars -------------------------------------------------------------
-// Each car is three overlapping circles along its length. Contact pushes cars apart, trades momentum by mass,
-// turns the cars by where they were hit, and rubs speed away along the contact. It is the whole of shoving and blocking.
-const CAR_R = 1.05, OFFSETS = [1.55, 0, -1.55], INERTIA = 1.6, BOUNCE = 0.22, RUB = 0.35;
+// Each car is three overlapping circles along its length, turning about its centre of gravity (a little ahead of the middle).
+// Contact has two separate effects:
+//  - destabilising: yaw and lost composure (the nose wobbles, grip and steering dull) while the car's *momentum* carries on.
+//    A hit near the tail has the longest lever about the centre of gravity, so it rotates the car most: that is the PIT manoeuvre.
+//  - displacing: the emitters absorb much of a sideways knock, so moving a car takes sustained pressure or a big speed difference.
+// Both cars always take the equal and opposite push, so shoving costs the shover too.
+const CAR_R = 1.05, OFFSETS = [1.55, 0, -1.55], INERTIA = 2.4, BOUNCE = 0.04, RUB = 0.3, ABSORB = 0.5, SHAKE_FROM_HIT = 0.1, SLIDE_FROM_YAW = 0.55;
+/** How much a hit at lever arm `l` (m, + forward of the centre of gravity) upsets a car: the tail is the most sensitive, the nose deflects, the middle mostly just moves. */
+const upset = (l: number) => 0.2 + 1.0 * Math.max(0, -l / 1.75) + 0.55 * Math.max(0, l / 1.35);
 function collide(r: RaceState, dt: number) {
   for (const [k, v] of r.touch) { if (v - dt <= 0) r.touch.delete(k); else r.touch.set(k, v - dt); }
   const cs = r.cars;
@@ -82,35 +89,45 @@ function collide(r: RaceState, dt: number) {
     const ma = a.stats.mass, mb = b.stats.mass, ia = ma * INERTIA, ib = mb * INERTIA;
     const fax = Math.sin(a.heading), faz = Math.cos(a.heading), fbx = Math.sin(b.heading), fbz = Math.cos(b.heading);
     for (const oa of OFFSETS) for (const ob of OFFSETS) {
-      const rax = fax * oa, raz = faz * oa, rbx = fbx * ob, rbz = fbz * ob;
-      let dx = b.x + rbx - (a.x + rax), dz = b.z + rbz - (a.z + raz); const d = Math.hypot(dx, dz);
+      let dx = b.x + fbx * ob - (a.x + fax * oa), dz = b.z + fbz * ob - (a.z + faz * oa); const d = Math.hypot(dx, dz);
       if (d >= CAR_R * 2) continue;
       if (d < 1e-4) { dx = Math.cos(a.heading); dz = -Math.sin(a.heading); } else { dx /= d; dz /= d; }
       const pen = CAR_R * 2 - d, wa = mb / (ma + mb);
       a.x -= dx * pen * wa * 0.5; a.z -= dz * pen * wa * 0.5; b.x += dx * pen * (1 - wa) * 0.5; b.z += dz * pen * (1 - wa) * 0.5;
-      // relative velocity at the contact point, including each car's rotation
+      // lever arms are measured from each car's centre of gravity, not its middle
+      const la = oa - a.stats.cg, lb = ob - b.stats.cg, rax = fax * la, raz = faz * la, rbx = fbx * lb, rbz = fbz * lb;
       const vax = a.vx + a.yawRate * raz, vaz = a.vz - a.yawRate * rax, vbx = b.vx + b.yawRate * rbz, vbz = b.vz - b.yawRate * rbx;
       const rvx = vbx - vax, rvz = vbz - vaz, vn = rvx * dx + rvz * dz;
       if (vn >= 0) continue;
       const ca = raz * dx - rax * dz, cb = rbz * dx - rbx * dz, jn = (-(1 + BOUNCE) * vn) / (1 / ma + 1 / mb + (ca * ca) / ia + (cb * cb) / ib);
-      a.vx -= (jn * dx) / ma; a.vz -= (jn * dz) / ma; b.vx += (jn * dx) / mb; b.vz += (jn * dz) / mb;
-      a.yawRate -= (jn * ca) / ia; b.yawRate += (jn * cb) / ib;
+      // the emitters hold a grounded car against a sideways knock, so only part of the push moves it
+      // (a hit near the middle is absorbed least: it moves the car more directly)
+      const la2 = 1 - ABSORB * (0.55 + 0.45 * Math.min(1, Math.abs(la) / 1.4)) * (1 - a.slide) * (a.airborne ? 0 : 1), lb2 = 1 - ABSORB * (0.55 + 0.45 * Math.min(1, Math.abs(lb) / 1.4)) * (1 - b.slide) * (b.airborne ? 0 : 1);
+      a.vx -= (jn * dx * la2) / ma; a.vz -= (jn * dz * la2) / ma; b.vx += (jn * dx * lb2) / mb; b.vz += (jn * dz * lb2) / mb;
+      const dya = (jn * ca) / ia, dyb = (jn * cb) / ib;
+      a.yawRate -= dya; b.yawRate += dyb;
       // rubbing: sliding along each other drags speed away and trades some of it
       const tx = rvx - vn * dx, tz = rvz - vn * dz, tl = Math.hypot(tx, tz);
       if (tl > 0.01) { const f = Math.min(tl, RUB * jn) / tl, ux = tx * f, uz = tz * f; a.vx += (ux * mb) / (ma + mb); a.vz += (uz * mb) / (ma + mb); b.vx -= (ux * ma) / (ma + mb); b.vz -= (uz * ma) / (ma + mb); }
-      const power = -vn, key = `${i}-${j}`;
-      if (power > 1.5 && !r.touch.has(key)) {
-        r.touch.set(key, 0.4); r.events.push({ time: r.time, kind: 'contact', cars: [a.id, b.id], detail: power.toFixed(1) });
-        // a hit from the side unsettles a car more when its side protection is poor
-        for (const [c, n] of [[a, dx], [b, -dx]] as const) {
-          const fx = Math.sin(c.heading), fz = Math.cos(c.heading), sideways = Math.abs(n * fz - (n === dx ? dz : -dz) * fx);
-          if (power > 3 && c.spin <= 0) { c.slide = Math.min(0.85, c.slide + power * 0.014 * (0.4 + sideways) * (1.35 - 0.5 * c.stats.shield)); c.slideDir = Math.sign(c.yawRate) || c.slideDir; }
-        }
+      // destabilise both: the harder it turns the car, the more composure and rear grip it loses
+      const power = -vn;
+      for (const [c, dy, lev] of [[a, -dya, la], [b, dyb, lb]] as const) {
+        const sp = Math.min(1, Math.hypot(c.vx, c.vz) / 25);
+        c.shake = Math.min(1.2, c.shake + (power * SHAKE_FROM_HIT * 0.15 + Math.abs(dy) * 0.5) * sp);
+        if (!c.spinning && !c.airborne) { c.slide = Math.min(1, c.slide + Math.abs(dy) * SLIDE_FROM_YAW * upset(lev) * sp * (1.15 - 0.25 * c.stats.shield)); c.slideDir = Math.sign(dy) || c.slideDir; if (c.slide >= 1) startSpin(r, c); }
       }
+      const key = `${i}-${j}`;
+      if (power > 1.2 && !r.touch.has(key)) { r.touch.set(key, 0.4); r.events.push({ time: r.time, kind: 'contact', cars: [a.id, b.id], detail: power.toFixed(1) }); }
     }
   }
 }
 
+/** The control system has lost the car: it spins for a second or so, bleeding speed, then it can be driven again. */
+function startSpin(r: RaceState, c: CarState) {
+  c.spin = 1 + 0.35 * noise(r.seed, r.events.length * 7 + 3);
+  c.spinRate = (c.slideDir || 1) * (Math.PI * 2 * (0.9 + 0.2 * noise(r.seed, r.events.length * 7 + 5))) / c.spin;
+  r.events.push({ time: r.time, kind: 'spin', cars: [c.id] });
+}
 function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   const t = r.track, k = c.stats, live = r.countdown <= 0;
   const event = (kind: string, detail?: string) => r.events.push({ time: r.time, kind, cars: [c.id], detail });
@@ -127,6 +144,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   const quick = c.throttle < 0 || c.throttle < c.power;
   c.power += (c.throttle - c.power) * approach(h.spool * (quick ? 2.2 : 1), dt);
   c.impactCooldown = Math.max(0, c.impactCooldown - dt);
+  c.shake = Math.max(0, c.shake - 1.6 * dt); const sk = Math.min(1, c.shake);
 
   const fx = Math.sin(c.heading), fz = Math.cos(c.heading), lx = fz, lz = -fx;
   let vf = c.vx * fx + c.vz * fz, vl = c.vx * lx + c.vz * lz;
@@ -149,11 +167,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
     else c.slide -= (0.8 - excess * 1.4 + (countering ? 1.4 : 0)) * dt;
     if (c.slide > SLIDE_CATCH) { c.slide -= (0.08 + 0.16 * c.assist.stability) * dt; vf *= 1 - 0.3 * dt; } // control system saves it at the cost of speed
     c.slide = clamp(c.slide, 0, 1);
-    if (c.slide >= 1) { // pushed past saving
-      c.spin = 1 + 0.35 * noise(r.seed, r.events.length * 7 + 3);
-      c.spinRate = c.slideDir * (Math.PI * 2 * (0.9 + 0.2 * noise(r.seed, r.events.length * 7 + 5))) / c.spin;
-      event('spin');
-    }
+    if (c.slide >= 1) startSpin(r, c); // pushed past saving
   }
   c.spinning = c.spin > 0;
 
@@ -169,15 +183,15 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
 
   // sideways grip is limited, so cars slide when asked for more than they have
   if (grounded && !c.spinning) {
-    const maxLat = k.grip * h.grip * grip * (1 - 0.34 * c.slide);
-    vl += clamp(-vl * h.hold, -maxLat, maxLat) * dt;
+    const maxLat = k.grip * h.grip * grip * (1 - 0.34 * c.slide) * (1 - 0.3 * sk);
+    vl += clamp(-vl * h.hold * (1 - 0.8 * sk), -maxLat, maxLat) * dt; // after a knock the momentum carries on
     vf *= 1 - Math.min(1, Math.abs(vl) / 40) * 0.25 * dt;
   }
 
   // heading: control surfaces steer; stability pulls the nose toward the direction of travel
   const slip = Math.atan2(vl, Math.abs(vf));
-  const cap = Math.min(2.1, (k.grip * h.grip * 1.2) / Math.max(speed, 8)) * k.turn * h.under * Math.min(1, 0.35 + speed / 18);
-  const target = c.steer * cap * (vf < -0.5 ? -1 : 1) + (vf < 0 ? 0 : slip * k.stability * Math.min(1, speed / 20) * (1 - 0.7 * c.slide))
+  const cap = Math.min(2.1, (k.grip * h.grip * 1.2) / Math.max(speed, 8)) * k.turn * h.under * Math.min(1, 0.35 + speed / 18) * (1 - 0.35 * sk);
+  const target = c.steer * cap * (vf < -0.5 ? -1 : 1) + (vf < 0 ? 0 : slip * k.stability * (1 + 1.2 * sk) * Math.min(1, speed / 20) * (1 - 0.7 * c.slide))
     + c.slideDir * Math.max(0, c.slide - SLIDE_FELT * 0.6) ** 1.3 * 2.1 * (0.3 + 0.7 * esc) * (countering ? 0.25 : 1);
   c.yawRate += (target - c.yawRate) * approach(grounded ? h.yaw : 0.7, dt);
 

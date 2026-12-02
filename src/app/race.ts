@@ -4,7 +4,7 @@ import { buildCar, type CarModel } from '../art/car.ts';
 import { buildProxy } from '../art/lod.ts';
 import { makeField } from '../core/field.ts';
 import { LIVERIES } from '../core/build.ts';
-import { createTrack, groundHeight, roughness, sampleAt } from '../race/track.ts';
+import { createTrack, groundHeight, roughness } from '../race/track.ts';
 import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
 import { buildTrackScene } from '../race/view.ts';
@@ -20,8 +20,8 @@ export interface RaceOptions { renderer: THREE.WebGLRenderer; environment: THREE
 
 /** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
 const CAMS = {
-  race: { label: 'Race Cam', pitch: 40, height: 19, fov: 48, portraitFov: 64, flatten: 7, bend: 0.18, spin: 0.2 },
-  follow: { label: 'Follow Cam', pitch: 14, height: 4.4, fov: 62, portraitFov: 72, flatten: 2, bend: 0.1, spin: 0.14 },
+  race: { label: 'Race Cam', pitch: 40, height: 19, fov: 48, portraitFov: 64, flatten: 7, bend: 0.14, spin: 0.2 },
+  follow: { label: 'Follow Cam', pitch: 14, height: 4.4, fov: 62, portraitFov: 72, flatten: 2, bend: 0.08, spin: 0.14 },
 } as const;
 type CamMode = keyof typeof CAMS;
 
@@ -153,10 +153,10 @@ export function startRace(o: RaceOptions) {
         const cam = CAMS[mode], frac = Math.min(1, speed / 75), travel = forward > 8 ? Math.atan2(car.vx, car.vz) : h;
         // yaw: follow the nose, leaning only a little toward the direction of travel so a slide stays readable
         const lean = Math.max(-cam.spin, Math.min(cam.spin, wrapAngle(travel - h) * 0.3));
-        // anticipation: look toward where the road is heading beyond the car's own heading, and relax the moment the car catches up with it
-        const ahead = sampleAt(TRACK, car.s + 20 + speed * 0.65), road = Math.atan2(ahead.tx, ahead.tz);
-        const need = Math.max(-cam.bend, Math.min(cam.bend, wrapAngle(road - h) * 0.6)) * Math.min(1, speed / 25) * (1 - 0.8 * car.slide) * (car.spinning ? 0 : 1);
-        camBend += (need - camBend) * (1 - Math.exp(-(Math.abs(need) > Math.abs(camBend) ? 4 : 9) * dt));
+        // the camera answers the steering, never the track: straight ahead it stays in its chase position even approaching a corner.
+        // It looks a little into the way you are actually steering (a little more for harder or sustained turns) and settles back quickly when you stop.
+        const turning = 0.75 * car.steer + 0.25 * Math.tanh(car.yawRate * 1.4), need = cam.bend * turning * Math.min(1, speed / 20) * (1 - 0.8 * car.slide) * (car.spinning ? 0 : 1);
+        camBend += (need - camBend) * (1 - Math.exp(-(Math.abs(need) > Math.abs(camBend) ? 3.5 : 10) * dt));
         camYaw += wrapAngle(h + lean + camBend - camYaw) * (1 - Math.exp(-7 * dt)); camY += (y - camY) * (1 - Math.exp(-5 * dt));
         const rad = Math.PI / 180, pitch = (cam.pitch - cam.flatten * frac) * rad, fov = (camera.aspect < 1 ? cam.portraitFov : cam.fov) + 8 * frac * (mode === 'race' ? 1 : 0.6), height = (cam.height + (mode === 'race' ? 3 : 0.8) * frac) * zoom;
         const back = height / Math.tan(pitch + fov * 0.2 * rad), reach = height / Math.tan(pitch);

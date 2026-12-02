@@ -2,7 +2,7 @@ import type { CarBuild, ChassisId, ControlId, EngineId, RideHeight } from './typ
 import { PANELS, RIDE } from './build.ts';
 
 // Every component effect lives here and is calculated once (one level only). All numbers are tunable placeholders.
-export interface CarStats { shield: number; ideal: RideHeight; mass: number; thrust: number; topSpeed: number; drag: number; grip: number; brake: number; turn: number; stability: number; lift: number }
+export interface CarStats { cg: number; shield: number; ideal: RideHeight; mass: number; thrust: number; topSpeed: number; drag: number; grip: number; brake: number; turn: number; stability: number; lift: number }
 export const GRAVITY = 15;
 
 /** Ride height changes how the same car behaves. The car's own parts decide how good it is; this decides its character. */
@@ -31,7 +31,8 @@ export function handlingAt(height: number): Handling {
   return out;
 }
 
-const CHASSIS: Record<ChassisId, { mass: number; drag: number; stability: number }> = { needle: { mass: 0.92, drag: 0.93, stability: -0.15 }, warden: { mass: 1, drag: 1, stability: 0 }, maul: { mass: 1.14, drag: 1.08, stability: 0.35 } };
+/** cg: how far the centre of gravity sits ahead of the middle of the car (m). Heavier forward = harder to swing the nose, easier to swing the tail. */
+const CHASSIS: Record<ChassisId, { mass: number; drag: number; stability: number; cg: number }> = { needle: { mass: 0.92, drag: 0.93, stability: -0.15, cg: 0.1 }, warden: { mass: 1, drag: 1, stability: 0, cg: 0.2 }, maul: { mass: 1.14, drag: 1.08, stability: 0.35, cg: 0.32 } };
 const ENGINE: Record<EngineId, { thrust: number; top: number; mass: number }> = { cyclone: { thrust: 13.5, top: 70, mass: 0.03 }, lance: { thrust: 11, top: 79, mass: 0.01 } };
 const CONTROL: Record<ControlId, { turn: number; stability: number; drag: number }> = { blade: { turn: 1, stability: 1.7, drag: 1 }, delta: { turn: 0.93, stability: 2.2, drag: 0.96 }, plank: { turn: 1.08, stability: 1.35, drag: 1.05 } };
 const AERO = { frontWing: { grip: 1.2, turn: 0.04, stability: 0, drag: 0.016 }, canards: { grip: 0.6, turn: 0.035, stability: 0, drag: 0.01 }, fenders: { grip: 0.4, turn: 0, stability: 0.05, drag: -0.006 }, rearWing: { grip: 1.8, turn: 0, stability: 0.25, drag: 0.026 }, winglets: { grip: 0.4, turn: 0.01, stability: 0.12, drag: 0.006 }, diffuser: { grip: 1.2, turn: 0, stability: 0.08, drag: 0.004 } };
@@ -42,7 +43,7 @@ export function carStats(b: CarBuild): CarStats {
   let grip = 0, turn = ctl.turn, stability = ctl.stability + ch.stability, drag = ctl.drag * ch.drag;
   for (const k of Object.keys(AERO) as (keyof typeof AERO)[]) if (b.aero[k]) { grip += AERO[k].grip; turn += AERO[k].turn; stability += AERO[k].stability; drag += AERO[k].drag; }
   return {
-    shield: PANELS[b.mount].sideProtection, ideal: 'medium' as RideHeight, // the ride height the car's parts are designed around; manufacturers may favour others later
+    cg: ch.cg, shield: PANELS[b.mount].sideProtection, ideal: 'medium' as RideHeight, // the ride height the car's parts are designed around; manufacturers may favour others later
     mass, drag, turn, stability,
     thrust: (engines[0].thrust + engines[1].thrust) / mass,
     topSpeed: (engines[0].top + engines[1].top) / 2 / Math.sqrt(drag),
