@@ -100,7 +100,7 @@ export function startRace(o: RaceOptions) {
         if (mine) { shake = Math.max(shake, Math.min(0.5, power * 0.03)); audio?.thud(e.kind === 'contact' ? power * 0.9 : power); }
       }
       if (e.kind === 'bottomed' && mine) { view.burst(car.x, car.ground + 0.1, car.z, car.vx * 0.5, car.vz * 0.5, 36); shake = Math.min(0.5, power * 0.035); audio?.thud(power); say('BOTTOMED OUT'); }
-      if (e.kind === 'spin' && mine) { say('SPIN  ·  CONTROL SYSTEM CATCHING IT'); audio?.spin(); shake = Math.max(shake, 0.15); }
+      if (e.kind === 'spin' && mine) { say('CONTROL LOST  ·  CATCHING IT'); audio?.spin(); shake = Math.max(shake, 0.15); }
       if (e.kind === 'ride' && mine) { const rank = { low: 0, medium: 1, high: 2 } as const, now = rank[e.detail as keyof typeof rank]; audio?.servo(now > heardRide); heardRide = now; }
       if (e.kind === 'dive' && e.cars[1] === car.id) say(`${(names.get(e.cars[0]) ?? '').split(' ').pop()?.toUpperCase()} DIVES`, 1.2);
       if (e.kind === 'lap' && mine && Number(e.detail) < LAPS) say(`LAP ${Number(e.detail) + 1}  ·  ${clock(car.lapTimes[car.lapTimes.length - 1])}`, 2);

@@ -61,7 +61,7 @@ export function createAudio(voice: Voice = 0) {
     beep(freq: number) { const o = ctx.createOscillator(), g = gain(0.16); o.frequency.value = freq; o.connect(g); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35); o.start(); o.stop(ctx.currentTime + 0.36); },
     /** Emitters moving to a new height. */
     servo(up: boolean) { const o = ctx.createOscillator(), g = gain(0.05), t = ctx.currentTime; o.type = 'triangle'; o.frequency.setValueAtTime(up ? 260 : 420, t); o.frequency.linearRampToValueAtTime(up ? 430 : 250, t + 0.55); g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.6); o.connect(g); o.start(); o.stop(t + 0.62); },
-    /** The control system bleeding speed to catch a spin. */
+    /** The control system bleeding speed to regain a car that has stepped out. */
     spin() { const s = ctx.createBufferSource(); s.buffer = noise; const f = ctx.createBiquadFilter(), g = gain(0.25), t = ctx.currentTime; f.type = 'bandpass'; f.Q.value = 1.2; f.frequency.setValueAtTime(1800, t); f.frequency.exponentialRampToValueAtTime(260, t + 1.3); g.gain.exponentialRampToValueAtTime(0.001, t + 1.4); s.connect(f); f.connect(g); s.start(); s.stop(t + 1.45); },
     setVolume(x: number) { out.gain.setTargetAtTime(x, ctx.currentTime, 0.05); },
     pause(on: boolean) { held = on; void (on || muted ? ctx.suspend() : ctx.resume()); },

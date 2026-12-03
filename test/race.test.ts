@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PRESETS, newSave } from '../src/core/build.ts';
 import type { Approach, CarBuild, DriverProfile, RideHeight } from '../src/core/types.ts';
 import { createTrack, project } from '../src/race/track.ts';
-import { STEP, SWITCH_DELAY, createRace, setRide, step, type Commands } from '../src/race/sim.ts';
+import { STEP, SWITCH_DELAY, createRace, setRide, step, wrapAngle, type Commands } from '../src/race/sim.ts';
 import { createAi } from '../src/race/ai.ts';
 import { makeField } from '../src/core/field.ts';
 
@@ -100,7 +100,7 @@ test('a 20-car grid races to the flag in every approach, without getting stuck',
   const sizes = new Set<number>();
   for (const a of [undefined, 'aggressive', 'balanced', 'defensive'] as const) {
     const o = grid(3, a); sizes.add(o.r.cars.length); console.log('grid', a ?? 'mixed', JSON.stringify({ ...o, r: undefined }));
-    assert.ok(o.spins <= 40, `${a} grid had ${o.spins} spins`); // hard AI-vs-AI crashes still spin cars; frequency is a known tuning item
+    assert.ok(o.spins <= 40, `${a} grid had ${o.spins} spins`); // contact no longer spins cars, so spins come only from handling
     assert.equal(o.finished, 20, `${a} finished`); assert.ok(o.time < 200, `${a} took ${o.time}`);
   }
   assert.deepEqual([...sizes], [20]);
@@ -134,14 +134,23 @@ test('where a car is hit matters: the tail rotates it, the middle moves it', () 
   assert.ok(rear.bSlide > mid.bSlide + 0.2, `rear ${rear.bSlide} vs middle ${mid.bSlide}`);
   assert.ok(mid.bLatMax > rear.bLatMax + 1.5, `middle ${mid.bLatMax} vs rear ${rear.bLatMax}`);
 });
-test('a PIT manoeuvre needs commitment: a gentle tap does not spin, a committed one can, and the car recovers', () => {
+test('a hard rear-quarter hit swings a car more than a tap, but contact never scripts a spin', () => {
   const rear = (steer: number, dv: number) => lab({ s: -16, lat: -3.0, v: V + dv }, { s: 0, lat: 0, v: V }, (_t, A, B) => { const rel = A.s - B.s; return rel > -4.8 && rel < 1 ? { steer } : {}; }, 6);
   const gentle = rear(0.6, 3), hard = rear(1, 3);
-  assert.ok(!gentle.out.bSpun, 'tap should not spin'); assert.ok(hard.out.bSpun, 'committed PIT spins the car');
-  assert.ok(!hard.B.spinning && hard.out.bSpeed > 20, 'the spun car recovers and drives on');
+  assert.ok(hard.out.bYawMax > gentle.out.bYawMax * 1.3, `swing ${hard.out.bYawMax} vs ${gentle.out.bYawMax}`);
+  assert.ok(hard.out.bYawMax < 1.4, 'a shunt is a change of direction, not a turntable'); assert.ok(!hard.out.bSpun && !hard.out.aSpun);
+  assert.ok(hard.out.bSpeed > 40, 'the car carries on');
+  // a contact can raise the rear slide at most to the edge of what the control system catches
+  assert.ok(hard.out.bSlide <= 0.6 + 1e-9);
+});
+test('losing the car is a short violent swing and recovery, not a turntable spin', () => {
+  const r = enter(PRESETS[2].build), c = r.cars[0]; setRide(c, 'low'); let start = -1, h0 = 0, swing = 0, ended = false;
+  for (let i = 0; i < 480; i++) step(r, [{ steer: 0, throttle: 1, ride: 'low' }]);
+  for (let i = 0; i < 600; i++) { step(r, [{ steer: i < 240 ? 1 : 0, throttle: 1, ride: 'low' }]); if (c.spinning && start < 0) { start = i; h0 = c.heading; } if (start >= 0 && c.spinning) swing = Math.max(swing, Math.abs(wrapAngle(c.heading - h0))); if (start >= 0 && !c.spinning) ended = true; }
+  assert.ok(start >= 0 && ended, 'control is lost and regained'); assert.ok(swing > 0.8 && swing < 2.6, `swing ${(swing * 57.3).toFixed(0)} deg`);
 });
 test('ordinary contact does not spin cars: rear-end shunts and low-speed rubbing only unsettle', () => {
-  for (const dv of [2, 6, 12]) { const o = lab({ s: -14, lat: 0, v: V + dv }, { s: 0, lat: 0, v: V }, () => ({}), 5).out; assert.ok(!o.aSpun && !o.bSpun, `rear-end at +${dv} spun a car`); }
+  for (const dv of [2, 6, 12]) { const o = lab({ s: -14, lat: 0, v: V + dv }, { s: 0, lat: 0, v: V }, () => ({}), 5).out; assert.ok(!o.aSpun && !o.bSpun, `rear-end at +${dv} spun a car`); assert.ok(o.bYawMax < 0.9 && o.aYawMax < 0.9, `rear-end at +${dv} turned a car ${(o.bYawMax * 57.3).toFixed(0)} deg`); }
   const o = lab({ s: 0, lat: -2.2, v: 15 }, { s: 0, lat: 0, v: 15 }, (t) => (t > 0.3 ? { steer: 0.5 } : {}), 4).out; assert.ok(!o.aSpun && !o.bSpun);
   // sustained rubbing for several seconds must not accumulate into a spin either
   const rub = lab({ s: 0, lat: -2.0, v: V }, { s: 0, lat: 0, v: V }, (t) => (t > 0.3 ? { steer: 0.12 } : {}), 8).out; assert.ok(!rub.aSpun && !rub.bSpun, 'long rubbing spun a car');
