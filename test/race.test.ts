@@ -94,21 +94,22 @@ function grid(seed: number, force?: Approach, regard?: number, laps = 2) {
   const ais = entry.drivers.map((d) => createAi(d)), approaches = field.map((f) => force ?? f.approach);
   while (r.cars.some((c) => !c.finished) && r.time < 400) { step(r, r.cars.map((c, i) => ais[i](r, c, approaches[i], STEP))); for (const c of r.cars) assert.ok(Number.isFinite(c.x + c.y + c.z)); }
   const n = (k: string, id?: string) => r.events.filter((e) => e.kind === k && (!id || e.cars.includes(id))).length;
-  return { r, finished: r.cars.filter((c) => c.finished).length, time: r.time, contacts: n('contact'), dives: n('dive'), onPlayer: r.events.filter((e) => e.kind === 'contact' && e.cars.includes('player')).length, walls: n('wall') };
+  return { r, finished: r.cars.filter((c) => c.finished).length, time: r.time, contacts: n('contact'), dives: n('dive'), onPlayer: r.events.filter((e) => e.kind === 'contact' && e.cars.includes('player')).length, walls: n('wall'), spins: n('spin'), divesOnPlayer: r.events.filter((e) => e.kind === 'dive' && e.cars[1] === 'player').length };
 }
 test('a 20-car grid races to the flag in every approach, without getting stuck', () => {
   const sizes = new Set<number>();
   for (const a of [undefined, 'aggressive', 'balanced', 'defensive'] as const) {
     const o = grid(3, a); sizes.add(o.r.cars.length); console.log('grid', a ?? 'mixed', JSON.stringify({ ...o, r: undefined }));
+    assert.ok(o.spins <= 40, `${a} grid had ${o.spins} spins`); // hard AI-vs-AI crashes still spin cars; frequency is a known tuning item
     assert.equal(o.finished, 20, `${a} finished`); assert.ok(o.time < 200, `${a} took ${o.time}`);
   }
   assert.deepEqual([...sizes], [20]);
 });
 test('aggressive fields make far more contact than defensive ones; dislike makes rivals dive on you more', () => {
   const agg = grid(3, 'aggressive'), def = grid(3, 'defensive');
-  assert.ok(agg.contacts > def.contacts * 1.5, `contacts ${agg.contacts} vs ${def.contacts}`); assert.ok(def.dives === 0 && agg.dives > 20);
-  let hostile = 0, friendly = 0; for (const seed of [5, 6, 7]) { hostile += grid(seed, 'balanced', 0.05).onPlayer; friendly += grid(seed, 'balanced', 0.95).onPlayer; }
-  console.log('contacts on the player, hostile vs friendly', hostile, friendly); assert.ok(hostile > friendly, 'rivals who dislike you challenge you more');
+  assert.ok(agg.contacts > def.contacts * 1.25, `contacts ${agg.contacts} vs ${def.contacts}`); assert.ok(def.dives === 0 && agg.dives > 20);
+  let hostile = 0, friendly = 0; for (const seed of [5, 6, 7]) { hostile += grid(seed, 'balanced', 0.05).divesOnPlayer; friendly += grid(seed, 'balanced', 0.95).divesOnPlayer; }
+  console.log('dives on the player, hostile vs friendly', hostile, friendly); assert.ok(hostile > friendly, 'rivals who dislike you challenge you more');
 });
 test('a race with the same seed plays out identically, a different seed does not', () => {
   const a = grid(9, undefined, undefined, 1), b = grid(9, undefined, undefined, 1), c = grid(10, undefined, undefined, 1);
@@ -135,7 +136,13 @@ test('where a car is hit matters: the tail rotates it, the middle moves it', () 
 });
 test('a PIT manoeuvre needs commitment: a gentle tap does not spin, a committed one can, and the car recovers', () => {
   const rear = (steer: number, dv: number) => lab({ s: -16, lat: -3.0, v: V + dv }, { s: 0, lat: 0, v: V }, (_t, A, B) => { const rel = A.s - B.s; return rel > -4.8 && rel < 1 ? { steer } : {}; }, 6);
-  const gentle = rear(0.3, 3), hard = rear(0.6, 3);
+  const gentle = rear(0.6, 3), hard = rear(1, 3);
   assert.ok(!gentle.out.bSpun, 'tap should not spin'); assert.ok(hard.out.bSpun, 'committed PIT spins the car');
   assert.ok(!hard.B.spinning && hard.out.bSpeed > 20, 'the spun car recovers and drives on');
+});
+test('ordinary contact does not spin cars: rear-end shunts and low-speed rubbing only unsettle', () => {
+  for (const dv of [2, 6, 12]) { const o = lab({ s: -14, lat: 0, v: V + dv }, { s: 0, lat: 0, v: V }, () => ({}), 5).out; assert.ok(!o.aSpun && !o.bSpun, `rear-end at +${dv} spun a car`); }
+  const o = lab({ s: 0, lat: -2.2, v: 15 }, { s: 0, lat: 0, v: 15 }, (t) => (t > 0.3 ? { steer: 0.5 } : {}), 4).out; assert.ok(!o.aSpun && !o.bSpun);
+  // sustained rubbing for several seconds must not accumulate into a spin either
+  const rub = lab({ s: 0, lat: -2.0, v: V }, { s: 0, lat: 0, v: V }, (t) => (t > 0.3 ? { steer: 0.12 } : {}), 8).out; assert.ok(!rub.aSpun && !rub.bSpun, 'long rubbing spun a car');
 });

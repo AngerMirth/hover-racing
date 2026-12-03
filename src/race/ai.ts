@@ -114,7 +114,7 @@ export function createAi(profile: DriverProfile) {
     }
     let throttle = speed < limit - 0.5 ? 1 : speed > limit + 1.5 ? -1 : 0.35;
     if (followGap > 0 && target && targetGap < followGap) { // hold a gap: match the car ahead, never stopping dead
-      const des = Math.max(3, Math.hypot(target.vx, target.vz) + (targetGap - followGap * 0.6) * 0.9);
+      const vT = Math.hypot(target.vx, target.vz), des = Math.max(3, Math.min(vT + (targetGap - followGap * 0.6) * 0.9, diveNow ? 99 : vT + Math.sqrt(2 * 0.55 * c.stats.brake * Math.max(0, targetGap - 1.5)))); // never closer than the car can stop in
       throttle = Math.min(throttle, speed > des + 1 ? (speed > 5 ? -0.7 : 0) : speed < des - 1 ? 0.7 : 0.25);
     }
     // wall guard: heading for a barrier faster than the car can turn away from it? Brake and aim back toward the middle.
