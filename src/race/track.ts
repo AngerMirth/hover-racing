@@ -2,7 +2,24 @@ export interface Sample { x: number; z: number; tx: number; tz: number; s: numbe
 export interface Jump { s: number; length: number; height: number; latMin: number; latMax: number }
 /** Broken surface: a run of low humps that works the cushion. lat range gives a choice of line. */
 export interface Rough { s: number; length: number; height: number; wavelength: number; latMin: number; latMax: number }
-export interface Track { id: string; name: string; samples: Sample[]; length: number; step: number; half: number; jumps: Jump[]; rough: Rough[] }
+/** `half` is the narrowest half-width (m); the real width varies along the lap, see `halfAt`. */
+export interface Track { id: string; name: string; samples: Sample[]; length: number; step: number; half: number; widths: number[]; jumps: Jump[]; rough: Rough[] }
+/** Half-width of the track (m) at distance `s`: straights are very wide for fighting and overtaking, corners open out for overshoot and recovery. */
+export function halfAt(t: Track, s: number) {
+  const n = t.widths.length, f = (((s / t.step) % n) + n) % n, i = Math.floor(f), u = f - i;
+  return t.widths[i] * (1 - u) + t.widths[(i + 1) % n] * u;
+}
+/** Purpose-built width profile from the line's curvature: wide on straights, opening up into and out of corners, never abrupt. */
+function widthProfile(samples: Sample[], step: number, base: number): number[] {
+  const n = samples.length, reach = Math.round(70 / step), raw: number[] = [];
+  for (let i = 0; i < n; i++) {
+    let kk = 0; for (let d = -reach; d <= reach; d++) kk = Math.max(kk, Math.abs(samples[(i + d + n) % n].k));
+    const straight = Math.max(0, Math.min(1, 1 - kk / 0.008)), tight = Math.max(0, Math.min(1, kk / 0.02));
+    raw.push(base + 8 * straight + 4 * tight);
+  }
+  const w = Math.round(45 / step); // smooth over about 90 m so the width eases in and out
+  return raw.map((_, i) => { let a = 0; for (let d = -w; d <= w; d++) a += raw[(i + d + n) % n]; return a / (2 * w + 1); });
+}
 
 const POINTS: [number, number][] = [[0, -40], [0, 90], [0, 220], [35, 290], [130, 330], [250, 305], [300, 230], [255, 150], [265, 65], [340, 25], [420, -40], [405, -150], [320, -210], [190, -215], [75, -218], [15, -150]];
 const SCALE = 1.2;
@@ -24,17 +41,18 @@ export function createTrack(): Track {
   const samples: Sample[] = [];
   for (let i = 0; i < count; i++) { const s = i * step, a = at(s - 1), b = at(s + 1), c = at(s), len = Math.hypot(b[0] - a[0], b[1] - a[1]); samples.push({ x: c[0], z: c[1], s, tx: (b[0] - a[0]) / len, tz: (b[1] - a[1]) / len, k: 0 }); }
   for (let i = 0; i < count; i++) { const a = samples[(i - 3 + count) % count], b = samples[(i + 3) % count]; samples[i].k = Math.atan2(a.tz * b.tx - a.tx * b.tz, a.tx * b.tx + a.tz * b.tz) / (6 * step); } // + = left
-  const track: Track = { id: 'proving', name: 'Proving Loop', samples, length, step, half: 12, jumps: [], rough: [] };
+  const widths = widthProfile(samples, step, 13), track: Track = { id: 'proving', name: 'Proving Loop', samples, length, step, half: Math.min(...widths), widths, jumps: [], rough: [] };
+  const W = (s: number) => Math.ceil(halfAt(track, s)) + 1; // surface features span the whole width wherever they sit
   const near = (x: number, z: number) => project(track, x * SCALE, z * SCALE).s;
   track.jumps = [
-    { s: near(0, 105), length: 22, height: 1.6, latMin: -13, latMax: 13 },
-    { s: near(262, -212), length: 22, height: 1.5, latMin: -13, latMax: 0 }, // half width: a choice of line
+    { s: near(0, 105), length: 22, height: 1.6, latMin: -W(near(0, 105)), latMax: W(near(0, 105)) },
+    { s: near(262, -212), length: 22, height: 1.5, latMin: -W(near(262, -212)), latMax: 0 }, // half width: a choice of line
   ];
   track.rough = [
-    { s: 300, length: 120, height: 0.17, wavelength: 9, latMin: -13, latMax: 13 }, // fast sweeper
-    { s: 775, length: 110, height: 0.17, wavelength: 8, latMin: -1, latMax: 13 }, // left half of the tight section
-    { s: 1210, length: 115, height: 0.16, wavelength: 10, latMin: -13, latMax: 13 },
-    { s: 1905, length: 90, height: 0.15, wavelength: 8, latMin: -13, latMax: 13 }, // main straight
+    { s: 300, length: 120, height: 0.17, wavelength: 9, latMin: -W(360), latMax: W(360) }, // fast sweeper
+    { s: 775, length: 110, height: 0.17, wavelength: 8, latMin: -1, latMax: W(830) }, // left half of the tight section
+    { s: 1210, length: 115, height: 0.16, wavelength: 10, latMin: -W(1270), latMax: W(1270) },
+    { s: 1790, length: 90, height: 0.15, wavelength: 8, latMin: -W(1835), latMax: W(1835) }, // before the grid (the grid and start line stay on clean surface)
   ];
   return track;
 }

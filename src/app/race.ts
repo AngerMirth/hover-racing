@@ -31,7 +31,7 @@ export function startRace(o: RaceOptions) {
   const { entry, field } = makeField({ teamId: 'player-team', driverId: o.driver.id, build: o.build }, o.driver, seed, FIELD, GRID_SLOT);
   const race = createRace({ format: { kind: 'sprint', laps: LAPS, trackId: TRACK.id }, ...entry, seed }, TRACK);
   const N = race.cars.length, pi = race.cars.findIndex((c) => c.id === o.driver.id), car = race.cars[pi];
-  race.cars.forEach((c, i) => setRide(c, i === pi ? o.ride : 'low'));
+  setRide(car, o.ride); // rivals are already on the height they committed to; only the player's team can change during the race
   const approaches = field.map((f) => f.approach), names = new Map(entry.drivers.map((d) => [d.id, d.name])), byId = new Map(race.cars.map((c) => [c.id, c]));
   const pilots = entry.drivers.map((d) => createAi(d));
 
@@ -97,9 +97,10 @@ export function startRace(o: RaceOptions) {
         const cs = e.cars.map((id) => byId.get(id)!), mx = cs.reduce((a, c) => a + c.x, 0) / cs.length, mz = cs.reduce((a, c) => a + c.z, 0) / cs.length, my = cs.reduce((a, c) => a + c.y, 0) / cs.length;
         const near = Math.hypot(mx - car.x, mz - car.z) < 45;
         if (mine || near) view.burst(mx, my + 0.2, mz, cs[0].vx * 0.4, cs[0].vz * 0.4, mine ? Math.min(40, 10 + power * 3) : 12);
-        if (mine) { shake = Math.max(shake, Math.min(0.5, power * 0.03)); audio?.thud(e.kind === 'contact' ? power * 0.9 : power); }
+        if (mine) shake = Math.max(shake, Math.min(0.5, power * 0.03));
+        if (mine || near) audio?.impact(e.kind === 'contact' ? 'car' : 'wall', power, mine ? 1 : 0.3 * (1 - Math.hypot(mx - car.x, mz - car.z) / 45));
       }
-      if (e.kind === 'bottomed' && mine) { view.burst(car.x, car.ground + 0.1, car.z, car.vx * 0.5, car.vz * 0.5, 36); shake = Math.min(0.5, power * 0.035); audio?.thud(power); say('BOTTOMED OUT'); }
+      if (e.kind === 'bottomed' && mine) { view.burst(car.x, car.ground + 0.1, car.z, car.vx * 0.5, car.vz * 0.5, 36); shake = Math.min(0.5, power * 0.035); audio?.impact('land', power); say('BOTTOMED OUT'); }
       if (e.kind === 'spin' && mine) { say('CONTROL LOST  ·  CATCHING IT'); audio?.spin(); shake = Math.max(shake, 0.15); }
       if (e.kind === 'ride' && mine) { const rank = { low: 0, medium: 1, high: 2 } as const, now = rank[e.detail as keyof typeof rank]; audio?.servo(now > heardRide); heardRide = now; }
       if (e.kind === 'dive' && e.cars[1] === car.id) say(`${(names.get(e.cars[0]) ?? '').split(' ').pop()?.toUpperCase()} DIVES`, 1.2);
@@ -189,7 +190,7 @@ export function startRace(o: RaceOptions) {
           towerClock = 0.25; const from = Math.max(0, Math.min(N - 7, pos - 4)), rows = order.slice(from, from + 7), tower = $('tower'); tower.textContent = '';
           for (const c of rows) {
             const p = order.indexOf(c) + 1, gap = c === car ? '' : `${p < pos ? '-' : '+'}${(Math.abs(c.progress - car.progress) / Math.max(25, speed)).toFixed(1)}`, row = document.createElement('div');
-            row.textContent = `${String(p).padStart(2)}  ${c === car ? 'YOU' : (names.get(c.id) ?? '').toUpperCase().slice(0, 14).padEnd(14)}  ${gap}`; if (c === car) row.className = 'me'; tower.append(row);
+            row.textContent = `${String(p).padStart(2)}  ${c === car ? 'YOU' : (names.get(c.id) ?? '').toUpperCase().slice(0, 13).padEnd(13)} ${c.ride[0].toUpperCase()} ${gap}`; // L / M / H: the height each rival committed to if (c === car) row.className = 'me'; tower.append(row);
           }
         }
         drawMap();

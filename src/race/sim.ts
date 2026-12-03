@@ -2,7 +2,7 @@
 import type { DriverProfile, RaceEntry, RaceEvent, RaceReport, RideHeight, DriverAssistSpec } from '../core/types.ts';
 import { GRAVITY, carStats, handlingAt, type CarStats } from '../core/stats.ts';
 import { RIDE } from '../core/build.ts';
-import { type Track, groundHeight, project, roughness } from './track.ts';
+import { type Track, groundHeight, halfAt, project, roughness } from './track.ts';
 
 export const STEP = 1 / 60;
 export const MIN_CLEARANCE = 0.36;
@@ -10,7 +10,7 @@ const HALF_CAR = 1.5;
 /** A ride height change must be left selected this long before the emitters start moving: a decision, not a reflex. */
 export const SWITCH_DELAY = 0.5;
 const SWITCH_RATE = 0.95; // metres of ride height per second once moving
-const CUSHION_FREE = 0.1, CUSHION_DRAG = 55; // share of travel that costs nothing, and the speed lost beyond it (m/s²)
+const CUSHION_FREE = 0.1, CUSHION_DRAG = 110; // share of travel that costs nothing, and the speed lost beyond it (m/s²)
 /** Rear slide levels: where it can be felt, and where the control system starts bleeding speed to save it. */
 export const SLIDE_FELT = 0.3, SLIDE_CATCH = 0.7;
 
@@ -21,6 +21,7 @@ export interface CarState {
   x: number; y: number; z: number; vx: number; vy: number; vz: number; heading: number; yawRate: number;
   steer: number; throttle: number; ride: RideHeight; target: number; ground: number; index: number; s: number; lat: number;
   pending: RideHeight; arm: number;       // requested height, and time left before it engages
+  adjustable: boolean;                    // can this car change ride height during the race? (only the player's team can)
   power: number;                          // engine output after spool-up, -1..1
   slide: number; slideDir: number;        // how far the rear has stepped out (0..1) and which way
   spin: number;                           // seconds of lost control left
@@ -58,8 +59,9 @@ export function createRace(entry: RaceEntry, track: Track): RaceState {
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
     return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 },
       x, z, y: RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: 0, index: at.index, s: at.s, lat: at.lat,
-      pending: 'medium', arm: 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
+      pending: 'medium', arm: 0, adjustable: !!c.adjustableRide, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
   });
+  cars.forEach((c, i) => setRide(c, entry.cars[i].ride ?? 'medium'));
   const relations = new Map((entry.relations ?? []).map((x) => [`${x.from}>${x.to}`, { regard: x.regard, respect: x.respect }] as const));
   return { track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3, cars, events: [], finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
 }
@@ -149,7 +151,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   const event = (kind: string, detail?: string) => r.events.push({ time: r.time, kind, cars: [c.id], detail });
 
   // ride height: a request waits, then the emitters travel, and the car's character follows their real position
-  if (cmd.ride !== c.pending) { c.pending = cmd.ride; c.arm = cmd.ride === c.ride ? 0 : SWITCH_DELAY; }
+  if (c.adjustable && cmd.ride !== c.pending) { c.pending = cmd.ride; c.arm = cmd.ride === c.ride ? 0 : SWITCH_DELAY; }
   if (c.arm > 0) { c.arm -= dt; if (c.arm <= 0) { c.arm = 0; c.ride = c.pending; event('ride', c.ride); } }
   c.target += clamp(RIDE[c.ride] - c.target, -SWITCH_RATE * dt, SWITCH_RATE * dt);
   const h = handlingAt(c.target);
@@ -192,7 +194,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   let af = 0;
   // thrust always pushes along the nose; the control system trims it in hard cornering, but never to nothing
   const trim = 1 - 0.3 * clamp(load - 0.55, 0, 1);
-  if (th > 0) af = vf < -0.5 ? k.brake * h.brake * th : k.thrust * h.accel * th * trim * (1 - clamp(vf / k.topSpeed, 0, 1) ** 3) * (air ? 0.35 : 1) * (1 - 0.4 * c.slide);
+  if (th > 0) af = vf < -0.5 ? k.brake * h.brake * th : k.thrust * h.accel * th * trim * (1 - clamp(vf / (k.topSpeed * h.top), 0, 1) ** 3) * (air ? 0.35 : 1) * (1 - 0.4 * c.slide);
   else if (th < 0) af = vf > 0.5 ? k.brake * h.brake * th * (air ? 0.15 : 1) : 9 * th * (1 - clamp(-vf / 16, 0, 1));
   af -= vf * Math.abs(vf) * 0.0006 * k.drag + (Math.abs(c.throttle) < 0.05 ? clamp(vf, -1, 1) * 2.2 : 0);
   vf += af * dt;
@@ -223,7 +225,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
 
   let at = project(t, c.x, c.z, c.index);
   // barriers
-  const limit = t.half - HALF_CAR;
+  const limit = halfAt(t, at.s) - HALF_CAR;
   if (Math.abs(at.lat) > limit) {
     const side = Math.sign(at.lat), nx = at.sample.tz * side, nz = -at.sample.tx * side, over = Math.abs(at.lat) - limit;
     c.x -= nx * over; c.z -= nz * over;

@@ -11,7 +11,8 @@ export type Voice = number;
 export function createAudio(voice: Voice = 0) {
   let ctx: AudioContext;
   try { ctx = new AudioContext(); } catch { return null; }
-  const out = ctx.createGain(); out.gain.value = 0.5; out.connect(ctx.destination);
+  const out = ctx.createGain(); out.gain.value = 0.5;
+  const limiter = ctx.createDynamicsCompressor(); limiter.threshold.value = -14; limiter.knee.value = 12; limiter.ratio.value = 6; limiter.attack.value = 0.004; limiter.release.value = 0.25; out.connect(limiter); limiter.connect(ctx.destination); // heavy impacts hit hard without clipping
   const gain = (v = 0) => { const g = ctx.createGain(); g.gain.value = v; g.connect(out); return g; };
   const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = noise.getChannelData(0);
   let last = 0; for (let i = 0; i < d.length; i++) { last = last * 0.6 + (Math.random() * 2 - 1) * 0.4; d[i] = last * 1.6; } // slightly soft noise: no harsh hiss
@@ -57,7 +58,26 @@ export function createAudio(voice: Voice = 0) {
       rumble.g.gain.setTargetAtTime(rough * Math.min(1, speed / 30) * 0.4, now, 0.08); // bumps through the cushion
       void throttle; void traffic;
     },
-    thud(power: number) { const s = ctx.createBufferSource(); s.buffer = noise; const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500; const g = gain(Math.min(1, 0.2 + power * 0.045)); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28); s.connect(f); f.connect(g); s.start(); s.stop(ctx.currentTime + 0.3); },
+    /**
+     * Impacts are built in layers so heavy ones feel physical without needing exaggerated physics: a sub-bass thump that drops in pitch,
+     * a body of mid noise, a bright crunch with crackle, a metallic ring on heavy hits, and a low rumble tail. Walls add a scrape.
+     * `power` is the closing speed (m/s); `level` lets nearby hits that are not the player's be heard quietly.
+     */
+    impact(kind: 'car' | 'wall' | 'land', power: number, level = 1) {
+      const t = ctx.currentTime, p = Math.max(0, Math.min(1.4, power / 14)), sc = level * (0.2 + 0.95 * p);
+      const env = (g: GainNode, peak: number, decay: number) => { g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0008, t + decay); };
+      const burst = (type: BiquadFilterType, f0: number, f1: number, q: number, peak: number, decay: number, delay = 0) => {
+        const s = ctx.createBufferSource(); s.buffer = noise; s.loop = true; const f = ctx.createBiquadFilter(), g = gain(0); f.type = type; f.Q.value = q;
+        f.frequency.setValueAtTime(f0, t + delay); f.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t + delay + decay);
+        g.gain.setValueAtTime(peak, t + delay); g.gain.exponentialRampToValueAtTime(0.0008, t + delay + decay); s.connect(f); f.connect(g); s.start(t + delay); s.stop(t + delay + decay + 0.05);
+      };
+      const sub = ctx.createOscillator(), sg = gain(0); sub.type = 'sine'; sub.frequency.setValueAtTime(70 + 55 * (1 - p), t); sub.frequency.exponentialRampToValueAtTime(34, t + 0.32); env(sg, 0.7 * sc, 0.38); sub.connect(sg); sub.start(t); sub.stop(t + 0.42);
+      burst('bandpass', kind === 'wall' ? 1100 : 650, 260, 0.9, 0.55 * sc, 0.12 + 0.12 * p);                       // body
+      burst('lowpass', 260, 90, 0.7, 0.45 * sc, 0.45 + 0.5 * p);                                                // rumble tail
+      if (p > 0.3) for (let i = 0; i < 2 + Math.round(p * 4); i++) burst('highpass', 2400, 1400, 0.6, (0.2 + 0.15 * Math.random()) * sc, 0.03 + 0.04 * Math.random(), i * (0.012 + 0.02 * Math.random())); // crunch and crackle
+      if (p > 0.5 && kind !== 'land') for (const m of [1, 1.51, 2.13]) { const o = ctx.createOscillator(), g = gain(0); o.type = 'triangle'; o.frequency.value = (kind === 'wall' ? 380 : 300) * m * (0.94 + 0.12 * Math.random()); env(g, 0.05 * sc, 0.35 + 0.25 * p); o.connect(g); o.start(t); o.stop(t + 0.7); } // metallic ring
+      if (kind === 'wall') burst('bandpass', 2600, 800, 1.4, 0.16 * sc, 0.3 + 0.3 * p, 0.03);                      // scrape along the barrier
+    },
     beep(freq: number) { const o = ctx.createOscillator(), g = gain(0.16); o.frequency.value = freq; o.connect(g); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35); o.start(); o.stop(ctx.currentTime + 0.36); },
     /** Emitters moving to a new height. */
     servo(up: boolean) { const o = ctx.createOscillator(), g = gain(0.05), t = ctx.currentTime; o.type = 'triangle'; o.frequency.setValueAtTime(up ? 260 : 420, t); o.frequency.linearRampToValueAtTime(up ? 430 : 250, t + 0.55); g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.6); o.connect(g); o.start(); o.stop(t + 0.62); },

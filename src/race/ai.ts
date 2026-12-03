@@ -1,7 +1,7 @@
 import type { Approach, DriverProfile, RideHeight } from '../core/types.ts';
 import { handlingAt, HANDLING } from '../core/stats.ts';
 import { type CarState, type Commands, type RaceState, SWITCH_DELAY, noise, relation, wrapAngle } from './sim.ts';
-import { sampleAt } from './track.ts';
+import { halfAt, sampleAt } from './track.ts';
 
 /**
  * How this driver carries out an instruction. Every approach aims at the same lap time:
@@ -19,10 +19,11 @@ export function driverPlan(d: DriverProfile, _a: Approach) {
 
 /** Which ride height the driver wants at a position, looking far enough ahead to allow for the switch delay. */
 function wantedRide(r: RaceState, c: CarState, speed: number, profile: DriverProfile): RideHeight {
+  if (!c.adjustable) return c.ride; // every other team committed to its height before the race
   if (profile.racecraft < 0.35) return 'medium';
   const t = r.track, lead = 6 + speed * (SWITCH_DELAY + 0.3);
-  for (const j of t.jumps) { const d = (j.s + j.length - c.s + t.length) % t.length; if (d < lead + 28 || d > t.length - 75) return 'high'; }
-  for (const z of t.rough) { const d = (z.s - c.s + t.length) % t.length, inside = (c.s - z.s + t.length) % t.length; if (d < lead || inside < z.length - 8) return 'high'; }
+  for (const j of t.jumps) { const d = (j.s + j.length - c.s + t.length) % t.length; if (d < lead + 22 || d > t.length - 40) return 'high'; }
+  for (const z of t.rough) { const d = (z.s - c.s + t.length) % t.length, inside = (c.s - z.s + t.length) % t.length; if (d < lead || inside < z.length - 14) return 'high'; }
   return c.airborne ? 'high' : 'low';
 }
 
@@ -42,6 +43,7 @@ export function challengeScore(r: RaceState, me: CarState, target: CarState, app
   return base + (p.persona.aggression - 0.5) * 0.5 + grudge + confidence + ownTeam + lateLap - selfPreservation;
 }
 
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 export function createAi(profile: DriverProfile) {
   let stuck = 0, backing = 0, diving = '', diveUntil = 0, guard = 0;
   const salt = [...profile.id].reduce((a, ch) => a + ch.charCodeAt(0), 0);
@@ -51,10 +53,10 @@ export function createAi(profile: DriverProfile) {
 
     // steering: aim at a point ahead, drifting toward the inside of the coming bend. A heavier, floatier car needs a longer look.
     const lag = 1 / h.steer + 1 / h.yaw, look = 10 + speed * (0.2 + lag), aim = sampleAt(t, c.s + look), bend = sampleAt(t, c.s + look + 22 + speed * lag).k;
-    let offset = Math.max(-1, Math.min(1, bend * 55)) * (t.half - 3.5) * plan.line * (0.45 + 0.55 * Math.min(1, h.yaw / 11));
+    let offset = Math.max(-1, Math.min(1, bend * 55)) * (halfAt(t, c.s + look) - 3.5) * plan.line * (0.45 + 0.55 * Math.min(1, h.yaw / 11));
 
     // other cars: stay out of their way, or go for them, depending on the approach and how this driver feels about them
-    const edge = t.half - 3.2, clampLat = (v: number) => Math.max(-edge, Math.min(edge, v));
+    const edge = halfAt(t, c.s) - 3.2, clampLat = (v: number) => Math.max(-edge, Math.min(edge, v));
     let target: CarState | null = null, targetGap = 99, targetSide = 0, rear: CarState | null = null, rearSide = 0, rearGap = 99, alongside = 0;
     for (const o of r.cars) {
       if (o === c || (o.finished && !c.finished)) continue;
@@ -66,7 +68,7 @@ export function createAi(profile: DriverProfile) {
     let diveNow = false, followGap = 0;
     const live = r.countdown <= 0;
     if (target && live) {
-      const wallRoom = t.half - Math.abs(c.lat) - 1.5, squeeze = Math.max(0, 1 - Math.max(0, wallRoom) / 6);
+      const wallRoom = halfAt(t, c.s) - Math.abs(c.lat) - 1.5, squeeze = Math.max(0, 1 - Math.max(0, wallRoom) / 6);
       if (diving === target.id && r.time < diveUntil) diveNow = true;
       else if (r.time > 18 && targetGap < 20 && speed > Math.hypot(target.vx, target.vz) - 3 && challengeScore(r, c, target, a, squeeze) > 0.5 && noise(r.seed + salt, Math.floor(r.time * 2)) < 0.55) {
         diveNow = true; diving = target.id; diveUntil = r.time + 2.2;
@@ -104,13 +106,14 @@ export function createAi(profile: DriverProfile) {
     if (backing > 0) { backing -= dt; stuck = 0; return { steer: -Math.sign(err || 1), throttle: -1, ride }; }
 
     // braking points from the curvature ahead. Each corner is taken a touch differently, more so by a less consistent driver.
-    let limit = c.stats.topSpeed;
+    let limit = c.stats.topSpeed * h.top;
+    const respond = clamp(0.4 + 0.6 * Math.min(h.yaw, hw.yaw) / 7.8, 0.55, 1); // a sluggish car needs more room to turn in, so the driver brakes earlier
     for (let d = 0; d <= 200; d += 6) {
       const s = c.s + d, k = Math.abs(sampleAt(t, s).k);
       if (k < 0.002) continue;
       const corner = Math.floor(s / 45), mood = (1 + (noise(r.seed + salt, corner + c.lap * 131) - 0.5) * 0.12 * (1.05 - profile.consistency)) * (diveNow ? 1.07 : 1);
       const v2 = (c.stats.grip * Math.min(hw.grip, h.grip) * plan.corner * mood * Math.min(1.1, c.stats.turn) * Math.min(1, hw.under)) / k;
-      limit = Math.min(limit, Math.sqrt(v2 + 2 * c.stats.brake * hw.brake * plan.brake * Math.max(0, d - speed * 0.15)));
+      limit = Math.min(limit, Math.sqrt(v2 + 2 * c.stats.brake * hw.brake * plan.brake * respond * Math.max(0, d - speed * 0.15)));
     }
     let throttle = speed < limit - 0.5 ? 1 : speed > limit + 1.5 ? -1 : 0.35;
     if (followGap > 0 && target && targetGap < followGap) { // hold a gap: match the car ahead, never stopping dead
@@ -119,11 +122,11 @@ export function createAi(profile: DriverProfile) {
     }
     // wall guard: heading for a barrier faster than the car can turn away from it? Brake and aim back toward the middle.
     {
-      const side = Math.sign(c.lat) || 1, vOut = (c.vx * at.tz - c.vz * at.tx) * side, room = t.half - 1.5 - Math.abs(c.lat);
+      const side = Math.sign(c.lat) || 1, vOut = (c.vx * at.tz - c.vz * at.tx) * side, room = halfAt(t, c.s) - 1.5 - Math.abs(c.lat);
       const crowded = c.shake > 0.15 || c.slide > 0.25 || r.cars.some((o) => o !== c && Math.abs(o.x - c.x) < 30 && Math.abs(o.z - c.z) < 30); // alone, a car only needs to avoid the very worst
       if (vOut > 3.5 && room / vOut < (0.3 + speed * 0.004) * (crowded ? 1 : 0.6) && !c.spinning) {
         throttle = Math.min(throttle, speed > 20 ? -0.8 : 0); guard = side;
-      } else if (vOut < 0.5 || Math.abs(c.lat) < t.half - 4) guard = 0;
+      } else if (vOut < 0.5 || Math.abs(c.lat) < halfAt(t, c.s) - 4) guard = 0;
     }
     // feel the rear: ease off when the steering load is close to what the rear can hold, and while it is already sliding
     const load = Math.abs(steer) * Math.min(1, Math.max(0, (speed - 9) / 17)) * (0.8 + 0.6 * Math.max(0, throttle));

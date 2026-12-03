@@ -15,13 +15,14 @@ export interface Handling {
   yaw: number;    // how quickly the nose responds to that steering (1/s)
   hold: number;   // how quickly sideways motion is cancelled: low values feel floaty
   limit: number;  // load the rear takes before it starts to step out
+  top: number;    // top-speed multiplier: a high ride sheds drag, a low one trades some top end for response
   under: number;  // how much of its turning ability the car can use: below 1 it pushes wide (understeer)
   spring: number; // cushion stiffness
 }
 export const HANDLING: Record<RideHeight, Handling> = {
-  low: { grip: 1.045, accel: 1.045, brake: 1.04, spool: 5.6, steer: 13, yaw: 11.5, hold: 8.6, limit: 0.93, under: 1.1, spring: 105 },
-  medium: { grip: 1, accel: 1, brake: 1, spool: 3.9, steer: 8.5, yaw: 7.8, hold: 6.3, limit: 1.13, under: 1, spring: 75 },
-  high: { grip: 1.03, accel: 0.99, brake: 0.99, spool: 2.7, steer: 4.8, yaw: 4.4, hold: 3.7, limit: 1.6, under: 0.88, spring: 52 },
+  low: { top: 0.985, grip: 1.045, accel: 1.045, brake: 1.04, spool: 5.6, steer: 13, yaw: 11.5, hold: 8.6, limit: 0.93, under: 1.1, spring: 105 },
+  medium: { top: 1, grip: 1, accel: 1, brake: 1, spool: 3.9, steer: 8.5, yaw: 7.8, hold: 6.3, limit: 1.13, under: 1, spring: 75 },
+  high: { top: 1.12, grip: 1.07, accel: 1.02, brake: 1.0, spool: 2.7, steer: 4.8, yaw: 4.4, hold: 3.7, limit: 1.6, under: 0.96, spring: 52 },
 };
 /** Handling at any emitter height, so a switch blends smoothly instead of snapping between settings. */
 export function handlingAt(height: number): Handling {
