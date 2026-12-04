@@ -17,14 +17,65 @@ export function driverPlan(d: DriverProfile, _a: Approach) {
   };
 }
 
-/** Which ride height the driver wants at a position, looking far enough ahead to allow for the switch delay. */
-function wantedRide(r: RaceState, c: CarState, speed: number, profile: DriverProfile): RideHeight {
+/** A floaty car drifts wide before the grip catches it, so its driver leaves more margin in the corners. */
+export const margin = (hw: { hold: number }) => 1 - 0.25 * (1 - Math.min(1, hw.hold / 6.3));
+const RIDES: RideHeight[] = ['low', 'medium', 'high'];
+// what each ride costs on a broken surface (share of speed kept) and over a jump (seconds lost to the landing)
+const ROUGH_KEEP: Record<RideHeight, number> = { low: 0.8, medium: 0.9, high: 1 }, JUMP_COST: Record<RideHeight, number> = { low: 0.5, medium: 0.25, high: 0 };
+const PLAN_STEP = 10, PLAN_LEN = 540, SWITCH_COST = 0.12;
+
+/**
+ * Estimated time to cover the road ahead if the car keeps its current height for `lead` metres (the switch delay), then runs `first`
+ * until `x` metres from now and `then` afterwards. Each height gets its own corner speeds, braking distances, acceleration and top
+ * speed, so a long straight rewards the high ride (more top speed) while a braking zone or a tight section rewards the low or middle one.
+ */
+function planTime(r: RaceState, c: CarState, speed: number, now: RideHeight, lead: number, first: RideHeight, x: number, then: RideHeight, plan: ReturnType<typeof driverPlan>) {
+  const t = r.track, n = Math.floor(PLAN_LEN / PLAN_STEP), at = (i: number): RideHeight => (i * PLAN_STEP < lead ? now : i * PLAN_STEP < x ? first : then);
+  const cap: number[] = [];
+  let cost = 0, last: RideHeight = now;
+  for (let i = 0; i <= n; i++) {
+    const hw = HANDLING[at(i)], s = c.s + i * PLAN_STEP, k = Math.abs(sampleAt(t, s).k);
+    let v = c.stats.topSpeed * hw.top;
+    if (k > 0.002) v = Math.min(v, Math.sqrt((c.stats.grip * hw.grip * plan.corner * Math.min(1.1, c.stats.turn) * Math.min(1, hw.under) * margin(hw) ** 2) / k));
+    for (const z of t.rough) if ((s - z.s + t.length) % t.length < z.length) v *= ROUGH_KEEP[at(i)];
+    cap.push(v);
+  }
+  for (const j of t.jumps) { const d = (j.s - c.s + t.length) % t.length; if (d < PLAN_LEN) cost += JUMP_COST[at(Math.floor(d / PLAN_STEP))]; }
+  // braking: never arrive at a corner faster than it can be shed
+  for (let i = n - 1; i >= 0; i--) { const hw = HANDLING[at(i)]; cap[i] = Math.min(cap[i], Math.sqrt(cap[i + 1] ** 2 + 2 * c.stats.brake * hw.brake * plan.brake * PLAN_STEP * 0.85)); }
+  let v = Math.min(speed, cap[0]);
+  for (let i = 0; i < n; i++) {
+    const hw = HANDLING[at(i)], room = Math.max(0.05, 1 - (v / (c.stats.topSpeed * hw.top)) ** 3), a = c.stats.thrust * hw.accel * room;
+    const nv = Math.min(cap[i + 1], Math.sqrt(v * v + 2 * a * PLAN_STEP));
+    cost += PLAN_STEP / Math.max(3, (v + nv) / 2); v = nv;
+    if (at(i) !== last) { cost += SWITCH_COST; last = at(i); }
+  }
+  return cost;
+}
+
+/**
+ * Which ride height the driver wants right now. Rather than a rule per feature, the driver weighs plans for the road ahead
+ * (stay as they are, or change at some point on the way) and picks the quickest, so the choice follows current speed,
+ * how hard the car can still accelerate, the straights and corners coming, how much braking the next corner needs, and the rough
+ * ground and jumps. Changing costs a little (the delay and the handling in between), which stops the driver flicking back and forth.
+ */
+function wantedRide(r: RaceState, c: CarState, speed: number, profile: DriverProfile, plan: ReturnType<typeof driverPlan>): RideHeight {
   if (!c.adjustable) return c.ride; // every other team committed to its height before the race
   if (profile.racecraft < 0.35) return 'medium';
-  const t = r.track, lead = 6 + speed * (SWITCH_DELAY + 0.3);
-  for (const j of t.jumps) { const d = (j.s + j.length - c.s + t.length) % t.length; if (d < lead + 22 || d > t.length - 40) return 'high'; }
-  for (const z of t.rough) { const d = (z.s - c.s + t.length) % t.length, inside = (c.s - z.s + t.length) % t.length; if (d < lead || inside < z.length - 14) return 'high'; }
-  return c.airborne ? 'high' : 'low';
+  if (c.airborne) return c.pending;
+  const now = c.pending, lead = speed * SWITCH_DELAY + 4;
+  let best = now, bestCost = Infinity;
+  for (const first of RIDES) {
+    for (const then of RIDES) {
+      for (const x of first === then ? [0] : [lead + 20, 90, 150, 220, 300, 400]) {
+        const cost = planTime(r, c, speed, now, lead, first, x, then, plan);
+        // the command to give right now: the first height, unless the change to the second is already due
+        const cmd = first === then || x <= lead + PLAN_STEP ? then : first;
+        if (cost < bestCost - 1e-6) { bestCost = cost; best = cmd; }
+      }
+    }
+  }
+  return best;
 }
 
 /**
@@ -49,14 +100,17 @@ export function createAi(profile: DriverProfile) {
   const salt = [...profile.id].reduce((a, ch) => a + ch.charCodeAt(0), 0);
   return function drive(r: RaceState, c: CarState, a: Approach, dt: number): Commands {
     const t = r.track, plan = driverPlan(profile, a), speed = Math.hypot(c.vx, c.vz), at = sampleAt(t, c.s);
-    const ride = wantedRide(r, c, speed, profile), h = handlingAt(c.target), hw = HANDLING[ride];
+    const ride = wantedRide(r, c, speed, profile, plan), h = handlingAt(c.target), hw = HANDLING[ride];
 
     // steering: aim at a point ahead, drifting toward the inside of the coming bend. A heavier, floatier car needs a longer look.
     const lag = 1 / h.steer + 1 / h.yaw, look = 10 + speed * (0.2 + lag), aim = sampleAt(t, c.s + look), bend = sampleAt(t, c.s + look + 22 + speed * lag).k;
-    let offset = Math.max(-1, Math.min(1, bend * 55)) * (halfAt(t, c.s + look) - 3.5) * plan.line * (0.45 + 0.55 * Math.min(1, h.yaw / 11));
+    const edge = halfAt(t, c.s) - 3.2, clampLat = (v: number) => Math.max(-edge, Math.min(edge, v));
+    // on a straight a driver simply stays in their lane (so a two-wide grid launches two-wide, with no merging into a single file);
+    // as a bend approaches they move onto the line for it
+    const bendOffset = Math.max(-1, Math.min(1, bend * 55)) * (halfAt(t, c.s + look) - 3.5) * plan.line * (0.45 + 0.55 * Math.min(1, h.yaw / 11)), toLine = clamp((Math.abs(bend) * 55 - 0.12) * 1.8, 0, 1);
+    let offset = clamp(c.lat, -edge * 0.8, edge * 0.8) * (1 - toLine) + bendOffset * toLine;
 
     // other cars: stay out of their way, or go for them, depending on the approach and how this driver feels about them
-    const edge = halfAt(t, c.s) - 3.2, clampLat = (v: number) => Math.max(-edge, Math.min(edge, v));
     let target: CarState | null = null, targetGap = 99, targetSide = 0, rear: CarState | null = null, rearSide = 0, rearGap = 99, alongside = 0;
     for (const o of r.cars) {
       if (o === c || (o.finished && !c.finished)) continue;
@@ -79,7 +133,7 @@ export function createAi(profile: DriverProfile) {
         offset = inside * edge;
       } else {
         // give way: swing to the side with more room, earlier and wider for a careful driver
-        const early = a === 'defensive' ? 34 : a === 'balanced' ? 26 : 18, push = Math.max(0, Math.min(1, 1 - targetGap / early));
+        const early = a === 'defensive' ? 34 : a === 'balanced' ? 26 : 18, push = Math.max(0, Math.min(1, 1 - targetGap / early)) * clamp((r.time - 3) / 5, 0, 1); // off the line, a grid-mate ahead is not an obstacle to swerve around: launch in your lane
         const dir = Math.abs(targetSide) > 0.6 ? -Math.sign(targetSide) : (c.lat > 0 ? -1 : 1);
         offset = clampLat(offset * (1 - push * 0.7) + dir * 4.4 * push * (a === 'defensive' ? 1.25 : 1));
         followGap = (5 + Math.max(0, speed - Math.hypot(target.vx, target.vz)) * (a === 'defensive' ? 1.5 : 0.9)) * (Math.abs(targetSide) < 3 ? 1 : 0.2) * (r.time < 18 ? 1.5 : 1);
@@ -88,7 +142,7 @@ export function createAi(profile: DriverProfile) {
     // keep a car's width of air to anything alongside; a careful driver leaves more, an aggressive one only just enough (and none when diving)
     if (alongside && live && !diveNow) offset = clampLat(offset - alongside * (a === 'defensive' ? 2.6 : a === 'balanced' ? 1.8 : 1.0));
     // cover the line against a car closing from behind (balanced does so only if the driver has an edge)
-    if (rear && !diveNow && live && (a === 'aggressive' || (a === 'balanced' && profile.persona.aggression > 0.55)) && Math.hypot(rear.vx, rear.vz) > speed - 1 && rearGap < 11) {
+    if (rear && !diveNow && live && r.time > 6 && (a === 'aggressive' || (a === 'balanced' && profile.persona.aggression > 0.55)) && Math.hypot(rear.vx, rear.vz) > speed - 1 && rearGap < 11) {
       offset = clampLat(offset * 0.3 + rearSide * 0.9);
     }
     if (guard) offset = clampLat(-guard * 3.5);
@@ -112,7 +166,7 @@ export function createAi(profile: DriverProfile) {
       const s = c.s + d, k = Math.abs(sampleAt(t, s).k);
       if (k < 0.002) continue;
       const corner = Math.floor(s / 45), mood = (1 + (noise(r.seed + salt, corner + c.lap * 131) - 0.5) * 0.12 * (1.05 - profile.consistency)) * (diveNow ? 1.07 : 1);
-      const v2 = (c.stats.grip * Math.min(hw.grip, h.grip) * plan.corner * mood * Math.min(1.1, c.stats.turn) * Math.min(1, hw.under)) / k;
+      const v2 = (c.stats.grip * Math.min(hw.grip, h.grip) * plan.corner * mood * Math.min(1.1, c.stats.turn) * Math.min(1, hw.under) * margin(hw) ** 2) / k;
       limit = Math.min(limit, Math.sqrt(v2 + 2 * c.stats.brake * hw.brake * plan.brake * respond * Math.max(0, d - speed * 0.15)));
     }
     let throttle = speed < limit - 0.5 ? 1 : speed > limit + 1.5 ? -1 : 0.35;

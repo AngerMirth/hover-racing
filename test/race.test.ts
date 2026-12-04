@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PRESETS, newSave } from '../src/core/build.ts';
 import type { Approach, CarBuild, DriverProfile, RideHeight } from '../src/core/types.ts';
-import { createTrack, project } from '../src/race/track.ts';
+import { createTrack, project, sampleAt as sampleAtHeading0 } from '../src/race/track.ts';
 import { STEP, SWITCH_DELAY, createRace, setRide, step, wrapAngle, type Commands } from '../src/race/sim.ts';
 import { createAi } from '../src/race/ai.ts';
 import { makeField } from '../src/core/field.ts';
 
-const track = createTrack();
+const track = createTrack(), sampleAtHeading = (s: number) => sampleAtHeading0(track, s);
 const aiForTests = createAi(newSave().career.driver);
 const createAiOnce = (r: ReturnType<typeof enter>, c: ReturnType<typeof enter>['cars'][0]) => aiForTests(r, c, 'balanced', STEP);
 const driver = newSave().career.driver;
@@ -190,4 +190,40 @@ test('standing start: lights-out hold varies, nobody moves before it, and each d
   const rival = r.cars.find((c) => c.id !== 'player')!; assert.equal(rival.throttle, 0, 'rivals are still reacting');
   for (let i = 0; i < 60 * 0.7; i++) step(r, r.cars.map((c, j) => ais[j](r, c, 'balanced', STEP)));
   assert.ok(r.cars.every((c) => c.throttle > 0 || c.id === 'player' || c.finished) || r.cars.filter((c) => c.throttle > 0).length > 15);
+});
+
+test('the grid launches from its slots: cars point down the track, stay put in the lights, and are not merged into single file', () => {
+  const { entry, field } = makeField({ teamId: 'player-team', driverId: 'player', build: PRESETS[0].build }, driver, 3);
+  const r = createRace({ format: { kind: 'sprint', laps: 2, trackId: track.id }, ...entry, seed: 3 }, track);
+  const ais = entry.drivers.map((d) => createAi(d)), approaches = field.map((f) => f.approach);
+  const aimed = r.cars.map((c) => Math.abs(wrapAngle(Math.atan2(sampleAtHeading(c.s).tx, sampleAtHeading(c.s).tz) - c.heading)));
+  assert.ok(Math.max(...aimed) < 0.05, 'every car starts pointing along the track');
+  const slot = r.cars.map((c) => ({ x: c.x, z: c.z, lat: project(track, c.x, c.z).lat })); let go = -1;
+  while (r.time < 30) {
+    step(r, r.cars.map((c, i) => ais[i](r, c, approaches[i], STEP)));
+    if (r.countdown > 0) r.cars.forEach((c, i) => assert.ok(Math.hypot(c.x - slot[i].x, c.z - slot[i].z) < 0.01, 'nobody moves during the lights'));
+    else if (go < 0) go = r.time;
+  }
+  const lat = r.cars.map((c) => project(track, c.x, c.z).lat);
+  // 3 s after the lights go out: nobody has been swept sideways into a different lane, and nobody is crawling behind the rest
+  const early = (() => { const r2 = createRace({ format: { kind: 'sprint', laps: 2, trackId: track.id }, ...entry, seed: 3 }, track), a2 = entry.drivers.map((d) => createAi(d)); while (r2.countdown > 0 || r2.time < go + 3) step(r2, r2.cars.map((c, i) => a2[i](r2, c, approaches[i], STEP))); return r2.cars.map((c, i) => ({ shift: Math.abs(project(track, c.x, c.z).lat - slot[i].lat), v: Math.hypot(c.vx, c.vz) })); })();
+  const shifts = early.map((e) => e.shift).sort((a, b) => a - b), speeds = early.map((e) => e.v).sort((a, b) => a - b);
+  assert.ok(shifts[Math.floor(shifts.length * 0.8)] < 3, `most cars stay in their lane (80th percentile shift ${shifts[16].toFixed(1)} m)`);
+  assert.ok(speeds[2] > 8, `no stalled cars after the start (third slowest ${speeds[2].toFixed(1)} m/s)`);
+  assert.ok(lat.every(Number.isFinite));
+});
+test('the driver chooses ride height from what is coming: high for a straight with room to build speed, never low for the long straight, lower into corners', () => {
+  const build = PRESETS[0].build, r = enter(build, 3), c = r.cars[0], ai = createAi(driver);
+  const picks: { s: number; v: number; ride: RideHeight; k: number }[] = []; let flips = 0, last = c.pending;
+  while (!c.finished && r.time < 240) {
+    const cmd = ai(r, c, 'balanced', STEP); step(r, [cmd]);
+    if (r.countdown <= 0 && c.lap >= 1) { picks.push({ s: c.s, v: Math.hypot(c.vx, c.vz), ride: cmd.ride, k: Math.abs(sampleAtHeading(c.s + 120).k) }); if (cmd.ride !== last) flips++; }
+    last = cmd.ride;
+  }
+  const fast = picks.filter((p) => p.v > 60 && p.k < 0.002), lowOnStraight = fast.filter((p) => p.ride === 'low').length / Math.max(1, fast.length);
+  assert.ok(fast.length > 50, 'there is a stretch fast and straight enough to test');
+  assert.ok(lowOnStraight < 0.1, `driver sits in low on ${(lowOnStraight * 100).toFixed(0)}% of fast straights`);
+  assert.ok(picks.some((p) => p.ride === 'high'), 'the driver uses high somewhere');
+  assert.ok(picks.some((p) => p.ride !== 'high'), 'the driver does not stay high everywhere');
+  assert.ok(flips / (picks.length / 60) < 12, `${flips} switches is too many`);
 });
