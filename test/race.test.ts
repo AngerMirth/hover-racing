@@ -227,3 +227,56 @@ test('the driver chooses ride height from what is coming: high for a straight wi
   assert.ok(picks.some((p) => p.ride !== 'high'), 'the driver does not stay high everywhere');
   assert.ok(flips / (picks.length / 60) < 12, `${flips} switches is too many`);
 });
+
+// ---- Kestrel Ridge, the first proper circuit ----
+import { KESTREL } from '../src/race/kestrel.ts';
+import { halfAt, elevAt } from '../src/race/track.ts';
+const kestrel = createTrack(KESTREL);
+test('Kestrel Ridge: a sound circuit with the brief\'s ingredients (two straights, varied corners, elevation, jumps, runoff)', () => {
+  const s = kestrel.samples, radius = (p: { k: number }) => 1 / Math.max(1e-6, Math.abs(p.k));
+  for (let i = 0; i < s.length; i += 2) for (let j = 0; j < s.length; j += 2) {
+    const along = Math.min(Math.abs(s[i].s - s[j].s), kestrel.length - Math.abs(s[i].s - s[j].s));
+    if (along > 90) assert.ok(Math.hypot(s[i].x - s[j].x, s[i].z - s[j].z) > (halfAt(kestrel, s[i].s) + halfAt(kestrel, s[j].s)) + 8, `overlap ${s[i].s.toFixed(0)} ${s[j].s.toFixed(0)}`);
+  }
+  assert.ok(kestrel.length > 3300 && kestrel.length < 4000, `length ${kestrel.length}`);
+  assert.ok(Math.min(...s.map(radius)) > 30, 'no impossibly tight corner');
+  // straights: runs of road with almost no curvature
+  const runs: number[] = []; let run = 0; for (const p of s) { if (Math.abs(p.k) < 0.0015) run += kestrel.step; else { if (run) runs.push(run); run = 0; } } if (run) runs.push(run);
+  assert.ok(runs.filter((x) => x > 350).length >= 2, `two substantial straights, got ${runs.filter((x) => x > 350).map(Math.round)}`);
+  const corners = s.filter((p) => Math.abs(p.k) > 0.002).map(radius);
+  assert.ok(corners.some((x) => x < 55) && corners.some((x) => x > 80 && x < 160) && corners.some((x) => x > 200), 'slow, medium and fast corners');
+  const elev = kestrel.elev; assert.ok(Math.max(...elev) - Math.min(...elev) > 5, 'real elevation change');
+  assert.ok(kestrel.jumps.length >= 2 && kestrel.jumps.length <= 4 && kestrel.rough.length >= 3, 'a few deliberate jumps and some broken surface');
+  assert.ok(Math.min(...kestrel.widths) > 17 && Math.max(...kestrel.widths) > 22, 'wide: runoff everywhere, wider on the straights');
+  assert.ok(Number.isFinite(elevAt(kestrel, 12)));
+});
+test('Kestrel Ridge: every jump has a reason, a way round it, and a landing that costs the car something', () => {
+  for (const j of kestrel.jumps) {
+    assert.ok(kestrel.rough.some((z) => Math.abs(((z.s - j.s + kestrel.length) % kestrel.length)) < 80 || Math.abs(((j.s - z.s + kestrel.length) % kestrel.length)) < 80), 'a ramp sits beside broken ground it bypasses');
+    assert.ok(j.latMax - j.latMin < halfAt(kestrel, j.s) * 2 - 4, 'the ramp lane does not fill the track: there is always a normal way round');
+  }
+});
+test('Kestrel Ridge: Mid is the best fixed height for the standard car, Low and High pay for their strengths, switching is a modest edge', { timeout: 600000 }, () => {
+  const lapK = (mode: RideHeight | 'switch') => {
+    const r = createRace({ format: { kind: 'sprint', laps: 2, trackId: kestrel.id }, cars: [{ teamId: 't', driverId: 'player', build: PRESETS[2].build, adjustableRide: true }], drivers: [driver], seed: 1 }, kestrel);
+    const c = r.cars[0], ai = createAi(driver); let sw = 0, last = c.pending; if (mode !== 'switch') setRide(c, mode);
+    while (!c.finished && r.time < 300) { const cmd = ai(r, c, 'balanced', STEP); step(r, [mode === 'switch' ? cmd : { ...cmd, ride: mode }]); if (cmd.ride !== last) { sw++; last = cmd.ride; } }
+    assert.ok(c.finished, `${mode} finished`); return { best: Math.min(...c.lapTimes), sw: sw / 2 };
+  };
+  const L = lapK('low'), M = lapK('medium'), H = lapK('high'), S = lapK('switch');
+  console.log('kestrel dart', 'L', L.best.toFixed(2), 'M', M.best.toFixed(2), 'H', H.best.toFixed(2), 'S', S.best.toFixed(2), 'changes/lap', S.sw);
+  assert.ok(M.best < Math.min(L.best, H.best) + 0.3, 'mid is (about) the best fixed height on a circuit designed around it');
+  assert.ok(Math.abs(L.best - M.best) < M.best * 0.03 && Math.abs(H.best - M.best) < M.best * 0.04, 'low and high are close enough to stay a real choice');
+  assert.ok(S.best < M.best - 0.1 && S.best > M.best * 0.97, 'switching beats every fixed height, but modestly');
+  assert.ok(S.sw <= 6, `${S.sw} changes a lap is too many`);
+});
+test('Kestrel Ridge: a 20-car grid starts, races and finishes with no one stuck', { timeout: 300000 }, () => {
+  const { entry, field } = makeField({ teamId: 'player-team', driverId: 'player', build: PRESETS[0].build }, driver, 4);
+  const r = createRace({ format: { kind: 'sprint', laps: 2, trackId: kestrel.id }, ...entry, seed: 4 }, kestrel);
+  const ais = entry.drivers.map((d) => createAi(d));
+  while (r.cars.some((c) => !c.finished) && r.time < 400) step(r, r.cars.map((c, i) => ais[i](r, c, field[i].approach, STEP)));
+  assert.equal(r.cars.filter((c) => c.finished).length, 20); assert.ok(r.time < 220, `took ${r.time}`);
+  const n = (k: string) => r.events.filter((e) => e.kind === k).length;
+  console.log('kestrel grid', JSON.stringify({ time: Math.round(r.time), contacts: n('contact'), walls: n('wall'), spins: n('spin'), airborne: n('airborne') }));
+  assert.ok(n('spin') <= 40);
+});

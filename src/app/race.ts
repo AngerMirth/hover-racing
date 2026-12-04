@@ -5,19 +5,19 @@ import { buildCar, type CarModel } from '../art/car.ts';
 import { buildProxy } from '../art/lod.ts';
 import { makeField } from '../core/field.ts';
 import { LIVERIES } from '../core/build.ts';
-import { createTrack, groundHeight, roughness } from '../race/track.ts';
+import { type Layout, type Track, createTrack, groundHeight, roughness } from '../race/track.ts';
+import { KESTREL } from '../race/kestrel.ts';
 import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
 import { buildTrackScene } from '../race/view.ts';
 import { createAudio } from './audio.ts';
 
-export const TRACK = createTrack();
-const LAPS = 4, FIELD = 20, GRID_SLOT = 11, NEAR = 60;
+const FIELD = 20, GRID_SLOT = 11, NEAR = 60;
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
-export interface RaceOptions { renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
+export interface RaceOptions { layout?: Layout; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
 
 /** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
 const CAMS = {
@@ -28,6 +28,7 @@ type CamMode = keyof typeof CAMS;
 
 /** One race. Nothing about a race in progress is ever saved. */
 export function startRace(o: RaceOptions) {
+  const layout = o.layout ?? KESTREL, TRACK: Track = createTrack(layout), LAPS = layout.laps ?? 4;
   const seed = (Date.now() & 0x7fffffff) || 1;
   const { entry, field } = makeField({ teamId: 'player-team', driverId: o.driver.id, build: o.build }, o.driver, seed, FIELD, GRID_SLOT);
   const race = createRace({ format: { kind: 'sprint', laps: LAPS, trackId: TRACK.id }, ...entry, seed }, TRACK);
@@ -173,7 +174,7 @@ export function startRace(o: RaceOptions) {
         for (const g of view.gantries) { const d = ((car.s - g.s) % TRACK.length + TRACK.length) % TRACK.length; g.top.visible = !(d < back + 6 || d > TRACK.length - 3); }
         view.streak(x, y, z, car.vx, car.vz, Math.max(0, (speed - 28) / 45), dt, mode === 'follow');
         $('vignette').style.opacity = String(Math.min(1, Math.max(0, (speed - 35) / 45)));
-        view.key.position.set(x + 14, y + 26, z - 10); view.key.target.position.set(x, 0, z);
+        view.key.position.set(x + 14, y + 26, z - 10); view.key.target.position.set(x, y - 1, z);
       }
       for (let i = 0; i < N; i++) if (i !== pi) placeCar(i, a, dt, paused, false);
       if (!paused) {

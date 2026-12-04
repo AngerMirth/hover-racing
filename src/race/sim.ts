@@ -2,7 +2,7 @@
 import type { DriverProfile, RaceEntry, RaceEvent, RaceReport, RideHeight, DriverAssistSpec } from '../core/types.ts';
 import { GRAVITY, carStats, handlingAt, type CarStats } from '../core/stats.ts';
 import { RIDE } from '../core/build.ts';
-import { type Track, groundHeight, halfAt, project, roughness } from './track.ts';
+import { type Track, groundHeight, halfAt, project, roughness, surfaceHeight, elevAt } from './track.ts';
 
 export const STEP = 1 / 60;
 export const MIN_CLEARANCE = 0.36;
@@ -52,14 +52,14 @@ export function surfaceGrip(r: RaceState, s: number, lap: number) {
   return 1 + 0.04 * Math.sin(s * 0.047 + noise(r.seed, 1) * 6.28) * Math.sin(s * 0.013 + noise(r.seed, 2) * 6.28 + lap * 1.7);
 }
 /** Put a stationary car straight onto a ride height (used on the grid). */
-export function setRide(c: CarState, ride: RideHeight) { c.ride = c.pending = ride; c.arm = 0; c.target = c.y = RIDE[ride]; }
+export function setRide(c: CarState, ride: RideHeight) { c.ride = c.pending = ride; c.arm = 0; c.target = RIDE[ride]; c.y = c.ground + RIDE[ride]; }
 
 export function createRace(entry: RaceEntry, track: Track): RaceState {
   const cars = entry.cars.map((c, i): CarState => {
     const s = (track.length - 8 - (i >> 1) * 12 - (i % 2) * 5) % track.length, p = track.samples[Math.floor(s / track.step)], lat = entry.cars.length > 1 ? (i % 2 ? -4 : 4) : 0;
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
     return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 },
-      x, z, y: RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: 0, index: at.index, s: at.s, lat: at.lat,
+      x, z, y: elevAt(track, at.s) + RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: elevAt(track, at.s), index: at.index, s: at.s, lat: at.lat,
       pending: 'medium', arm: 0, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
   });
   cars.forEach((c, i) => setRide(c, entry.cars[i].ride ?? 'medium'));
@@ -271,7 +271,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   // anything that eats into the cushion costs a little speed; a tall ride height has travel to spare
   const travel = c.target - MIN_CLEARANCE, rough = c.airborne ? 0 : roughness(t, at.s, at.lat);
   // how much of the cushion's travel the surface is using: the bump height set against the room the emitters have
-  c.compression = c.airborne ? 0 : clamp(Math.max((c.target - (c.y - ground)) / travel, rough > 0 ? ground / travel : 0), 0, 1);
+  c.compression = c.airborne ? 0 : clamp(Math.max((c.target - (c.y - ground)) / travel, rough > 0 ? surfaceHeight(t, at.s, at.lat) / travel : 0), 0, 1);
   const moving = Math.hypot(c.vx, c.vz), cost = Math.max(0, c.compression - CUSHION_FREE) * CUSHION_DRAG * dt;
   if (cost > 0 && moving > 6) { const keep = Math.max(0, moving - cost) / moving; c.vx *= keep; c.vz *= keep; }
   // broken surface also nudges the nose about, more so when the cushion is nearly used up

@@ -3,19 +3,38 @@ export interface Jump { s: number; length: number; height: number; latMin: numbe
 /** Broken surface: a run of low humps that works the cushion. lat range gives a choice of line. */
 export interface Rough { s: number; length: number; height: number; wavelength: number; latMin: number; latMax: number }
 /** `half` is the narrowest half-width (m); the real width varies along the lap, see `halfAt`. */
-export interface Track { id: string; name: string; samples: Sample[]; length: number; step: number; half: number; widths: number[]; jumps: Jump[]; rough: Rough[] }
+export interface Track { id: string; name: string; samples: Sample[]; length: number; step: number; half: number; widths: number[]; jumps: Jump[]; rough: Rough[]; /** road height above the flat datum at each sample (m): crests, dips, hills */ elev: number[]; /** half-width of the racing surface proper; the rest out to `halfAt` is runoff */ core: number }
+/** Height of the road itself at distance `s` (smooth: crests and dips, not surface features). */
+export function elevAt(t: Track, s: number) {
+  const n = t.elev.length, f = (((s / t.step) % n) + n) % n, i = Math.floor(f), u = f - i;
+  return t.elev[i] * (1 - u) + t.elev[(i + 1) % n] * u;
+}
+/** Smooth periodic height profile through (distance, height) keys: Hermite segments with finite-difference slopes, so a key between a lower and a higher neighbour is a slope and one above both is a crest. */
+function elevationProfile(keys: [number, number][], length: number, count: number, step: number): number[] {
+  if (!keys.length) return new Array(count).fill(0);
+  const k = keys.map(([s, y]) => [((s % length) + length) % length, y] as [number, number]).sort((a, b) => a[0] - b[0]), m = k.length;
+  const at = (i: number): [number, number] => { const w = Math.floor(i / m), q = k[((i % m) + m) % m]; return [q[0] + w * length, q[1]]; };
+  const slope = (i: number) => { const a = at(i - 1), b = at(i + 1); return (b[1] - a[1]) / (b[0] - a[0]); };
+  const out: number[] = [];
+  for (let j = 0; j < count; j++) {
+    const s = j * step; let i = 0; while (i < m && k[i][0] <= s) i++; i--; // segment i..i+1 (i may be -1: wraps from the last key)
+    const a = at(i), b = at(i + 1), h = b[0] - a[0], u = ((s < a[0] ? s + length : s) - a[0]) / h, u2 = u * u, u3 = u2 * u;
+    out.push((2 * u3 - 3 * u2 + 1) * a[1] + (u3 - 2 * u2 + u) * h * slope(i) + (-2 * u3 + 3 * u2) * b[1] + (u3 - u2) * h * slope(i + 1));
+  }
+  return out;
+}
 /** Half-width of the track (m) at distance `s`: straights are very wide for fighting and overtaking, corners open out for overshoot and recovery. */
 export function halfAt(t: Track, s: number) {
   const n = t.widths.length, f = (((s / t.step) % n) + n) % n, i = Math.floor(f), u = f - i;
   return t.widths[i] * (1 - u) + t.widths[(i + 1) % n] * u;
 }
 /** Purpose-built width profile from the line's curvature: wide on straights, opening up into and out of corners, never abrupt. */
-function widthProfile(samples: Sample[], step: number, base: number): number[] {
+function widthProfile(samples: Sample[], step: number, base: number, widen = { straight: 8, tight: 4 }): number[] {
   const n = samples.length, reach = Math.round(70 / step), raw: number[] = [];
   for (let i = 0; i < n; i++) {
     let kk = 0; for (let d = -reach; d <= reach; d++) kk = Math.max(kk, Math.abs(samples[(i + d + n) % n].k));
     const straight = Math.max(0, Math.min(1, 1 - kk / 0.008)), tight = Math.max(0, Math.min(1, kk / 0.02));
-    raw.push(base + 8 * straight + 4 * tight);
+    raw.push(base + widen.straight * straight + widen.tight * tight);
   }
   const w = Math.round(45 / step); // smooth over about 90 m so the width eases in and out
   return raw.map((_, i) => { let a = 0; for (let d = -w; d <= w; d++) a += raw[(i + d + n) % n]; return a / (2 * w + 1); });
@@ -26,6 +45,14 @@ export interface Layout {
   id: string; name: string; points: [number, number][]; scale: number;
   /** distance along the spline (before the start offset) at which the start line sits */
   start: number; baseHalf: number;
+  /** extra half-width on straights and in tight corners (m), see `widthProfile`; default 8 and 4 */
+  widen?: { straight: number; tight: number };
+  /** paved runoff added beyond the racing surface everywhere (m): the width profile then adds more on straights and in tight corners */
+  runoff?: number;
+  /** suggested sprint length */
+  laps?: number;
+  /** (distance from the first control point, height in metres) keys for crests, dips and hills; features use the same distances */
+  elevation?: [number, number][];
   features?: (t: Track, W: (s: number) => number, near: (x: number, z: number) => number) => void;
 }
 function spline(p: [number, number][], i: number, t: number): [number, number] {
@@ -62,7 +89,7 @@ export function createTrack(layout: Layout = PROVING): Track {
   const samples: Sample[] = [];
   for (let i = 0; i < count; i++) { const s = i * step, a = at(s - 1), b = at(s + 1), c = at(s), len = Math.hypot(b[0] - a[0], b[1] - a[1]); samples.push({ x: c[0], z: c[1], s, tx: (b[0] - a[0]) / len, tz: (b[1] - a[1]) / len, k: 0 }); }
   for (let i = 0; i < count; i++) { const a = samples[(i - 3 + count) % count], b = samples[(i + 3) % count]; samples[i].k = Math.atan2(a.tz * b.tx - a.tx * b.tz, a.tx * b.tx + a.tz * b.tz) / (6 * step); } // + = left
-  const widths = widthProfile(samples, step, layout.baseHalf), track: Track = { id: layout.id, name: layout.name, samples, length, step, half: Math.min(...widths), widths, jumps: [], rough: [] };
+  const widths = widthProfile(samples, step, layout.baseHalf + (layout.runoff ?? 0), layout.widen), track: Track = { id: layout.id, name: layout.name, samples, length, step, half: Math.min(...widths), widths, jumps: [], rough: [], elev: elevationProfile((layout.elevation ?? []).map(([d, y]) => [d - offset, y] as [number, number]), length, count, step), core: layout.baseHalf };
   const W = (s: number) => Math.ceil(halfAt(track, s)) + 1; // surface features span the whole width wherever they sit
   const near = (x: number, z: number) => project(track, x * SCALE, z * SCALE).s;
   layout.features?.(track, W, near);
@@ -91,7 +118,10 @@ export function roughness(t: Track, s: number, lat: number) {
   }
   return 0;
 }
-export function groundHeight(t: Track, s: number, lat: number) {
+/** Height of the road plus whatever is on it. */
+export function groundHeight(t: Track, s: number, lat: number) { return elevAt(t, s) + surfaceHeight(t, s, lat); }
+/** Ramps and broken ground alone, measured from the road. */
+export function surfaceHeight(t: Track, s: number, lat: number) {
   for (const j of t.jumps) {
     const u = along(t, j.s, s) / j.length;
     if (u > 1) continue;

@@ -6,6 +6,9 @@ import { createStage } from '../art/stage.ts';
 import { workshopArt } from '../art/workshop.ts';
 import { createInput } from './input.ts';
 import { startRace } from './race.ts';
+import { KESTREL } from '../race/kestrel.ts';
+import { PROVING } from '../race/track.ts';
+const CIRCUITS = [KESTREL, PROVING];
 import { readCloud, readLocal, write } from './store.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -94,7 +97,7 @@ async function start() {
   function go(ai: boolean) {
     race?.dispose(); lastAi = ai; setPause(false);
     $('race').hidden = false; $('racecanvas').append(el);
-    race = startRace({ renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
+    race = startRace({ layout: CIRCUITS[Number(($('circuit') as HTMLSelectElement).value) || 0], renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
     sizeRace();
   }
   function leave() { race?.dispose(); race = null; $('race').hidden = true; setPause(false); show('track'); }
