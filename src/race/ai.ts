@@ -1,6 +1,7 @@
 import type { Approach, DriverProfile, RideHeight } from '../core/types.ts';
 import { handlingAt, HANDLING } from '../core/stats.ts';
-import { type CarState, type Commands, type RaceState, SWITCH_DELAY, noise, relation, wrapAngle } from './sim.ts';
+import { RIDE } from '../core/build.ts';
+import { type CarState, type Commands, type RaceState, SWITCH_DELAY, SWITCH_RATE, noise, relation, wrapAngle } from './sim.ts';
 import { halfAt, sampleAt } from './track.ts';
 
 /**
@@ -20,37 +21,45 @@ export function driverPlan(d: DriverProfile, _a: Approach) {
 /** A floaty car drifts wide before the grip catches it, so its driver leaves more margin in the corners. */
 export const margin = (hw: { hold: number }) => 1 - 0.25 * (1 - Math.min(1, hw.hold / 6.3));
 const RIDES: RideHeight[] = ['low', 'medium', 'high'];
-// what each ride costs on a broken surface (share of speed kept) and over a jump (seconds lost to the landing)
-const ROUGH_KEEP: Record<RideHeight, number> = { low: 0.8, medium: 0.9, high: 1 }, JUMP_COST: Record<RideHeight, number> = { low: 0.5, medium: 0.25, high: 0 };
-const PLAN_STEP = 10, PLAN_LEN = 540, SWITCH_COST = 0.12;
+// What each ride costs on broken ground (share of speed kept over a 120 m section) and over a ramp (seconds lost), measured by
+// running every height over both in the simulation (test/calibrate.ts), not guessed.
+const ROUGH_KEEP: Record<RideHeight, number> = { low: 0.905, medium: 0.973, high: 0.995 }, JUMP_COST: Record<RideHeight, number> = { low: 0.4, medium: 0.4, high: 0.33 };
+const PLAN_STEP = 10, PLAN_LEN = 800, TAIL = 300;
+/** A change must save at least this long over keeping the current height, and a height is held for at least this long. */
+const MIN_GAIN = 0.25, MIN_DWELL = 3;
 
 /**
  * Estimated time to cover the road ahead if the car keeps its current height for `lead` metres (the switch delay), then runs `first`
- * until `x` metres from now and `then` afterwards. Each height gets its own corner speeds, braking distances, acceleration and top
- * speed, so a long straight rewards the high ride (more top speed) while a braking zone or a tight section rewards the low or middle one.
+ * until `x` metres from now and `then` afterwards. The emitters then take real time to travel, so the car's character blends from
+ * one height to the other exactly as in the simulation; each height has its own corner speeds, braking distances, acceleration and
+ * top speed. A long straight rewards the high ride, a braking zone or tight section the low or middle one, and a change that
+ * arrives late or leaves too soon simply costs the time it was in the wrong state.
  */
 function planTime(r: RaceState, c: CarState, speed: number, now: RideHeight, lead: number, first: RideHeight, x: number, then: RideHeight, plan: ReturnType<typeof driverPlan>) {
-  const t = r.track, n = Math.floor(PLAN_LEN / PLAN_STEP), at = (i: number): RideHeight => (i * PLAN_STEP < lead ? now : i * PLAN_STEP < x ? first : then);
+  const t = r.track, n = Math.floor(PLAN_LEN / PLAN_STEP), vref = Math.max(speed, 30), cmd = (i: number): RideHeight => (i * PLAN_STEP < lead ? now : i * PLAN_STEP < x ? first : then);
+  // emitter height at each step: travels toward the commanded height at the real rate
+  const hs: ReturnType<typeof handlingAt>[] = [], hr: RideHeight[] = []; let y = c.target;
+  for (let i = 0; i <= n; i++) { const want = RIDE[cmd(i)], dt = PLAN_STEP / vref; y += Math.max(-SWITCH_RATE * dt, Math.min(SWITCH_RATE * dt, want - y)); hs.push(handlingAt(y)); hr.push(y < (RIDE.low + RIDE.medium) / 2 ? 'low' : y < (RIDE.medium + RIDE.high) / 2 ? 'medium' : 'high'); }
   const cap: number[] = [];
-  let cost = 0, last: RideHeight = now;
+  let cost = 0;
   for (let i = 0; i <= n; i++) {
-    const hw = HANDLING[at(i)], s = c.s + i * PLAN_STEP, k = Math.abs(sampleAt(t, s).k);
+    const hw = hs[i], s = c.s + i * PLAN_STEP, k = Math.abs(sampleAt(t, s).k);
     let v = c.stats.topSpeed * hw.top;
     if (k > 0.002) v = Math.min(v, Math.sqrt((c.stats.grip * hw.grip * plan.corner * Math.min(1.1, c.stats.turn) * Math.min(1, hw.under) * margin(hw) ** 2) / k));
-    for (const z of t.rough) if ((s - z.s + t.length) % t.length < z.length) v *= ROUGH_KEEP[at(i)];
+    for (const z of t.rough) if ((s - z.s + t.length) % t.length < z.length) v *= ROUGH_KEEP[hr[i]];
     cap.push(v);
   }
-  for (const j of t.jumps) { const d = (j.s - c.s + t.length) % t.length; if (d < PLAN_LEN) cost += JUMP_COST[at(Math.floor(d / PLAN_STEP))]; }
+  for (const j of t.jumps) { const d = (j.s - c.s + t.length) % t.length; if (d < PLAN_LEN) cost += JUMP_COST[hr[Math.floor(d / PLAN_STEP)]]; }
   // braking: never arrive at a corner faster than it can be shed
-  for (let i = n - 1; i >= 0; i--) { const hw = HANDLING[at(i)]; cap[i] = Math.min(cap[i], Math.sqrt(cap[i + 1] ** 2 + 2 * c.stats.brake * hw.brake * plan.brake * PLAN_STEP * 0.85)); }
+  for (let i = n - 1; i >= 0; i--) cap[i] = Math.min(cap[i], Math.sqrt(cap[i + 1] ** 2 + 2 * c.stats.brake * hs[i].brake * plan.brake * PLAN_STEP * 0.85));
   let v = Math.min(speed, cap[0]);
   for (let i = 0; i < n; i++) {
-    const hw = HANDLING[at(i)], room = Math.max(0.05, 1 - (v / (c.stats.topSpeed * hw.top)) ** 3), a = c.stats.thrust * hw.accel * room;
+    const hw = hs[i], room = Math.max(0.05, 1 - (v / (c.stats.topSpeed * hw.top)) ** 3), a = c.stats.thrust * hw.accel * room;
     const nv = Math.min(cap[i + 1], Math.sqrt(v * v + 2 * a * PLAN_STEP));
     cost += PLAN_STEP / Math.max(3, (v + nv) / 2); v = nv;
-    if (at(i) !== last) { cost += SWITCH_COST; last = at(i); }
   }
-  return cost;
+  // speed at the end of the window is worth something: it carries into the road beyond, so charge for the time the next stretch will take at it
+  return cost + TAIL / Math.max(3, v);
 }
 
 /**
@@ -59,23 +68,25 @@ function planTime(r: RaceState, c: CarState, speed: number, now: RideHeight, lea
  * how hard the car can still accelerate, the straights and corners coming, how much braking the next corner needs, and the rough
  * ground and jumps. Changing costs a little (the delay and the handling in between), which stops the driver flicking back and forth.
  */
-function wantedRide(r: RaceState, c: CarState, speed: number, profile: DriverProfile, plan: ReturnType<typeof driverPlan>): RideHeight {
+function wantedRide(r: RaceState, c: CarState, speed: number, profile: DriverProfile, plan: ReturnType<typeof driverPlan>, sinceChange: number): RideHeight {
   if (!c.adjustable) return c.ride; // every other team committed to its height before the race
   if (profile.racecraft < 0.35) return 'medium';
   if (c.airborne) return c.pending;
   const now = c.pending, lead = speed * SWITCH_DELAY + 4;
-  let best = now, bestCost = Infinity;
+  let best = now, bestCost = Infinity, keepCost = Infinity;
   for (const first of RIDES) {
     for (const then of RIDES) {
-      for (const x of first === then ? [0] : [lead + 20, 90, 150, 220, 300, 400]) {
+      for (const x of first === then ? [0] : [lead + 20, 90, 150, 220, 300, 400, 550, 700].filter((x) => x < PLAN_LEN - 40)) {
         const cost = planTime(r, c, speed, now, lead, first, x, then, plan);
         // the command to give right now: the first height, unless the change to the second is already due
         const cmd = first === then || x <= lead + PLAN_STEP ? then : first;
+        if (cmd === now) keepCost = Math.min(keepCost, cost);
         if (cost < bestCost - 1e-6) { bestCost = cost; best = cmd; }
       }
     }
   }
-  return best;
+  // changing is only worth it when it clearly pays for itself, and not straight after the last change
+  return best !== now && (keepCost - bestCost < MIN_GAIN || sinceChange < MIN_DWELL) ? now : best;
 }
 
 /**
@@ -96,11 +107,15 @@ export function challengeScore(r: RaceState, me: CarState, target: CarState, app
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 export function createAi(profile: DriverProfile) {
-  let stuck = 0, backing = 0, diving = '', diveUntil = 0, guard = 0;
+  let lastRide: RideHeight | '' = '', planned: RideHeight = 'medium', planAt = -9, lastChange = -9, stuck = 0, backing = 0, diving = '', diveUntil = 0, guard = 0;
   const salt = [...profile.id].reduce((a, ch) => a + ch.charCodeAt(0), 0);
   return function drive(r: RaceState, c: CarState, a: Approach, dt: number): Commands {
     const t = r.track, plan = driverPlan(profile, a), speed = Math.hypot(c.vx, c.vz), at = sampleAt(t, c.s);
-    const ride = wantedRide(r, c, speed, profile, plan), h = handlingAt(c.target), hw = HANDLING[ride];
+    // the plan only needs re-weighing a few times a second
+    if (r.time - planAt >= 0.1 || r.time < planAt) { planAt = r.time; planned = wantedRide(r, c, speed, profile, plan, r.time - lastChange); }
+    const ride = c.adjustable ? planned : c.ride;
+    if (ride !== lastRide) { lastRide = ride; lastChange = r.time; }
+    const h = handlingAt(c.target), hw = HANDLING[ride];
 
     // steering: aim at a point ahead, drifting toward the inside of the coming bend. A heavier, floatier car needs a longer look.
     const lag = 1 / h.steer + 1 / h.yaw, look = 10 + speed * (0.2 + lag), aim = sampleAt(t, c.s + look), bend = sampleAt(t, c.s + look + 22 + speed * lag).k;

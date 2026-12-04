@@ -4,6 +4,7 @@
   "description": "",
   "scripts": {
     "test": "node --test test/*.test.ts",
+    "balance": "node --test test/balance.ts",
     "build": "tsc && vite build && node scripts/pack.mjs"
   },
   "keywords": [],

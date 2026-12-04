@@ -21,11 +21,11 @@ export interface Handling {
 }
 export const HANDLING: Record<RideHeight, Handling> = {
   // LOW, the sprinter: punchy off the line and sharp into corners, a little short of top speed, and the rear lets go first when pushed
-  low: { top: 0.96, grip: 1.08, accel: 1.12, brake: 1.08, spool: 5.6, steer: 13, yaw: 11.5, hold: 8.6, limit: 0.9, under: 1.1, spring: 105 },
+  low: { top: 0.95, grip: 1.05, accel: 1.07, brake: 1.05, spool: 5.6, steer: 13, yaw: 11.5, hold: 8.6, limit: 0.93, under: 1.1, spring: 105 },
   // MEDIUM, the all-rounder: the baseline everything else is measured against
   medium: { top: 1, grip: 1, accel: 1, brake: 1, spool: 3.9, steer: 8.5, yaw: 7.8, hold: 6.3, limit: 1.13, under: 1, spring: 75 },
   // HIGH, the muscle car: slow to build speed and slow to shed it, big top speed, stable but lazy in a corner and wide on entry
-  high: { top: 1.16, grip: 1.08, accel: 0.97, brake: 0.95, spool: 2.7, steer: 6, yaw: 5.8, hold: 4.4, limit: 1.6, under: 0.97, spring: 52 },
+  high: { top: 1.12, grip: 1.08, accel: 0.97, brake: 0.95, spool: 2.7, steer: 6, yaw: 5.8, hold: 4.4, limit: 1.6, under: 0.97, spring: 52 },
 };
 /** Handling at any emitter height, so a switch blends smoothly instead of snapping between settings. */
 export function handlingAt(height: number): Handling {

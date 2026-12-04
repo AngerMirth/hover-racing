@@ -9,7 +9,7 @@ export const MIN_CLEARANCE = 0.36;
 const HALF_CAR = 1.5;
 /** A ride height change must be left selected this long before the emitters start moving: a decision, not a reflex. */
 export const SWITCH_DELAY = 0.5;
-const SWITCH_RATE = 0.95; // metres of ride height per second once moving
+export const SWITCH_RATE = 0.95; // metres of ride height per second once moving
 const CUSHION_FREE = 0.1, CUSHION_DRAG = 110; // share of travel that costs nothing, and the speed lost beyond it (m/s²)
 /** Rear slide levels: where it can be felt, and where the control system starts bleeding speed to save it. */
 export const SLIDE_FELT = 0.3, SLIDE_CATCH = 0.7;

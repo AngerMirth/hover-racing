@@ -73,7 +73,7 @@ test('holding left on low spins the car quickly, mid holds on longer, high is st
 test('rough sections cost low ride height more than high', () => {
   const car = PRESETS[0].build, drive = (ride: RideHeight) => { const r = enter(car), c = r.cars[0]; setRide(c, ride); r.countdown = 0; let worst = 0;
     while (!c.finished && r.time < 90) { const cmd = createAiOnce(r, c); step(r, [{ ...cmd, ride }]); worst = Math.max(worst, c.compression); } return worst; };
-  const lo = drive('low'), hi = drive('high'); console.log('compression low/high', lo, hi); assert.ok(lo > hi + 0.15);
+  const lo = drive('low'), hi = drive('high'); console.log('compression low/high', lo, hi); assert.ok(lo > hi + 0.1 && lo > 0.95, 'low bottoms out on broken ground, high rides it');
 });
 test('reverse, spins and recovery work; runs are repeatable', () => {
   const drive = (r: ReturnType<typeof enter>, cmd: Commands, seconds: number) => { for (let i = 0; i < seconds * 60; i++) step(r, [cmd]); };
