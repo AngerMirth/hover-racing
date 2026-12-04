@@ -42,7 +42,7 @@ export function startRace(o: RaceOptions) {
   });
   const buildMs = Math.round(performance.now() - built0);
   const camera = new THREE.PerspectiveCamera(48, 1, 0.5, 1500), lance = o.build.engines.filter((e) => e === 'lance').length / 2, audio = createAudio(lance);
-  let ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z), shake = 0, banner = '', bannerFor = 0, count = 4, done = false, t = 0;
+  let ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z), shake = 0, banner = '', bannerFor = 0, count = -1, startTotal = race.countdown, done = false, t = 0;
   let mode: CamMode = 'race', zoom = 1, showFps = false, fpsAcc = 0, fpsN = 0, towerClock = 0, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
   let prev = race.cars.map(pose);
   function pose(c: CarState) { return { x: c.x, y: c.y, z: c.z, h: c.heading }; }
@@ -90,8 +90,9 @@ export function startRace(o: RaceOptions) {
     });
     if (ai) ride = cmds[pi].ride; // taking back control keeps the height the AI was using
     prev = race.cars.map(pose); step(race, cmds);
-    const n = Math.ceil(race.countdown);
-    if (n < count) { count = n; say(n ? String(n) : 'GO', n ? 0.9 : 0.8); audio?.beep(n ? 440 : 880); }
+    // start lights: five come on one by one, then all go out after a hold that varies from race to race
+    const lit = race.countdown <= 0 ? 0 : Math.min(5, Math.floor((startTotal - race.countdown) / 0.5) + 1);
+    if (lit !== count) { if (lit > count && lit > 0) audio?.beep(440); if (lit === 0 && count > 0) { say('GO', 0.8); audio?.beep(880); } count = lit; document.querySelectorAll<HTMLElement>('#lights i').forEach((e, k) => e.classList.toggle('on', k < lit)); $('lights').classList.toggle('gone', lit === 0 && race.time > 1.5); }
     for (; seen < race.events.length; seen++) {
       const e = race.events[seen], power = Number(e.detail) || 6, mine = e.cars.includes(car.id);
       if (e.kind === 'contact' || e.kind === 'wall') {

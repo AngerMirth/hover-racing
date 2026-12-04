@@ -94,7 +94,7 @@ function grid(seed: number, force?: Approach, regard?: number, laps = 2) {
   const ais = entry.drivers.map((d) => createAi(d)), approaches = field.map((f) => force ?? f.approach);
   while (r.cars.some((c) => !c.finished) && r.time < 400) { step(r, r.cars.map((c, i) => ais[i](r, c, approaches[i], STEP))); for (const c of r.cars) assert.ok(Number.isFinite(c.x + c.y + c.z)); }
   const n = (k: string, id?: string) => r.events.filter((e) => e.kind === k && (!id || e.cars.includes(id))).length;
-  return { r, finished: r.cars.filter((c) => c.finished).length, time: r.time, contacts: n('contact'), dives: n('dive'), onPlayer: r.events.filter((e) => e.kind === 'contact' && e.cars.includes('player')).length, walls: n('wall'), spins: n('spin'), divesOnPlayer: r.events.filter((e) => e.kind === 'dive' && e.cars[1] === 'player').length };
+  return { r, finished: r.cars.filter((c) => c.finished).length, time: r.time, contacts: n('contact'), dives: n('dive'), onPlayer: r.events.filter((e) => e.kind === 'contact' && e.cars.includes('player')).length, walls: n('wall'), spins: n('spin'), startContacts: r.events.filter((e) => e.kind === 'contact' && e.time < 20).length, startWalls: r.events.filter((e) => e.kind === 'wall' && e.time < 20).length, divesOnPlayer: r.events.filter((e) => e.kind === 'dive' && e.cars[1] === 'player').length };
 }
 test('a 20-car grid races to the flag in every approach, without getting stuck', () => {
   const sizes = new Set<number>();
@@ -175,4 +175,19 @@ test('switching heights is a flexibility edge, not a blanket advantage: static h
   console.log('static low/med/high, switching', [low, med, high, sw].map((x) => x.toFixed(2)).join(' '));
   assert.ok(Math.max(low, med, high) - best < 1.3, 'every height is a real choice'); assert.ok(low > best || med > best || high > best);
   assert.ok(sw < best + 0.3 && sw > best - 1.2, `switching should help a little (${sw.toFixed(2)} vs best static ${best.toFixed(2)})`);
+});
+
+test('standing start: lights-out hold varies, nobody moves before it, and each driver reacts in their own time', () => {
+  const holds = new Set([1, 2, 3, 4, 5, 6].map((seed) => createRace({ format: { kind: 'sprint', laps: 1, trackId: track.id }, ...makeField({ teamId: 'p', driverId: 'player', build: PRESETS[0].build }, driver, seed).entry, seed }, track).countdown.toFixed(2)));
+  assert.ok(holds.size >= 4); for (const h of holds) assert.ok(Number(h) >= 3.2 && Number(h) <= 4.0);
+  const { entry } = makeField({ teamId: 'p', driverId: 'player', build: PRESETS[0].build }, driver, 2), r = createRace({ format: { kind: 'sprint', laps: 1, trackId: track.id }, ...entry, seed: 2 }, track);
+  const launches = r.cars.filter((c) => c.id !== 'player').map((c) => c.launch); assert.equal(r.cars.find((c) => c.id === 'player')!.launch, 0);
+  assert.ok(Math.min(...launches) >= 0.1 && Math.max(...launches) <= 0.8 && new Set(launches.map((x) => x.toFixed(2))).size > 8, 'rivals react at different times');
+  const ais = entry.drivers.map((d) => createAi(d)); let moved = false;
+  while (r.countdown > 0) { step(r, r.cars.map((c, i) => ais[i](r, c, 'balanced', STEP))); if (r.cars.some((c) => Math.hypot(c.vx, c.vz) > 0.5)) moved = true; }
+  assert.ok(!moved, 'a car moved before the lights went out');
+  for (let i = 0; i < 60 * 0.09; i++) step(r, r.cars.map((c, j) => ais[j](r, c, 'balanced', STEP)));
+  const rival = r.cars.find((c) => c.id !== 'player')!; assert.equal(rival.throttle, 0, 'rivals are still reacting');
+  for (let i = 0; i < 60 * 0.7; i++) step(r, r.cars.map((c, j) => ais[j](r, c, 'balanced', STEP)));
+  assert.ok(r.cars.every((c) => c.throttle > 0 || c.id === 'player' || c.finished) || r.cars.filter((c) => c.throttle > 0).length > 15);
 });

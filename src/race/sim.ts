@@ -21,6 +21,7 @@ export interface CarState {
   x: number; y: number; z: number; vx: number; vy: number; vz: number; heading: number; yawRate: number;
   steer: number; throttle: number; ride: RideHeight; target: number; ground: number; index: number; s: number; lat: number;
   pending: RideHeight; arm: number;       // requested height, and time left before it engages
+  launch: number;                         // seconds after the lights go out before this driver reacts (the player is human: 0)
   adjustable: boolean;                    // can this car change ride height during the race? (only the player's team can)
   power: number;                          // engine output after spool-up, -1..1
   slide: number; slideDir: number;        // how far the rear has stepped out (0..1) and which way
@@ -59,11 +60,11 @@ export function createRace(entry: RaceEntry, track: Track): RaceState {
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
     return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 },
       x, z, y: RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: 0, index: at.index, s: at.s, lat: at.lat,
-      pending: 'medium', arm: 0, adjustable: !!c.adjustableRide, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
+      pending: 'medium', arm: 0, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
   });
   cars.forEach((c, i) => setRide(c, entry.cars[i].ride ?? 'medium'));
   const relations = new Map((entry.relations ?? []).map((x) => [`${x.from}>${x.to}`, { regard: x.regard, respect: x.respect }] as const));
-  return { track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3, cars, events: [], finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
+  return { track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3.2 + 0.8 * noise(entry.seed, 91), cars, events: [], finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
 }
 
 export function step(r: RaceState, commands: Commands[], dt = STEP) {
@@ -157,7 +158,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   const h = handlingAt(c.target);
 
   c.steer += (clamp(cmd.steer, -1, 1) - c.steer) * approach(h.steer * (0.75 + 0.35 * c.assist.response), dt);
-  c.throttle = live ? (c.finished ? (Math.hypot(c.vx, c.vz) > 14 ? -0.35 : 0.2) : clamp(cmd.throttle, -1, 1)) : 0;
+  c.throttle = live && (r.time >= c.launch || c.finished) ? (c.finished ? (Math.hypot(c.vx, c.vz) > 14 ? -0.35 : 0.2) : clamp(cmd.throttle, -1, 1)) : 0;
   // engine inertia: drive builds up, while lifting and braking answer faster
   const quick = c.throttle < 0 || c.throttle < c.power;
   c.power += (c.throttle - c.power) * approach(h.spool * (quick ? 2.2 : 1), dt);

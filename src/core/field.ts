@@ -28,7 +28,9 @@ export function makeField(player: CarEntry, playerDriver: DriverProfile, seed: n
     const approach: Approach = aggression > 0.65 ? 'aggressive' : aggression < 0.35 ? 'defensive' : 'balanced';
     // rivals commit to one ride height before the race (they cannot change it); teammates may choose differently
     const pick = rnd(n + 6), ride: RideHeight = pick < 0.35 ? 'low' : pick < 0.8 ? 'medium' : 'high';
-    rivals.push({ entry: { teamId: `team-${team}`, driverId: id, build: b, ride }, driver, approach, name: TEAMS[team % TEAMS.length] });
+    // reaction to the lights going out: steadier, more experienced drivers are quicker and more consistent off the line
+    const launchDelay = 0.1 + (1 - driver.consistency) * 0.55 * rnd(n + 7) + (1 - driver.racecraft) * 0.12;
+    rivals.push({ entry: { teamId: `team-${team}`, driverId: id, build: b, ride, launchDelay }, driver, approach, name: TEAMS[team % TEAMS.length] });
   }
   // grid order: rivals fill every slot but the player's, ordered by pace with a little qualifying luck
   const order = [...rivals].sort((a, b) => b.driver.pace + rnd(900 + rivals.indexOf(b)) * 0.25 - (a.driver.pace + rnd(900 + rivals.indexOf(a)) * 0.25));

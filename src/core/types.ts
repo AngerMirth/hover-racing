@@ -49,7 +49,7 @@ export interface DriverProfile {
  * `adjustableRide`: only the player's team has the proprietary technology (family-developed, never for sale) that lets a car change between
  * Low, Mid and High ride height during a race. Every other team commits to `ride` before the race and cannot change it once racing begins.
  */
-export interface CarEntry { teamId: string; driverId: string; build: CarBuild; ride?: RideHeight; adjustableRide?: boolean }
+export interface CarEntry { teamId: string; driverId: string; build: CarBuild; ride?: RideHeight; adjustableRide?: boolean; launchDelay?: number }
 export interface Team { id: string; name: string; entries: CarEntry[] } // player: exactly 1; rivals: 1 or 2
 
 export interface RaceFormat { kind: 'sprint' | 'endurance'; laps: number; trackId: string }
