@@ -19,3 +19,14 @@ test('saves round-trip, reject junk and hold no race state', () => {
   assert.equal(parseSave('{"version":1}'), null); assert.equal(parseSave('nonsense'), null);
   assert.ok(!('race' in s)); assert.equal(s.career.team.entries.length, 1);
 });
+
+// ---- camera chase point ---------------------------------------------------------------------
+import { startChase, stepChase } from '../src/app/chase.ts';
+test('camera chase point: no lag on a straight, a small bounded lag through a fast corner, and no catching up after a jump', () => {
+  const dt = 1 / 60, car = { x: 0, z: 0, vx: 0, vz: 60 }, ch = startChase(0, 0, 0, 60); let straight = 0, corner = 0;
+  for (let i = 0; i < 300; i++) { car.z += car.vz * dt; stepChase(ch, car, 60, 1.4, dt); straight = Math.max(straight, Math.hypot(car.x - ch.x, car.z - ch.z)); }
+  assert.ok(straight < 0.05, `straight-line lag ${straight}`);
+  let ang = 0; for (let i = 0; i < 180; i++) { ang += 0.6 * dt; car.vx = 60 * Math.sin(ang); car.vz = 60 * Math.cos(ang); car.x += car.vx * dt; car.z += car.vz * dt; stepChase(ch, car, 60, 1.4, dt); corner = Math.max(corner, Math.hypot(car.x - ch.x, car.z - ch.z)); }
+  assert.ok(corner > 0.8 && corner < 4, `corner offset ${corner.toFixed(2)} m`); // noticeable, never floaty
+  car.x += 500; stepChase(ch, car, 60, 1.4, dt); assert.ok(Math.hypot(car.x - ch.x, car.z - ch.z) < 1e-9);
+});

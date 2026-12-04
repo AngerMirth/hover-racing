@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { startChase, stepChase } from './chase.ts';
 import type { Approach, CarBuild, DriverProfile, RideHeight } from '../core/types.ts';
 import { buildCar, type CarModel } from '../art/car.ts';
 import { buildProxy } from '../art/lod.ts';
@@ -20,8 +21,8 @@ export interface RaceOptions { renderer: THREE.WebGLRenderer; environment: THREE
 
 /** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
 const CAMS = {
-  race: { label: 'Race Cam', pitch: 40, height: 19, fov: 48, portraitFov: 64, flatten: 7, bend: 0.14, spin: 0.2 },
-  follow: { label: 'Follow Cam', pitch: 14, height: 4.4, fov: 62, portraitFov: 72, flatten: 2, bend: 0.08, spin: 0.14 },
+  race: { label: 'Race Cam', pitch: 40, height: 19, fov: 48, portraitFov: 64, flatten: 7, bend: 0.14, spin: 0.2, drift: 1.4 },
+  follow: { label: 'Follow Cam', pitch: 14, height: 4.4, fov: 62, portraitFov: 72, flatten: 2, bend: 0.08, spin: 0.14, drift: 1 },
 } as const;
 type CamMode = keyof typeof CAMS;
 
@@ -41,7 +42,7 @@ export function startRace(o: RaceOptions) {
   });
   const buildMs = Math.round(performance.now() - built0);
   const camera = new THREE.PerspectiveCamera(48, 1, 0.5, 1500), lance = o.build.engines.filter((e) => e === 'lance').length / 2, audio = createAudio(lance);
-  let ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, shake = 0, banner = '', bannerFor = 0, count = 4, done = false, t = 0;
+  let ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z), shake = 0, banner = '', bannerFor = 0, count = 4, done = false, t = 0;
   let mode: CamMode = 'race', zoom = 1, showFps = false, fpsAcc = 0, fpsN = 0, towerClock = 0, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
   let prev = race.cars.map(pose);
   function pose(c: CarState) { return { x: c.x, y: c.y, z: c.z, h: c.heading }; }
@@ -158,11 +159,12 @@ export function startRace(o: RaceOptions) {
         // It looks a little into the way you are actually steering (a little more for harder or sustained turns) and settles back quickly when you stop.
         const turning = 0.75 * car.steer + 0.25 * Math.tanh(car.yawRate * 1.4), need = cam.bend * turning * Math.min(1, speed / 20) * (1 - 0.8 * car.slide) * (car.spinning ? 0 : 1);
         camBend += (need - camBend) * (1 - Math.exp(-(Math.abs(need) > Math.abs(camBend) ? 3.5 : 10) * dt));
-        camYaw += wrapAngle(h + lean + camBend - camYaw) * (1 - Math.exp(-7 * dt)); camY += (y - camY) * (1 - Math.exp(-5 * dt));
+        stepChase(chase, { x, z, vx: car.vx, vz: car.vz }, speed, cam.drift, dt); // drone-like: the camera trails a change of direction slightly
+        camYaw += wrapAngle(h + lean + camBend - camYaw) * (1 - Math.exp(-(7 - 2 * frac) * dt)); camY += (y - camY) * (1 - Math.exp(-5 * dt));
         const rad = Math.PI / 180, pitch = (cam.pitch - cam.flatten * frac) * rad, fov = (camera.aspect < 1 ? cam.portraitFov : cam.fov) + 8 * frac * (mode === 'race' ? 1 : 0.6), height = (cam.height + (mode === 'race' ? 3 : 0.8) * frac) * zoom;
         const back = height / Math.tan(pitch + fov * 0.2 * rad), reach = height / Math.tan(pitch);
         const jig = () => (Math.random() - 0.5) * (shake + 0.04 * frac * frac + car.compression * 0.06);
-        const cx = x - Math.sin(camYaw) * back, cz = z - Math.cos(camYaw) * back, cy = Math.max(ground + (mode === 'race' ? 4 : 1.8), camY + height);
+        const cx = chase.x - Math.sin(camYaw) * back, cz = chase.z - Math.cos(camYaw) * back, cy = Math.max(ground + (mode === 'race' ? 4 : 1.8), camY + height);
         camera.position.set(cx + jig(), cy + jig(), cz + jig());
         camera.lookAt(cx + Math.sin(camYaw) * reach, cy - Math.tan(pitch) * reach, cz + Math.cos(camYaw) * reach);
         camera.fov = fov; camera.updateProjectionMatrix();
