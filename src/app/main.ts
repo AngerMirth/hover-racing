@@ -3,7 +3,7 @@ import type { CarBuild, SaveGame } from '../core/types.ts';
 import { CHASSIS, CONTROLS, ENGINES, LIVERIES, MOUNTS, PANELS, PRESETS, clone, newSave, nextRide, parseSave } from '../core/build.ts';
 import { buildCar, type CarModel } from '../art/car.ts';
 import { createStage } from '../art/stage.ts';
-import { applyTokens } from '../art/tokens.ts';
+import { LIGHT, applyTokens } from '../art/tokens.ts';
 import { syncOutline } from '../art/toon.ts';
 import { workshopArt } from '../art/workshop.ts';
 import { createInput } from './input.ts';
@@ -152,7 +152,7 @@ async function start() {
     const showing = view === 'hangar' || view === 'workshop';
     if (paused || !showing || !car) { if (showing && paused) renderer.render(scene, camera); return; }
     t += dt; if (spin && view === 'hangar') yaw += dt * 0.22;
-    car.update(t, dt, drive()); shop.update(t);
+    car.update(t, dt, drive()); stage.key.intensity = LIGHT.keyPower * (view === 'workshop' ? shop.sun(t) / 0.95 : 1); if (view === 'workshop') shop.update(t);
     if (view === 'hangar') { const tx = 0, ty = 0.75; camera.position.set(tx + Math.sin(yaw) * Math.cos(pitch) * dist, ty + Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist); camera.lookAt(tx, ty, 0); car.group.position.set(0, 0, 0); car.group.rotation.y = 0; }
     else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.15, 0, 0); car.group.rotation.y = 0.8; }
     stands.position.copy(car.group.position); stands.rotation.y = car.group.rotation.y;

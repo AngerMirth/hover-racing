@@ -16,7 +16,7 @@ const radial = () => (glowTex ??= canvas(128, 128, (c) => { const g = c.createRa
 
 /** altitude/pitch come from the race simulation; without them the car idles on display. */
 export interface Drive { ride: RideHeight; steer: number; throttle: number; parked?: boolean; altitude?: number; pitch?: number }
-export interface CarModel { group: THREE.Group; /** low-detail stand-in for distant cars (a few thousand triangles) */ proxy: { group: THREE.Group; dispose(): void }; update(t: number, dt: number, d: Drive): void; /** inked outline on/off (it is switched off for distant cars and on slow machines) */ setOutline(on: boolean): void; dispose(): void }
+export interface CarModel { group: THREE.Group; /** low-detail stand-in for distant cars (a few thousand triangles) */ proxy: { group: THREE.Group; setOutline(on: boolean): void; dispose(): void }; update(t: number, dt: number, d: Drive): void; /** inked outline on/off (it is switched off for distant cars and on slow machines) */ setOutline(on: boolean): void; dispose(): void }
 
 export function buildCar(b: CarBuild, damaged = false): CarModel {
   const L = LIVERIES[b.livery], feeder = b.finish === 'feeder', r = rng(b.number * 13 + 1), H = HULLS[b.chassis], P = PANELS[b.mount];

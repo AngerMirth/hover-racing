@@ -13,7 +13,7 @@ const line = (d: string, w = 5, c = INK) => `<path d="${d}" fill="none" stroke="
 function face(m: Mood) {
   const eye = (x: number, lid: number, look = 0) =>
     `<g class="eye" style="transform-origin:${x}px 172px">${shape(`M${x - 21} 172 Q${x} ${150 + lid} ${x + 22} ${170} Q${x} 190 ${x - 21} 172Z`, '#fbf6ee', 3)}
-     <circle cx="${x + look}" cy="${173 + lid * 0.25}" r="9" fill="#2f5d50"/><circle cx="${x + look}" cy="${173 + lid * 0.25}" r="4.5" fill="${INK}"/><circle cx="${x + look + 3}" cy="${170 + lid * 0.25}" r="2.4" fill="#fff"/>
+     <g class="pupil"><circle cx="${x + look}" cy="${173 + lid * 0.25}" r="9" fill="#2f5d50"/><circle cx="${x + look}" cy="${173 + lid * 0.25}" r="4.5" fill="${INK}"/><circle cx="${x + look + 3}" cy="${170 + lid * 0.25}" r="2.4" fill="#fff"/></g>
      ${line(`M${x - 23} ${172} Q${x} ${149 + lid} ${x + 24} ${169}`, 6)}</g>`;
   if (m === 'pleased') return `${line('M146 143 Q170 128 194 140')}${line('M230 138 Q254 125 276 139')}
     ${line('M150 175 Q171 157 192 173', 7)}${line('M232 173 Q253 156 272 171', 7)}
@@ -51,6 +51,7 @@ export function mechanicSvg(mood: Mood) {
     shape('M286 446 L180 456 Q150 462 156 486 Q180 506 214 498 L292 486Z', skin), shape('M290 436 l-34 6 -2 52 38 -6z', hi, 4),
     line('M170 466 l24 4 M166 479 l26 2', 4), line('M228 453 q-20 16 0 40', 8, '#3c4650'),
     // head
+    '<g class="head" style="transform-origin:213px 292px">',
     shape('M130 140 Q128 88 213 84 Q298 88 296 150 L292 196 Q280 258 214 280 Q150 262 134 204Z', skin),
     flat('M262 100 Q296 122 292 196 Q282 250 226 276 Q278 226 270 150Z', shade, 0.75),
     shape('M132 170 q-24 -8 -18 22 q8 24 28 18z', skin), shape('M294 168 q24 -8 18 22 q-8 24 -26 18z', skin),
@@ -63,5 +64,6 @@ export function mechanicSvg(mood: Mood) {
     line('M130 108 Q214 74 298 106', 13), shape('M148 78 q28 -16 54 -2 q4 32 -25 34 q-30 2 -29 -32z', '#8fe6ec'), shape('M224 76 q28 -14 54 2 q0 34 -29 32 q-29 -2 -25 -34z', '#8fe6ec'),
     line('M200 82 q12 -8 26 0', 7), line('M158 84 l18 -7 M234 82 l18 -4', 5, '#fff'),
     shape('M118 197 a7 7 0 1 0 0.1 0', hi, 3),
+    '</g>',
   ].join('');
 }

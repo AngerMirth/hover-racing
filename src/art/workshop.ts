@@ -1,4 +1,5 @@
 import { INK } from './tokens.ts';
+import { blink, flyby, glance, headRoll, lampSway, motes, sun } from './life.ts';
 import { MOODS, type Mood, mechanicSvg } from './mechanic.ts';
 
 const rect = (x: number, y: number, w: number, h: number, f: string, sw = 4, rx = 2) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${f}" stroke="${INK}" stroke-width="${sw}"/>`;
@@ -25,6 +26,8 @@ function backdrop() {
   <!-- roller door half open onto the night -->
   ${rect(60, 108, 400, 392, '#14121f', 8)}
   <rect x="72" y="250" width="376" height="246" fill="url(#sky)"/>
+  <clipPath id="doorclip"><rect x="72" y="250" width="376" height="246"/></clipPath>
+  <g clip-path="url(#doorclip)"><g class="cloud" data-o="40" data-y="290" data-s="9"><ellipse cx="0" cy="0" rx="46" ry="12" fill="#fff6e4" opacity=".9"/><ellipse cx="-22" cy="-8" rx="26" ry="10" fill="#fff6e4" opacity=".9"/><ellipse cx="20" cy="-9" rx="28" ry="11" fill="#fff6e4" opacity=".9"/></g><g class="cloud" data-o="300" data-y="322" data-s="6"><ellipse cx="0" cy="0" rx="46" ry="12" fill="#fff6e4" opacity=".9"/><ellipse cx="-22" cy="-8" rx="26" ry="10" fill="#fff6e4" opacity=".9"/><ellipse cx="20" cy="-9" rx="28" ry="11" fill="#fff6e4" opacity=".9"/></g><g class="cloud" data-o="500" data-y="275" data-s="12"><ellipse cx="0" cy="0" rx="46" ry="12" fill="#fff6e4" opacity=".9"/><ellipse cx="-22" cy="-8" rx="26" ry="10" fill="#fff6e4" opacity=".9"/><ellipse cx="20" cy="-9" rx="28" ry="11" fill="#fff6e4" opacity=".9"/></g><g class="fly" visibility="hidden"><path d="M0 0 l30 -3 l12 3 l-12 4 l-30 -1z" fill="#e8412f" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/><path d="M-4 1 h-30" stroke="#fff" stroke-width="2.5" opacity=".75"/></g></g>
   ${seq(11, (i) => { const x = 74 + i * 34, h = 50 + ((i * 53) % 110); return `<rect x="${x}" y="${496 - h}" width="31" height="${h}" fill="#6d5c96"/>${seq(4, (k) => `<rect x="${x + 6 + (k % 2) * 13}" y="${506 - h + Math.floor(k / 2) * 18}" width="6" height="8" fill="${(i + k) % 3 ? '#ffeab8' : '#c4e6ff'}"/>`)}`; })}
   ${seq(8, (i) => rect(72, 120 + i * 17, 376, 17, i % 2 ? '#8a9ca8' : '#9bacb7', 2, 0))}${rect(72, 252, 376, 12, '#d89a18', 3, 0)}
   <!-- banner and round board -->
@@ -44,11 +47,11 @@ function backdrop() {
   <rect y="500" width="1600" height="400" fill="url(#floor)"/>${floor}
   ${[527, 574, 658, 800].map((y) => `<path d="M0 ${y}H1600" stroke="#14121f" stroke-opacity=".35" stroke-width="3"/>`).join('')}
   <rect y="492" width="1600" height="14" fill="#d89a18"/>${seq(40, (i) => `<path d="M${i * 42} 506 l14 -14 h20 l-14 14z" fill="${INK}"/>`)}
-  <path d="M72 504 L448 504 L1010 840 L380 900Z" fill="url(#sunpatch)"/>
+  <path class="sunpatch" d="M72 504 L448 504 L1010 840 L380 900Z" fill="url(#sunpatch)"/>
   <ellipse cx="610" cy="690" rx="420" ry="110" fill="url(#glow)" opacity=".25"/>
   <ellipse cx="920" cy="800" rx="90" ry="20" fill="#1c2027" opacity=".5"/>
   <!-- lamps -->
-  ${[430, 1050].map((x) => `<path d="M${x} 0V52" stroke="${INK}" stroke-width="5"/><path d="M${x - 40} 78 L${x - 210} 600 L${x + 210} 600 L${x + 40} 78Z" fill="url(#glow)" opacity=".1"/>${path(`M${x - 46} 82 q4 -36 46 -36 q42 0 46 36z`, '#d89a18')}<ellipse cx="${x}" cy="83" rx="42" ry="8" fill="#fff1c4"/>`).join('')}
+  ${[430, 1050].map((x) => `<g class="lamp" data-x="${x}"><path d="M${x} 0V52" stroke="${INK}" stroke-width="5"/><path d="M${x - 40} 78 L${x - 210} 600 L${x + 210} 600 L${x + 40} 78Z" fill="url(#glow)" opacity=".1"/>${path(`M${x - 46} 82 q4 -36 46 -36 q42 0 46 36z`, '#d89a18')}<ellipse cx="${x}" cy="83" rx="42" ry="8" fill="#fff1c4"/></g>`).join('')}
   </svg>`;
 }
 
@@ -73,17 +76,34 @@ export function workshopArt(host: HTMLElement) {
   bar.append('Head mechanic:');
   for (const m of Object.keys(MOODS) as Mood[]) {
     const b = document.createElement('button'); b.textContent = MOODS[m].label; b.setAttribute('aria-pressed', String(m === mood));
-    b.onclick = () => { mood = m; front.innerHTML = foreground(mood); bar.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); say(); };
+    b.onclick = () => { mood = m; front.innerHTML = foreground(mood); rig = null; bar.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); say(); };
     bar.append(b);
   }
   bar.after(speech); say();
+  // third layer above the car and the mechanic: dust motes drifting in the sunbeam
+  const dust = document.createElement('div'); dust.style.pointerEvents = 'none';
+  const MOTES = 30, DX = 140, DY = 500, DW = 780, DH = 360;
+  dust.innerHTML = `<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">${seq(MOTES, () => '<circle r="2" fill="#fff2c4" opacity="0"/>')}</svg>`; host.append(dust);
+  const q = <T extends Element>(root: ParentNode, s: string) => [...root.querySelectorAll<T>(s)];
+  const lamps = q<SVGGElement>(back, '.lamp'), clouds = q<SVGGElement>(back, '.cloud'), fly = back.querySelector<SVGGElement>('.fly')!, patch = back.querySelector<SVGPathElement>('.sunpatch')!, dots = q<SVGCircleElement>(dust, 'circle');
+  let rig: { body: SVGGElement; head: SVGGElement; eyes: SVGGElement[]; pupils: SVGGElement[] } | null = null;
+  const bind = () => (rig = { body: front.querySelector<SVGGElement>('.breathe')!, head: front.querySelector<SVGGElement>('.head')!, eyes: q<SVGGElement>(front, '.eye'), pupils: q<SVGGElement>(front, '.pupil') });
   return {
     /** Driven by the game clock, so pausing freezes the scene too. */
     update(t: number) {
-      const body = front.querySelector<SVGGElement>('.breathe'); if (!body) return;
-      body.setAttribute('transform', `translate(0 ${(Math.sin(t * 1.7) * 3).toFixed(2)})`);
-      const shut = t % 4.2 > 4.07;
-      body.querySelectorAll<SVGGElement>('.eye').forEach((e) => (e.style.transform = shut ? 'scaleY(0.1)' : ''));
+      if (!rig) bind(); const r = rig!; if (!r.body) return;
+      r.body.setAttribute('transform', `translate(0 ${(Math.sin(t * 1.7) * 3).toFixed(2)})`);
+      const b = blink(t), g = glance(t);
+      for (const e of r.eyes) e.style.transform = b > 0.02 ? `scaleY(${(1 - 0.92 * b).toFixed(3)})` : '';
+      for (const p of r.pupils) p.style.transform = `translate(${(g * 6).toFixed(2)}px, ${(Math.abs(g) * 0.8).toFixed(2)}px)`;
+      r.head.style.transform = `rotate(${headRoll(t).toFixed(2)}deg)`;
+      lamps.forEach((l, i) => l.setAttribute('transform', `rotate(${lampSway(t, i * 2.1).toFixed(3)} ${l.dataset.x} 0)`));
+      clouds.forEach((c) => { const x = 72 + (((Number(c.dataset.o) + t * Number(c.dataset.s)) % 540) + 540) % 540 - 80; c.setAttribute('transform', `translate(${x.toFixed(1)} ${c.dataset.y})`); });
+      const p = flyby(t); fly.setAttribute('visibility', p < 0 ? 'hidden' : 'visible'); if (p >= 0) fly.setAttribute('transform', `translate(${(40 + p * 470).toFixed(1)} ${(306 - p * 22).toFixed(1)})`);
+      const s = sun(t); patch.style.opacity = Math.min(1, Math.max(0, (s - 0.6) / 0.4)).toFixed(3);
+      motes(t, MOTES, DW, DH).forEach((m, i) => { const d = dots[i]; d.setAttribute('cx', (DX + m.x).toFixed(1)); d.setAttribute('cy', (DY + m.y).toFixed(1)); d.setAttribute('r', m.r.toFixed(1)); d.setAttribute('opacity', (m.a * s * 0.85).toFixed(3)); });
     },
+    /** 0.72..1: strength of the sun this moment, so the 3D key light can follow the painted sunbeam. */
+    sun,
   };
 }

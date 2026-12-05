@@ -27,5 +27,5 @@ export function createStage() {
   const catcher = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.ShadowMaterial({ opacity: 0.4, color: PALETTE.shadow }));
   catcher.rotation.x = -Math.PI / 2; catcher.receiveShadow = true; catcher.visible = false;
   scene.add(hangar, catcher);
-  return { renderer, scene, camera, hangar, catcher };
+  return { renderer, scene, camera, hangar, catcher, key };
 }

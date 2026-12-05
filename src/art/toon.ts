@@ -131,13 +131,16 @@ export function lowDetail(root: THREE.Object3D, minRadius = 0.3) {
     const flat = g.index ? g.toNonIndexed() : g; if (flat !== g) g.dispose();
     (by.get(m) ?? by.set(m, []).get(m)!).push(flat);
   });
-  const group = new THREE.Group(), mats: THREE.Material[] = [], geos: THREE.BufferGeometry[] = [];
+  const group = new THREE.Group(), mats: THREE.Material[] = [], geos: THREE.BufferGeometry[] = [], inked: THREE.BufferGeometry[] = [];
   for (const [m, list] of by) {
+    if (!(m as THREE.Material).transparent && !(m as THREE.MeshBasicMaterial).isMeshBasicMaterial) for (const g of list) { g.computeBoundingSphere(); if ((g.boundingSphere?.radius ?? 0) > 0.45) inked.push(g.clone()); }
     const src = m as THREE.MeshToonMaterial, merged = mergeGeometries(list, false); list.forEach((g) => g.dispose()); if (!merged) continue;
     const cheap = src.transparent ? new THREE.MeshBasicMaterial({ color: '#16385a' })
       : (src as unknown as THREE.MeshBasicMaterial).isMeshBasicMaterial ? new THREE.MeshBasicMaterial({ color: src.color, toneMapped: false })
       : toon({ color: src.color, map: src.map ?? null, side: THREE.DoubleSide, spec: 0.15, rim: 0.1 });
     group.add(new THREE.Mesh(merged, cheap)); mats.push(cheap); geos.push(merged);
   }
-  return { group, dispose() { geos.forEach((g) => g.dispose()); mats.forEach((x) => x.dispose()); } };
+  const hull = inked.length ? outlineHull(inked) : null; inked.forEach((g) => g.dispose());
+  if (hull) { group.add(hull); geos.push(hull.geometry); }
+  return { group, setOutline(on: boolean) { if (hull) hull.visible = on; }, dispose() { geos.forEach((g) => g.dispose()); mats.forEach((x) => x.dispose()); } };
 }
