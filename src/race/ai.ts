@@ -44,17 +44,17 @@ function planTime(r: RaceState, c: CarState, speed: number, now: RideHeight, lea
   let cost = 0;
   for (let i = 0; i <= n; i++) {
     const hw = hs[i], s = c.s + i * PLAN_STEP, k = Math.abs(sampleAt(t, s).k);
-    let v = c.stats.topSpeed * hw.top;
-    if (k > 0.002) v = Math.min(v, Math.sqrt((c.stats.grip * hw.grip * plan.corner * Math.min(1.1, c.stats.turn) * Math.min(1, hw.under) * margin(hw) ** 2) / k));
+    let v = c.eff.topSpeed * hw.top;
+    if (k > 0.002) v = Math.min(v, Math.sqrt((c.eff.grip * hw.grip * plan.corner * Math.min(1.1, c.eff.turn) * Math.min(1, hw.under) * margin(hw) ** 2) / k));
     for (const z of t.rough) if ((s - z.s + t.length) % t.length < z.length) v *= ROUGH_KEEP[hr[i]];
     cap.push(v);
   }
   for (const j of t.jumps) { const d = (j.s - c.s + t.length) % t.length; if (d < PLAN_LEN) cost += JUMP_COST[hr[Math.floor(d / PLAN_STEP)]]; }
   // braking: never arrive at a corner faster than it can be shed
-  for (let i = n - 1; i >= 0; i--) cap[i] = Math.min(cap[i], Math.sqrt(cap[i + 1] ** 2 + 2 * c.stats.brake * hs[i].brake * plan.brake * PLAN_STEP * 0.85));
+  for (let i = n - 1; i >= 0; i--) cap[i] = Math.min(cap[i], Math.sqrt(cap[i + 1] ** 2 + 2 * c.eff.brake * hs[i].brake * plan.brake * PLAN_STEP * 0.85));
   let v = Math.min(speed, cap[0]);
   for (let i = 0; i < n; i++) {
-    const hw = hs[i], room = Math.max(0.05, 1 - (v / (c.stats.topSpeed * hw.top)) ** 3), a = c.stats.thrust * hw.accel * room;
+    const hw = hs[i], room = Math.max(0.05, 1 - (v / (c.eff.topSpeed * hw.top)) ** 3), a = c.eff.thrust * hw.accel * room;
     const nv = Math.min(cap[i + 1], Math.sqrt(v * v + 2 * a * PLAN_STEP));
     cost += PLAN_STEP / Math.max(3, (v + nv) / 2); v = nv;
   }
@@ -164,7 +164,7 @@ export function createAi(profile: DriverProfile) {
     const want = Math.atan2(aim.x + aim.tz * offset - c.x, aim.z - aim.tx * offset - c.z);
     const err = wrapAngle(want - c.heading);
     // feed-forward: start turning early enough that a slow-responding car still arrives on the line
-    const cap = Math.min(2.1, (c.stats.grip * h.grip * 1.2) / Math.max(speed, 8)) * c.stats.turn * h.under * Math.min(1, 0.35 + speed / 18);
+    const cap = Math.min(2.1, (c.eff.grip * h.grip * 1.2) / Math.max(speed, 8)) * c.eff.turn * h.under * Math.min(1, 0.35 + speed / 18);
     const feed = (speed * sampleAt(t, c.s + speed * lag).k) / Math.max(0.2, cap);
     const steer = Math.max(-1, Math.min(1, feed * 0.9 + err * (1.4 + 0.6 * h.yaw / 11) - c.yawRate * (0.12 + 0.2 * (1 - Math.min(1, h.yaw / 11))) + Math.sin(r.time * 2.3 + profile.pace * 9) * plan.wobble));
 
@@ -175,18 +175,18 @@ export function createAi(profile: DriverProfile) {
     if (backing > 0) { backing -= dt; stuck = 0; return { steer: -Math.sign(err || 1), throttle: -1, ride }; }
 
     // braking points from the curvature ahead. Each corner is taken a touch differently, more so by a less consistent driver.
-    let limit = c.stats.topSpeed * h.top;
+    let limit = c.eff.topSpeed * h.top;
     const respond = clamp(0.4 + 0.6 * Math.min(h.yaw, hw.yaw) / 7.8, 0.55, 1); // a sluggish car needs more room to turn in, so the driver brakes earlier
     for (let d = 0; d <= 200; d += 6) {
       const s = c.s + d, k = Math.abs(sampleAt(t, s).k);
       if (k < 0.002) continue;
       const corner = Math.floor(s / 45), mood = (1 + (noise(r.seed + salt, corner + c.lap * 131) - 0.5) * 0.12 * (1.05 - profile.consistency)) * (diveNow ? 1.07 : 1);
-      const v2 = (c.stats.grip * Math.min(hw.grip, h.grip) * plan.corner * mood * Math.min(1.1, c.stats.turn) * Math.min(1, hw.under) * margin(hw) ** 2) / k;
-      limit = Math.min(limit, Math.sqrt(v2 + 2 * c.stats.brake * hw.brake * plan.brake * respond * Math.max(0, d - speed * 0.15)));
+      const v2 = (c.eff.grip * Math.min(hw.grip, h.grip) * plan.corner * mood * Math.min(1.1, c.eff.turn) * Math.min(1, hw.under) * margin(hw) ** 2) / k;
+      limit = Math.min(limit, Math.sqrt(v2 + 2 * c.eff.brake * hw.brake * plan.brake * respond * Math.max(0, d - speed * 0.15)));
     }
     let throttle = speed < limit - 0.5 ? 1 : speed > limit + 1.5 ? -1 : 0.35;
     if (followGap > 0 && target && targetGap < followGap) { // hold a gap: match the car ahead, never stopping dead
-      const vT = Math.hypot(target.vx, target.vz), des = Math.max(3, Math.min(vT + (targetGap - followGap * 0.6) * 0.9, diveNow ? 99 : vT + Math.sqrt(2 * 0.55 * c.stats.brake * Math.max(0, targetGap - 1.5)))); // never closer than the car can stop in
+      const vT = Math.hypot(target.vx, target.vz), des = Math.max(3, Math.min(vT + (targetGap - followGap * 0.6) * 0.9, diveNow ? 99 : vT + Math.sqrt(2 * 0.55 * c.eff.brake * Math.max(0, targetGap - 1.5)))); // never closer than the car can stop in
       throttle = Math.min(throttle, speed > des + 1 ? (speed > 5 ? -0.7 : 0) : speed < des - 1 ? 0.7 : 0.25);
     }
     // wall guard: heading for a barrier faster than the car can turn away from it? Brake and aim back toward the middle.

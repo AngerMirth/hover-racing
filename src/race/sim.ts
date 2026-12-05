@@ -22,6 +22,8 @@ export interface CarState {
   steer: number; throttle: number; ride: RideHeight; target: number; ground: number; index: number; s: number; lat: number;
   pending: RideHeight; arm: number;       // requested height, and time left before it engages
   launch: number;                         // seconds after the lights go out before this driver reacts (the player is human: 0)
+  boost: number;                          // race controller assistance now applied (0..ASSIST.cap): a share of extra performance for a car far behind the field
+  eff: CarStats;                          // the car's stats with that assistance applied: what the physics and the drivers actually use
   adjustable: boolean;                    // can this car change ride height during the race? (only the player's team can)
   power: number;                          // engine output after spool-up, -1..1
   slide: number; slideDir: number;        // how far the rear has stepped out (0..1) and which way
@@ -60,15 +62,36 @@ export function createRace(entry: RaceEntry, track: Track): RaceState {
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
     return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 },
       x, z, y: elevAt(track, at.s) + RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: elevAt(track, at.s), index: at.index, s: at.s, lat: at.lat,
-      pending: 'medium', arm: 0, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
+      pending: 'medium', arm: 0, boost: 0, eff: null as unknown as CarStats, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
   });
-  cars.forEach((c, i) => setRide(c, entry.cars[i].ride ?? 'medium'));
+  cars.forEach((c, i) => { c.eff = c.stats; setRide(c, entry.cars[i].ride ?? 'medium'); });
   const relations = new Map((entry.relations ?? []).map((x) => [`${x.from}>${x.to}`, { regard: x.regard, respect: x.respect }] as const));
   return { track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3.2 + 0.8 * noise(entry.seed, 91), cars, events: [], finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
 }
 
+/**
+ * Race control assistance (established sporting feature, handoff s7): the sport wants close racing and does not want objectively slow
+ * cars in the way, so a car that drops out of the competitive part of the field is allowed extra performance, up to 125% of its baseline.
+ * The help grows smoothly with how far the car is behind the leader (nothing inside the zone, the full cap at `full`), and the controller
+ * eases it in and out rather than flicking it. It multiplies only what the car can still do (drive, top speed, grip, braking), so it
+ * cannot mend damage or supply missing hardware; it is applied to the car's current (later: damaged) stats. Gaps are fractions of a lap.
+ */
+export const ASSIST = { cap: 0.25, zone: 0.22, full: 0.65, rise: 0.1, fall: 0.2, grace: 12 };
+function assist(r: RaceState, dt: number) {
+  const lead = r.cars.reduce((m, c) => Math.max(m, c.progress), -Infinity), over = r.cars.some((c) => c.progress >= r.laps * r.track.length && c.finished);
+  for (const c of r.cars) {
+    const gap = (lead - c.progress) / r.track.length, u = Math.max(0, Math.min(1, (gap - ASSIST.zone) / (ASSIST.full - ASSIST.zone)));
+    const want = over || c.finished || r.time < ASSIST.grace ? 0 : ASSIST.cap * u * u * (3 - 2 * u), before = c.boost;
+    c.boost += Math.max(-ASSIST.fall * dt * ASSIST.cap / 0.25, Math.min(ASSIST.rise * dt * ASSIST.cap / 0.25, want - c.boost));
+    if (c.boost < 1e-4) c.boost = 0;
+    if (c.boost > 0 && before === 0) r.events.push({ time: r.time, kind: 'assist', cars: [c.id], detail: 'on' });
+    if (c.boost === 0 && before > 0) r.events.push({ time: r.time, kind: 'assist', cars: [c.id], detail: 'off' });
+    const b = c.boost, k = c.stats;
+    c.eff = b === 0 ? k : { ...k, thrust: k.thrust * (1 + b), topSpeed: k.topSpeed * (1 + 0.6 * b), grip: k.grip * (1 + b), brake: k.brake * (1 + b) };
+  }
+}
 export function step(r: RaceState, commands: Commands[], dt = STEP) {
-  if (r.countdown > 0) r.countdown = Math.max(0, r.countdown - dt); else r.time += dt;
+  if (r.countdown > 0) r.countdown = Math.max(0, r.countdown - dt); else { r.time += dt; assist(r, dt); }
   r.cars.forEach((c, i) => stepCar(r, c, commands[i], dt));
   collide(r, dt);
 }
@@ -148,7 +171,7 @@ function startSpin(r: RaceState, c: CarState, cause = 'slide') {
   r.events.push({ time: r.time, kind: 'spin', cars: [c.id], detail: cause });
 }
 function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
-  const t = r.track, k = c.stats, live = r.countdown <= 0;
+  const t = r.track, k = c.eff, live = r.countdown <= 0;
   const event = (kind: string, detail?: string) => r.events.push({ time: r.time, kind, cars: [c.id], detail });
 
   // ride height: a request waits, then the emitters travel, and the car's character follows their real position

@@ -40,7 +40,7 @@ dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-tran
 #race { position:fixed; inset:0; z-index:15; background:#0d1330; font-family:var(--display); }
 #racecanvas { position:absolute; inset:0; }
 .hud { position:absolute; text-shadow:0 2px 4px #000; }
-.tl { top:calc(12px + env(safe-area-inset-top,0px)); left:16px; font-size:15px; } #lapline { font:italic 700 28px var(--display); }
+.tl { top:calc(12px + env(safe-area-inset-top,0px)); left:16px; font-size:15px; } #lapline { font:italic 700 28px var(--display); } #assist { font:700 12px var(--display); letter-spacing:.08em; color:var(--accent); }
 .tr { top:calc(12px + env(safe-area-inset-top,0px)); right:16px; display:grid; justify-items:end; gap:6px; }
 .bl { bottom:calc(12px + env(safe-area-inset-bottom,0px)); left:12px; } #minimap { width:180px; height:180px; touch-action:auto; }
 .br { bottom:calc(14px + env(safe-area-inset-bottom,0px)); right:18px; text-align:right; } #speed { font:italic 700 58px var(--display); }
@@ -120,7 +120,7 @@ dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-tran
 </div>
 <div id="race" hidden>
   <div id="racecanvas"></div>
-  <div class="hud tl"><div id="lapline"></div><div id="times"></div><div id="fpsline" hidden></div><div id="tower"></div></div>
+  <div class="hud tl"><div id="lapline"></div><div id="assist" hidden></div><div id="times"></div><div id="fpsline" hidden></div><div id="tower"></div></div>
   <div class="hud tr">
     <div class="seg" role="group" aria-label="Who is driving"><button id="who-you">You</button><button id="who-ai">AI driver</button></div>
     <div class="seg" id="approaches" role="group" aria-label="AI approach"><button data-a="aggressive">Aggressive</button><button data-a="balanced">Balanced</button><button data-a="defensive">Defensive</button></div>

@@ -183,6 +183,7 @@ export function startRace(o: RaceOptions) {
         const order = standings(), pos = order.indexOf(car) + 1;
         $('speed').textContent = String(Math.round(speed * 3.6));
         $('lapline').textContent = `P${pos}/${N}  ·  LAP ${Math.max(1, car.lap)}/${LAPS}`;
+        { const b = Math.round(car.boost * 100), el = $('assist'); el.hidden = b < 1; if (b >= 1) el.textContent = `RACE CONTROL ASSIST +${b}%`; }
         $('times').textContent = `${clock(car.lap > 0 ? race.time - car.lapStart : 0)}${car.lapTimes.length ? `   best ${clock(Math.min(...car.lapTimes))}` : ''}`;
         document.querySelectorAll<HTMLElement>('#ridebar span').forEach((e) => { e.classList.toggle('on', e.dataset.r === car.ride); e.classList.toggle('pend', e.dataset.r === car.pending && car.pending !== car.ride); });
         $('slide').style.width = `${car.slide * 100}%`; $('slide').classList.toggle('low', car.slide >= 0.7);
@@ -194,7 +195,8 @@ export function startRace(o: RaceOptions) {
           towerClock = 0.25; const from = Math.max(0, Math.min(N - 7, pos - 4)), rows = order.slice(from, from + 7), tower = $('tower'); tower.textContent = '';
           for (const c of rows) {
             const p = order.indexOf(c) + 1, gap = c === car ? '' : `${p < pos ? '-' : '+'}${(Math.abs(c.progress - car.progress) / Math.max(25, speed)).toFixed(1)}`, row = document.createElement('div');
-            row.textContent = `${String(p).padStart(2)}  ${c === car ? 'YOU' : (names.get(c.id) ?? '').toUpperCase().slice(0, 13).padEnd(13)} ${c.ride[0].toUpperCase()} ${gap}`; // L / M / H: the height each rival committed to if (c === car) row.className = 'me'; tower.append(row);
+            row.textContent = `${String(p).padStart(2)}  ${c === car ? 'YOU' : (names.get(c.id) ?? '').toUpperCase().slice(0, 13).padEnd(13)} ${c.ride[0].toUpperCase()} ${gap}${c.boost > 0.01 ? ' ▲' : ''}`; // L / M / H: the height each rival committed to; ▲ = race control assistance
+            if (c === car) row.className = 'me'; tower.append(row);
           }
         }
         drawMap();

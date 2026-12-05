@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PRESETS, newSave } from '../src/core/build.ts';
 import type { Approach, CarBuild, DriverProfile, RideHeight } from '../src/core/types.ts';
 import { createTrack, project, sampleAt as sampleAtHeading0 } from '../src/race/track.ts';
-import { STEP, SWITCH_DELAY, createRace, setRide, step, wrapAngle, type Commands } from '../src/race/sim.ts';
+import { ASSIST, STEP, SWITCH_DELAY, createRace, setRide, step, wrapAngle, type Commands } from '../src/race/sim.ts';
 import { createAi } from '../src/race/ai.ts';
 import { makeField } from '../src/core/field.ts';
 
@@ -279,4 +279,39 @@ test('Kestrel Ridge: a 20-car grid starts, races and finishes with no one stuck'
   const n = (k: string) => r.events.filter((e) => e.kind === k).length;
   console.log('kestrel grid', JSON.stringify({ time: Math.round(r.time), contacts: n('contact'), walls: n('wall'), spins: n('spin'), airborne: n('airborne') }));
   assert.ok(n('spin') <= 40);
+});
+
+// ---- race control assistance (handoff s7) ----
+test('race control assistance: nothing inside the competitive zone, grows smoothly with the gap, capped at 125%, eased in and out, never for the leader', () => {
+  const two = () => createRace({ format: { kind: 'sprint', laps: 5, trackId: kestrel.id }, cars: [{ teamId: 'a', driverId: 'a', build: PRESETS[0].build }, { teamId: 'b', driverId: 'b', build: PRESETS[0].build }], drivers: [{ ...driver, id: 'a' }, { ...driver, id: 'b' }], seed: 1 }, kestrel);
+  const at = (gapLaps: number, seconds = 40) => {
+    const r = two(); r.countdown = 0; r.time = ASSIST.grace + 1; const [lead, back] = r.cars; lead.progress = 2 * kestrel.length; back.progress = lead.progress - gapLaps * kestrel.length;
+    const first = (step(r, [{ steer: 0, throttle: 0, ride: 'medium' }, { steer: 0, throttle: 0, ride: 'medium' }]), back.boost);
+    for (let i = 0; i < seconds * 60; i++) { lead.progress = 2 * kestrel.length; back.progress = lead.progress - gapLaps * kestrel.length; step(r, [{ steer: 0, throttle: 0, ride: 'medium' }, { steer: 0, throttle: 0, ride: 'medium' }]); }
+    return { first, boost: back.boost, lead: lead.boost, stats: back.eff, base: back.stats };
+  };
+  const b = [0.1, 0.2, 0.3, 0.45, 0.65, 1.0].map((g) => at(g));
+  assert.equal(b[0].boost, 0, 'no help inside the competitive zone'); assert.equal(b[0].lead, 0, 'the leader never gets any');
+  assert.equal(b[1].boost, 0); assert.ok(b[2].boost > 0 && b[2].boost < b[3].boost && b[3].boost < b[4].boost, 'more help the further behind');
+  assert.ok(Math.abs(b[4].boost - ASSIST.cap) < 1e-6 && b[5].boost <= ASSIST.cap + 1e-9, '125% is the ceiling');
+  assert.ok(b[2].boost < ASSIST.cap * 0.3, 'a car that has only fallen back a little gets only a little');
+  assert.ok(b[4].first < 0.01, 'help eases in, it does not snap on');
+  const e = b[4].stats, base = b[4].base; assert.ok(e.thrust > base.thrust && e.grip > base.grip && e.mass === base.mass && e.cg === base.cg && e.shield === base.shield, 'only what the car can still do is boosted, not its structure');
+});
+test('race control assistance keeps an objectively slow car in the race instead of getting lapped, without making the race meaningless', { timeout: 300000 }, () => {
+  const run = (cap: number) => {
+    const save = ASSIST.cap; ASSIST.cap = cap;
+    const { entry, field } = makeField({ teamId: 'player-team', driverId: 'player', build: PRESETS[0].build }, driver, 7);
+    const r = createRace({ format: { kind: 'sprint', laps: 4, trackId: kestrel.id }, ...entry, seed: 7 }, kestrel);
+    const slow = r.cars[5]; slow.stats = { ...slow.stats, thrust: slow.stats.thrust * 0.5, topSpeed: slow.stats.topSpeed * 0.7, grip: slow.stats.grip * 0.7 }; slow.eff = slow.stats;
+    const ais = entry.drivers.map((d) => createAi(d));
+    while (r.cars.some((c) => !c.finished) && r.time < 400) step(r, r.cars.map((c, i) => ais[i](r, c, field[i].approach, STEP)));
+    ASSIST.cap = save; const lead = Math.max(...r.cars.map((c) => c.progress));
+    return { behind: (lead - slow.progress) / kestrel.length, order: r.cars.filter((c) => c.finished).length, assisted: r.events.filter((e) => e.kind === 'assist' && e.detail === 'on' && e.cars[0] === slow.id).length, boostedCars: new Set(r.events.filter((e) => e.kind === 'assist' && e.detail === 'on').map((e) => e.cars[0])).size };
+  };
+  const off = run(0), on = run(ASSIST.cap);
+  console.log('assist off', JSON.stringify(off), 'on', JSON.stringify(on));
+  assert.ok(off.behind > 0.25, `without help the slow car is well adrift (${off.behind.toFixed(2)} laps)`);
+  assert.ok(on.behind < off.behind - 0.04 && on.assisted >= 1, `with help it stays closer (${on.behind.toFixed(2)} laps) but is not rescued: a weak car is still a weak car`); assert.ok(on.behind > off.behind * 0.5, 'help is not enough to erase a big deficit');
+  assert.equal(on.order, 20, 'everyone still finishes');
 });
