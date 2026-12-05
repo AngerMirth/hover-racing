@@ -17,7 +17,7 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
-export interface RaceOptions { layout?: Layout; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
+export interface RaceOptions { layout?: Layout; edge?: number; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
 
 /** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
 const CAMS = {
@@ -30,7 +30,7 @@ type CamMode = keyof typeof CAMS;
 export function startRace(o: RaceOptions) {
   const layout = o.layout ?? KESTREL, TRACK: Track = createTrack(layout), LAPS = layout.laps ?? 4;
   const seed = (Date.now() & 0x7fffffff) || 1;
-  const { entry, field } = makeField({ teamId: 'player-team', driverId: o.driver.id, build: o.build }, o.driver, seed, FIELD, GRID_SLOT);
+  const { entry, field } = makeField({ teamId: 'player-team', driverId: o.driver.id, build: o.build }, o.driver, seed, FIELD, GRID_SLOT, o.edge ?? 0);
   const race = createRace({ format: { kind: 'sprint', laps: LAPS, trackId: TRACK.id }, ...entry, seed }, TRACK);
   const N = race.cars.length, pi = race.cars.findIndex((c) => c.id === o.driver.id), car = race.cars[pi];
   setRide(car, o.ride); // rivals are already on the height they committed to; only the player's team can change during the race
@@ -87,6 +87,7 @@ export function startRace(o: RaceOptions) {
     const player: Commands = { ...o.read(), ride };
     const cmds = race.cars.map((c, i): Commands => {
       if (i !== pi) return pilots[i](race, c, c.finished ? 'defensive' : approaches[i], STEP);
+      if (ai) c.tainted = true; // a lap the AI drove (or helped drive) says nothing about the player's own pace
       return ai || c.finished ? pilots[i](race, c, c.finished ? 'defensive' : approach, STEP) : player;
     });
     if (ai) ride = cmds[pi].ride; // taking back control keeps the height the AI was using
@@ -109,7 +110,7 @@ export function startRace(o: RaceOptions) {
       if (e.kind === 'ride' && mine) { const rank = { low: 0, medium: 1, high: 2 } as const, now = rank[e.detail as keyof typeof rank]; audio?.servo(now > heardRide); heardRide = now; }
       if (e.kind === 'dive' && e.cars[1] === car.id) say(`${(names.get(e.cars[0]) ?? '').split(' ').pop()?.toUpperCase()} DIVES`, 1.2);
       if (e.kind === 'lap' && mine && Number(e.detail) < LAPS) say(`LAP ${Number(e.detail) + 1}  ·  ${clock(car.lapTimes[car.lapTimes.length - 1])}`, 2);
-      if (e.kind === 'finish' && mine) finish();
+      if (e.kind === 'finish' && mine) { finish(); o.onResult?.({ bestClean: car.bestClean, build: o.build, track: TRACK }); }
     }
   }
   function finish() {
@@ -144,7 +145,7 @@ export function startRace(o: RaceOptions) {
     mute() { if (audio) $('mute').textContent = audio.toggleMute() ? 'Sound off' : 'Sound on'; },
     frame(dt: number, paused: boolean) {
       fpsAcc += dt; fpsN++;
-      if (fpsAcc > 0.5) { if (showFps) $('fpsline').textContent = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms  ·  ${N} cars  ·  built in ${buildMs} ms`; fpsAcc = fpsN = 0; }
+      if (fpsAcc > 0.5) { if (showFps) $('fpsline').textContent = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms  ·  ${N} cars  ·  built in ${buildMs} ms  ·  rival edge ${(o.edge ?? 0).toFixed(2)}`; fpsAcc = fpsN = 0; }
       const w = $('racecanvas'); camera.aspect = w.clientWidth / Math.max(1, w.clientHeight);
       if (!paused) {
         t += dt; acc += dt; while (acc >= STEP) { tick(); acc -= STEP; }

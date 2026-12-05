@@ -15,7 +15,7 @@ export interface FieldCar { entry: CarEntry; driver: DriverProfile; approach: Ap
  * A grid of `size` cars with the player in `slot` (0 = pole). Rivals come in two-car teams.
  * Placeholder compromises: rival cars are re-skinned example builds, and their regard for the player is drawn from their personality.
  */
-export function makeField(player: CarEntry, playerDriver: DriverProfile, seed: number, size = 20, slot = 11) {
+export function makeField(player: CarEntry, playerDriver: DriverProfile, seed: number, size = 20, slot = 11, edge = 0) {
   const rnd = (n: number) => noise(seed, 5000 + n);
   const rivals: FieldCar[] = [];
   for (let i = 0; i < size - 1; i++) {
@@ -30,7 +30,7 @@ export function makeField(player: CarEntry, playerDriver: DriverProfile, seed: n
     const pick = rnd(n + 6), ride: RideHeight = pick < 0.35 ? 'low' : pick < 0.8 ? 'medium' : 'high';
     // reaction to the lights going out: steadier, more experienced drivers are quicker and more consistent off the line
     const launchDelay = 0.1 + (1 - driver.consistency) * 0.55 * rnd(n + 7) + (1 - driver.racecraft) * 0.12;
-    rivals.push({ entry: { teamId: `team-${team}`, driverId: id, build: b, ride, launchDelay }, driver, approach, name: TEAMS[team % TEAMS.length] });
+    rivals.push({ entry: { teamId: `team-${team}`, driverId: id, build: b, ride, launchDelay, edge }, driver, approach, name: TEAMS[team % TEAMS.length] });
   }
   // grid order: rivals fill every slot but the player's, ordered by pace with a little qualifying luck
   const order = [...rivals].sort((a, b) => b.driver.pace + rnd(900 + rivals.indexOf(b)) * 0.25 - (a.driver.pace + rnd(900 + rivals.indexOf(a)) * 0.25));

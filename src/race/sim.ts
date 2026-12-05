@@ -23,6 +23,7 @@ export interface CarState {
   pending: RideHeight; arm: number;       // requested height, and time left before it engages
   launch: number;                         // seconds after the lights go out before this driver reacts (the player is human: 0)
   boost: number;                          // race controller assistance now applied (0..ASSIST.cap): a share of extra performance for a car far behind the field
+  hit: number; latPrev: number; edge: number; tainted: boolean; bestClean: number; // seconds since contact; last |lat|; driver edge (adaptive difficulty, 0 = baseline); this lap was assisted/penalised/not human; best untainted lap
   outside: number; strikes: number; malus: number; penalty: number; // track limits: seconds beyond the line, infringements so far, seconds of malus left, and the malus now applied (0..1)
   eff: CarStats;                          // the car's stats with that assistance applied: what the physics and the drivers actually use
   adjustable: boolean;                    // can this car change ride height during the race? (only the player's team can)
@@ -63,7 +64,7 @@ export function createRace(entry: RaceEntry, track: Track): RaceState {
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
     return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 },
       x, z, y: elevAt(track, at.s) + RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: elevAt(track, at.s), index: at.index, s: at.s, lat: at.lat,
-      pending: 'medium', arm: 0, boost: 0, outside: 0, strikes: 0, malus: 0, penalty: 0, eff: null as unknown as CarStats, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
+      pending: 'medium', arm: 0, boost: 0, hit: 99, latPrev: 0, edge: c.edge ?? 0, tainted: false, bestClean: Infinity, outside: 0, strikes: 0, malus: 0, penalty: 0, eff: null as unknown as CarStats, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
   });
   cars.forEach((c, i) => { c.eff = c.stats; setRide(c, entry.cars[i].ride ?? 'medium'); });
   const relations = new Map((entry.relations ?? []).map((x) => [`${x.from}>${x.to}`, { regard: x.regard, respect: x.respect }] as const));
@@ -97,12 +98,13 @@ function assist(r: RaceState, dt: number) {
  * Instead of a time penalty, race control applies a controller malus, the mirror of the assistance: a warning, a final warning, and then
  * `LIMITS.secs` seconds of `LIMITS.cut` off the car's performance (drive, top speed, grip, braking). It hurts but does not end a race.
  * An excursion counts once, when the whole car has been beyond the line for `LIMITS.grace` seconds; a car that was forced out (spinning,
- * airborne, just hit) is not penalised, nor is one already serving a malus.
+ * airborne, hit within the last `recover` seconds, so there is time to get back on and the sport rewards fighting; one already heading back toward the line is not counted either) is not penalised, nor is one already serving a malus.
  */
-export const LIMITS = { cut: 0.1, secs: 5, grace: 0.6, warnings: 2, ease: 5 };
+export const LIMITS = { cut: 0.1, secs: 5, grace: 0.6, warnings: 2, ease: 5, recover: 3.5 };
 function limits(r: RaceState, c: CarState, dt: number) {
-  const t = r.track, beyond = Math.abs(c.lat) - CAR_R > t.core && halfAt(t, c.s) > t.core + 1, forced = c.spinning || c.airborne || c.shake > 0.3 || c.finished;
-  if (beyond && !forced && c.malus <= 0) {
+  const t = r.track, beyond = Math.abs(c.lat) - CAR_R > t.core && halfAt(t, c.s) > t.core + 1, returning = (Math.abs(c.lat) - c.latPrev) / dt < -1, forced = c.spinning || c.airborne || c.shake > 0.3 || c.hit < LIMITS.recover || c.finished;
+  c.latPrev = Math.abs(c.lat); c.hit += dt;
+  if (beyond && !forced && !returning && c.malus <= 0) {
     const before = c.outside; c.outside += dt;
     if (before < LIMITS.grace && c.outside >= LIMITS.grace) {
       c.strikes++;
@@ -110,6 +112,7 @@ function limits(r: RaceState, c: CarState, dt: number) {
       else r.events.push({ time: r.time, kind: 'limit', cars: [c.id], detail: c.strikes === 1 ? 'warning' : 'final' });
     }
   } else if (!beyond || forced) c.outside = 0;
+  if (c.boost > 0.005 || c.penalty > 0) c.tainted = true;
   if (c.malus > 0) c.malus = Math.max(0, c.malus - dt);
   c.penalty += Math.max(-LIMITS.ease * dt * 0.5, Math.min(LIMITS.ease * dt, (c.malus > 0 ? 1 : 0) - c.penalty));
   if (c.penalty < 1e-4) c.penalty = 0;
@@ -180,7 +183,7 @@ function collide(r: RaceState, dt: number) {
     const c = cs[n];
     if (!upsetYaw[n] && !upsetShake[n]) continue;
     const net = Math.abs(upsetYaw[n]), dir = Math.sign(upsetYaw[n]);
-    c.shake = Math.min(1.2, c.shake + Math.min(0.6, upsetShake[n] * 0.5 + net * 0.4));
+    c.shake = Math.min(1.2, c.shake + Math.min(0.6, upsetShake[n] * 0.5 + net * 0.4)); c.hit = 0;
     if (c.spinning || c.airborne || !net) continue;
     if (c.slide < CONTACT_SLIDE_CAP) { c.slide = Math.min(CONTACT_SLIDE_CAP, c.slide + Math.min(0.3, net * SLIDE_FROM_YAW)); c.slideDir = dir || c.slideDir; }
   }
@@ -330,7 +333,8 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   c.s = at.s; c.progress += ds;
   c.wrongWay = ds < -0.05 && speed > 6 ? c.wrongWay + dt : 0;
   if (live && !c.finished && c.progress >= c.lap * t.length) {
-    if (c.lap > 0) { c.lapTimes.push(r.time - c.lapStart); event('lap', String(c.lap)); }
+    if (c.lap > 0) { const lt = r.time - c.lapStart; c.lapTimes.push(lt); if (!c.tainted) c.bestClean = Math.min(c.bestClean, lt); event('lap', String(c.lap)); }
+    c.tainted = false;
     c.lapStart = c.lap > 0 ? r.time : 0; c.lap++;
     if (c.lap > r.laps) { c.finished = true; c.lap = r.laps; event('finish'); r.finishOrder.push(c.id); }
   }

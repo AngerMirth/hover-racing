@@ -6,6 +6,8 @@ import { createStage } from '../art/stage.ts';
 import { workshopArt } from '../art/workshop.ts';
 import { createInput } from './input.ts';
 import { startRace } from './race.ts';
+import { fieldEdge, paceIndex, updateIndex } from '../core/adaptive.ts';
+import { parLap } from '../race/par.ts';
 import { KESTREL } from '../race/kestrel.ts';
 import { PROVING } from '../race/track.ts';
 const CIRCUITS = [KESTREL, PROVING];
@@ -97,7 +99,7 @@ async function start() {
   function go(ai: boolean) {
     race?.dispose(); lastAi = ai; setPause(false);
     $('race').hidden = false; $('racecanvas').append(el);
-    race = startRace({ layout: CIRCUITS[Number(($('circuit') as HTMLSelectElement).value) || 0], renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
+    race = startRace({ edge: fieldEdge(save.career.adapt?.index ?? 0, save.career.league), onResult: ({ bestClean, build, track }) => { const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: CIRCUITS[Number(($('circuit') as HTMLSelectElement).value) || 0], renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
     sizeRace();
   }
   function leave() { race?.dispose(); race = null; $('race').hidden = true; setPause(false); show('track'); }

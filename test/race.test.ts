@@ -6,6 +6,8 @@ import { createTrack, project, sampleAt as sampleAtHeading0 } from '../src/race/
 import { ASSIST, STEP, SWITCH_DELAY, createRace, setRide, step, wrapAngle, type Commands } from '../src/race/sim.ts';
 import { createAi } from '../src/race/ai.ts';
 import { makeField } from '../src/core/field.ts';
+import { ADAPT, fieldEdge, paceIndex, updateIndex } from '../src/core/adaptive.ts';
+import { parLap } from '../src/race/par.ts';
 
 const track = createTrack(), sampleAtHeading = (s: number) => sampleAtHeading0(track, s);
 const aiForTests = createAi(newSave().career.driver);
@@ -333,4 +335,49 @@ test('track limits: warning, final warning, then a 5 s malus of 10%; forced-off 
   // the AI does not take the runoff
   const a = one(), ai = createAi(driver), m = a.cars[0]; a.time = 0; a.countdown = 3; while (!m.finished && a.time < 120) step(a, [ai(a, m, 'balanced', STEP)]);
   assert.ok(a.events.filter((e) => e.kind === 'limit' && e.detail === 'penalty').length === 0, 'the AI does not earn penalties on a clean solo run');
+});
+
+test('track limits leeway: a car shoved out, or heading back to the line, is never counted', () => {
+  const r = createRace({ format: { kind: 'sprint', laps: 5, trackId: kestrel.id }, cars: [{ teamId: 'a', driverId: 'a', build: PRESETS[0].build }], drivers: [{ ...driver, id: 'a' }], seed: 1 }, kestrel); r.countdown = 0; r.time = 20;
+  const c = r.cars[0], idle = { steer: 0, throttle: 0, ride: 'medium' as RideHeight }, n = () => r.events.filter((e) => e.kind === 'limit').length;
+  for (let i = 0; i < 180; i++) { c.hit = 0; c.lat = kestrel.core + 3; step(r, [idle]); c.lat = kestrel.core + 3; } // 3 s beyond the line, in contact the whole time
+  assert.equal(n(), 0, 'pushed off by another car: no warning');
+  for (let i = 0; i < 120; i++) { c.hit = 99; c.lat = kestrel.core + 4 - i * 0.025; step(r, [idle]); c.lat = kestrel.core + 4 - i * 0.025; } // 3 m back over 2 s (1.5 m/s)
+  assert.equal(n(), 0, 'a car rejoining the track is given the time');
+  for (let i = 0; i < 120; i++) { c.hit = 99; c.lat = kestrel.core + 3; step(r, [idle]); c.lat = kestrel.core + 3; }
+  assert.equal(n(), 1, 'staying out after the leeway still earns the warning');
+});
+
+// ---- adaptive difficulty ----
+test('adaptive pace index: ratchet only rises quickly, never below baseline; edge is monotone, bounded and league-scaled', () => {
+  assert.equal(paceIndex(60, NaN), null); assert.equal(paceIndex(60, Infinity), null); assert.ok(Math.abs(paceIndex(60, 55)! - (60 / 55 - 1)) < 1e-9);
+  assert.equal(updateIndex(0.03, null), 0.03, 'no clean lap, no change');
+  const up = updateIndex(0, 0.1), down = updateIndex(0.1, 0);
+  assert.ok(up > 0.05 && up <= ADAPT.cap && 0.1 - down < 0.1 * 0.2 && down > 0.08, `fast up (${up.toFixed(3)}), slow down (${down.toFixed(3)})`);
+  assert.equal(updateIndex(0, -0.2), 0, 'a slow player never takes the field below baseline'); assert.equal(updateIndex(0, 5), ADAPT.cap * ADAPT.rise);
+  let prev = -1; for (let i = 0; i <= 20; i++) { const e = fieldEdge(i * 0.01, 'league1'); assert.ok(e >= prev && e >= 0 && e <= 1); prev = e; }
+  assert.equal(fieldEdge(0, 'feeder'), 0); assert.equal(fieldEdge(-1, 'feeder'), 0);
+  assert.ok(fieldEdge(0.03, 'league1') > fieldEdge(0.03, 'league3') && fieldEdge(0.03, 'league3') > fieldEdge(0.03, 'feeder'), 'higher leagues chase harder');
+  assert.ok(fieldEdge(0.03, 'feeder') < 1 && fieldEdge(0.15, 'league1') === 1);
+  // the field always trails an improving player: the AI's gain stays below the player's margin
+  for (const l of ['feeder', 'league3', 'league2', 'league1'] as const) for (let i = 1; i <= 15; i++) { const idx = i * 0.01, e = fieldEdge(idx, l), gain = ADAPT.maxGain * (1 - (1 - e) ** 2); assert.ok(gain <= idx + 1e-9, `${l} ${idx}`); }
+});
+test('adaptive: clean-lap tracking ignores AI-driven or assisted laps; par lap is sensible and cached; edge sharpens rivals without breaking them', { timeout: 300000 }, () => {
+  const solo = (edge: number, taint: boolean) => {
+    const r = createRace({ format: { kind: 'sprint', laps: 3, trackId: kestrel.id }, cars: [{ teamId: 'a', driverId: 'a', build: PRESETS[0].build, edge }], drivers: [{ ...driver, id: 'a' }], seed: 1 }, kestrel), c = r.cars[0], ai = createAi(driver);
+    while (!c.finished && r.time < 300) { if (taint) c.tainted = true; step(r, [ai(r, c, 'balanced', STEP)]); }
+    return { best: Math.min(...c.lapTimes), clean: c.bestClean, walls: r.events.filter((e) => e.kind === 'wall').length, pen: r.events.filter((e) => e.kind === 'limit' && e.detail === 'penalty').length };
+  };
+  const base = solo(0, false), hard = solo(1, false), mid = solo(0.5, false), dirty = solo(0, true);
+  console.log('edge 0/.5/1 best', base.best.toFixed(2), mid.best.toFixed(2), hard.best.toFixed(2));
+  assert.ok(Math.abs(base.clean - base.best) < 1e-9, 'a solo human-style lap with no help is clean'); assert.equal(dirty.clean, Infinity, 'a lap that was assisted or driven by the AI never counts');
+  const g = (x: { best: number }) => base.best / x.best - 1;
+  assert.ok(g(hard) > 0.025 && g(hard) < 0.06, `full edge is 2.5-6% quicker (${(g(hard) * 100).toFixed(1)}%)`); assert.ok(g(mid) > 0.01 && g(mid) < g(hard), 'half edge is in between');
+  assert.ok(hard.walls === 0 && hard.pen === 0, 'a sharper rival is not a wilder one');
+  const p = parLap(kestrel, PRESETS[0].build); assert.ok(p > 40 && p < 90 && parLap(kestrel, PRESETS[0].build) === p, `par lap ${p.toFixed(1)}`);
+  const { entry, field } = makeField({ teamId: 'player-team', driverId: 'player', build: PRESETS[0].build }, driver, 7, 20, 11, 1);
+  assert.ok(entry.cars.filter((c) => c.edge === 1).length >= 19 && !entry.cars.some((c) => c.driverId === 'player' && c.edge));
+  const r = createRace({ format: { kind: 'sprint', laps: 3, trackId: kestrel.id }, ...entry, seed: 7 }, kestrel), ais = entry.drivers.map((d) => createAi(d));
+  while (r.cars.some((c) => !c.finished) && r.time < 400) step(r, r.cars.map((c, i) => ais[i](r, c, field[i].approach, STEP)));
+  assert.equal(r.cars.filter((c) => c.finished).length, 20, 'a full grid at full edge still finishes');
 });

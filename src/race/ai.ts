@@ -9,10 +9,12 @@ import { halfAt, sampleAt } from './track.ts';
  * the approach changes how much risk is taken around other cars (used once there are other cars),
  * while pace, consistency and racecraft change how well the driver carries it out.
  */
-export function driverPlan(d: DriverProfile, _a: Approach) {
+export function driverPlan(d: DriverProfile, _a: Approach, edge = 0) {
+  // `edge` (adaptive difficulty, 0..1) sharpens execution only: nearer the grip limit in corners, later braking, a fuller racing line,
+  // steadier hands. It never touches the driver's persona (aggression, discipline) or approach, so who the driver is stays the same.
   return {
-    corner: 0.9 * (0.74 + 0.33 * d.pace), brake: 0.68, line: 0.55 * (0.6 + 0.5 * d.racecraft),
-    wobble: (1 - d.consistency) * 0.1,
+    corner: 0.9 * (0.74 + 0.33 * d.pace) * (1 + 0.28 * edge), brake: 0.68 + 0.54 * edge, line: Math.min(1, 0.55 * (0.6 + 0.5 * d.racecraft) * (1 + 1.6 * edge)),
+    wobble: (1 - d.consistency) * 0.1 * (1 - 0.6 * edge),
     // how early the driver notices the rear getting loose (share of the limit)
     caution: 0.8 + 0.15 * d.racecraft,
   };
@@ -110,7 +112,7 @@ export function createAi(profile: DriverProfile) {
   let lastRide: RideHeight | '' = '', planned: RideHeight = 'medium', planAt = -9, lastChange = -9, stuck = 0, backing = 0, diving = '', diveUntil = 0, guard = 0;
   const salt = [...profile.id].reduce((a, ch) => a + ch.charCodeAt(0), 0);
   return function drive(r: RaceState, c: CarState, a: Approach, dt: number): Commands {
-    const t = r.track, plan = driverPlan(profile, a), speed = Math.hypot(c.vx, c.vz), at = sampleAt(t, c.s);
+    const t = r.track, plan = driverPlan(profile, a, c.edge), speed = Math.hypot(c.vx, c.vz), at = sampleAt(t, c.s);
     // the plan only needs re-weighing a few times a second
     if (r.time - planAt >= 0.1 || r.time < planAt) { planAt = r.time; planned = wantedRide(r, c, speed, profile, plan, r.time - lastChange); }
     const ride = c.adjustable ? planned : c.ride;
@@ -180,7 +182,7 @@ export function createAi(profile: DriverProfile) {
     for (let d = 0; d <= 200; d += 6) {
       const s = c.s + d, k = Math.abs(sampleAt(t, s).k);
       if (k < 0.002) continue;
-      const corner = Math.floor(s / 45), mood = (1 + (noise(r.seed + salt, corner + c.lap * 131) - 0.5) * 0.12 * (1.05 - profile.consistency)) * (diveNow ? 1.07 : 1);
+      const corner = Math.floor(s / 45), mood = (1 + (noise(r.seed + salt, corner + c.lap * 131) - 0.5) * 0.12 * (1.05 - profile.consistency) * (1 - 0.6 * c.edge)) * (diveNow ? 1.07 : 1);
       const v2 = (c.eff.grip * Math.min(hw.grip, h.grip) * plan.corner * mood * Math.min(1.1, c.eff.turn) * Math.min(1, hw.under) * margin(hw) ** 2) / k;
       limit = Math.min(limit, Math.sqrt(v2 + 2 * c.eff.brake * hw.brake * plan.brake * respond * Math.max(0, d - speed * 0.15)));
     }
