@@ -96,6 +96,7 @@ export function startRace(o: RaceOptions) {
     if (lit !== count) { if (lit > count && lit > 0) audio?.beep(440); if (lit === 0 && count > 0) { say('GO', 0.8); audio?.beep(880); } count = lit; document.querySelectorAll<HTMLElement>('#lights i').forEach((e, k) => e.classList.toggle('on', k < lit)); $('lights').classList.toggle('gone', lit === 0 && race.time > 1.5); }
     for (; seen < race.events.length; seen++) {
       const e = race.events[seen], power = Number(e.detail) || 6, mine = e.cars.includes(car.id);
+      if (e.kind === 'limit' && mine) say(e.detail === 'warning' ? 'TRACK LIMITS · WARNING' : e.detail === 'final' ? 'TRACK LIMITS · FINAL WARNING' : 'TRACK LIMITS · PENALTY −10% FOR 5 s', e.detail === 'penalty' ? 2.2 : 1.6);
       if (e.kind === 'contact' || e.kind === 'wall') {
         const cs = e.cars.map((id) => byId.get(id)!), mx = cs.reduce((a, c) => a + c.x, 0) / cs.length, mz = cs.reduce((a, c) => a + c.z, 0) / cs.length, my = cs.reduce((a, c) => a + c.y, 0) / cs.length;
         const near = Math.hypot(mx - car.x, mz - car.z) < 45;
@@ -183,7 +184,7 @@ export function startRace(o: RaceOptions) {
         const order = standings(), pos = order.indexOf(car) + 1;
         $('speed').textContent = String(Math.round(speed * 3.6));
         $('lapline').textContent = `P${pos}/${N}  ·  LAP ${Math.max(1, car.lap)}/${LAPS}`;
-        { const b = Math.round(car.boost * 100), el = $('assist'); el.hidden = b < 1; if (b >= 1) el.textContent = `RACE CONTROL ASSIST +${b}%`; }
+        { const b = Math.round(car.boost * 100), el = $('assist'), bad = car.malus > 0; el.hidden = b < 1 && !bad; if (bad) el.textContent = `RACE CONTROL MALUS −10%  ·  ${car.malus.toFixed(1)} s`; else if (b >= 1) el.textContent = `RACE CONTROL ASSIST +${b}%`; }
         $('times').textContent = `${clock(car.lap > 0 ? race.time - car.lapStart : 0)}${car.lapTimes.length ? `   best ${clock(Math.min(...car.lapTimes))}` : ''}`;
         document.querySelectorAll<HTMLElement>('#ridebar span').forEach((e) => { e.classList.toggle('on', e.dataset.r === car.ride); e.classList.toggle('pend', e.dataset.r === car.pending && car.pending !== car.ride); });
         $('slide').style.width = `${car.slide * 100}%`; $('slide').classList.toggle('low', car.slide >= 0.7);

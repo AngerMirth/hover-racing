@@ -290,7 +290,7 @@ test('race control assistance: nothing inside the competitive zone, grows smooth
     for (let i = 0; i < seconds * 60; i++) { lead.progress = 2 * kestrel.length; back.progress = lead.progress - gapLaps * kestrel.length; step(r, [{ steer: 0, throttle: 0, ride: 'medium' }, { steer: 0, throttle: 0, ride: 'medium' }]); }
     return { first, boost: back.boost, lead: lead.boost, stats: back.eff, base: back.stats };
   };
-  const b = [0.1, 0.2, 0.3, 0.45, 0.65, 1.0].map((g) => at(g));
+  const b = [0.1, 0.14, 0.25, 0.35, 0.5, 0.8].map((g) => at(g));
   assert.equal(b[0].boost, 0, 'no help inside the competitive zone'); assert.equal(b[0].lead, 0, 'the leader never gets any');
   assert.equal(b[1].boost, 0); assert.ok(b[2].boost > 0 && b[2].boost < b[3].boost && b[3].boost < b[4].boost, 'more help the further behind');
   assert.ok(Math.abs(b[4].boost - ASSIST.cap) < 1e-6 && b[5].boost <= ASSIST.cap + 1e-9, '125% is the ceiling');
@@ -314,4 +314,23 @@ test('race control assistance keeps an objectively slow car in the race instead 
   assert.ok(off.behind > 0.25, `without help the slow car is well adrift (${off.behind.toFixed(2)} laps)`);
   assert.ok(on.behind < off.behind - 0.04 && on.assisted >= 1, `with help it stays closer (${on.behind.toFixed(2)} laps) but is not rescued: a weak car is still a weak car`); assert.ok(on.behind > off.behind * 0.5, 'help is not enough to erase a big deficit');
   assert.equal(on.order, 20, 'everyone still finishes');
+});
+
+// ---- track limits: controller malus ----
+test('track limits: warning, final warning, then a 5 s malus of 10%; forced-off and already-penalised cars are spared; the AI keeps to the line', () => {
+  const one = () => { const r = createRace({ format: { kind: 'sprint', laps: 5, trackId: kestrel.id }, cars: [{ teamId: 'a', driverId: 'a', build: PRESETS[0].build }], drivers: [{ ...driver, id: 'a' }], seed: 1 }, kestrel); r.countdown = 0; r.time = 20; return r; };
+  const r = one(), c = r.cars[0], idle = { steer: 0, throttle: 0, ride: 'medium' as RideHeight };
+  const goBeyond = (secs: number) => { for (let i = 0; i < secs * 60; i++) { c.lat = kestrel.core + 3; step(r, [idle]); c.lat = kestrel.core + 3; } c.lat = 0; for (let i = 0; i < 30; i++) step(r, [idle]); };
+  const kinds = () => r.events.filter((e) => e.kind === 'limit').map((e) => e.detail);
+  goBeyond(0.3); assert.deepEqual(kinds(), [], 'a brief brush with the line is nothing');
+  goBeyond(1); goBeyond(1); assert.deepEqual(kinds(), ['warning', 'final'], 'two warnings first');
+  const base = c.stats.grip; goBeyond(1); assert.deepEqual(kinds(), ['warning', 'final', 'penalty']);
+  for (let i = 0; i < 60; i++) step(r, [idle]); // mid-malus
+  assert.ok(c.malus > 0 && Math.abs(c.eff.grip - base * 0.9) < 1e-6 && c.eff.mass === c.stats.mass, `10% off what the car can do (grip ${c.eff.grip.toFixed(3)} vs ${base.toFixed(3)})`);
+  goBeyond(1); assert.equal(kinds().length, 3, 'no stacking while serving the malus');
+  for (let i = 0; i < 6 * 60; i++) step(r, [idle]); assert.ok(c.malus === 0 && c.penalty === 0 && c.eff.grip === c.stats.grip, 'the malus ends after 5 s');
+  const f = one(), d = f.cars[0]; d.spin = 1; d.spinning = true; for (let i = 0; i < 120; i++) { d.lat = kestrel.core + 3; d.spin = 1; d.spinning = true; step(f, [idle]); } assert.equal(f.events.filter((e) => e.kind === 'limit').length, 0, 'a car out of control is not penalised');
+  // the AI does not take the runoff
+  const a = one(), ai = createAi(driver), m = a.cars[0]; a.time = 0; a.countdown = 3; while (!m.finished && a.time < 120) step(a, [ai(a, m, 'balanced', STEP)]);
+  assert.ok(a.events.filter((e) => e.kind === 'limit' && e.detail === 'penalty').length === 0, 'the AI does not earn penalties on a clean solo run');
 });

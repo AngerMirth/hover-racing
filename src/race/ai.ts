@@ -119,10 +119,10 @@ export function createAi(profile: DriverProfile) {
 
     // steering: aim at a point ahead, drifting toward the inside of the coming bend. A heavier, floatier car needs a longer look.
     const lag = 1 / h.steer + 1 / h.yaw, look = 10 + speed * (0.2 + lag), aim = sampleAt(t, c.s + look), bend = sampleAt(t, c.s + look + 22 + speed * lag).k;
-    const edge = halfAt(t, c.s) - 3.2, clampLat = (v: number) => Math.max(-edge, Math.min(edge, v));
+    const edge = Math.min(halfAt(t, c.s) - 3.2, t.core - 1.6), clampLat = (v: number) => Math.max(-edge, Math.min(edge, v));
     // on a straight a driver simply stays in their lane (so a two-wide grid launches two-wide, with no merging into a single file);
     // as a bend approaches they move onto the line for it
-    const bendOffset = Math.max(-1, Math.min(1, bend * 55)) * (halfAt(t, c.s + look) - 3.5) * plan.line * (0.45 + 0.55 * Math.min(1, h.yaw / 11)), toLine = clamp((Math.abs(bend) * 55 - 0.12) * 1.8, 0, 1);
+    const bendOffset = Math.max(-1, Math.min(1, bend * 55)) * Math.min(halfAt(t, c.s + look) - 3.5, t.core - 1.8) * plan.line * (0.45 + 0.55 * Math.min(1, h.yaw / 11)), toLine = clamp((Math.abs(bend) * 55 - 0.12) * 1.8, 0, 1);
     let offset = clamp(c.lat, -edge * 0.8, edge * 0.8) * (1 - toLine) + bendOffset * toLine;
 
     // other cars: stay out of their way, or go for them, depending on the approach and how this driver feels about them
