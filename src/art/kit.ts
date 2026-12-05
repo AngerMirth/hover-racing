@@ -6,7 +6,7 @@ const catmull = (a: number, b: number, c: number, d: number, t: number) =>
   0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
 
 /** Smooth lofted shell along +z. u runs rear->front, v runs around from the belly. */
-export function loft(st: Station[], { segs = 72, around = 56, arc = [0, 1] as [number, number], cap = true } = {}) {
+export function loft(st: Station[], { segs = 48, around = 40, arc = [0, 1] as [number, number], cap = true } = {}) {
   const s = [...st].sort((a, b) => a[0] - b[0]);
   const z0 = s[0][0], z1 = s[s.length - 1][0];
   const at = (z: number) => {
@@ -76,11 +76,11 @@ export function plate(pts: [number, number][], thick: number, plane: 'side' | 'f
 
 export function tube(points: [number, number, number][], radius: number, m: THREE.Material) {
   const c = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
-  return mesh(new THREE.TubeGeometry(c, 28, radius, 8, false), m);
+  const o = mesh(new THREE.TubeGeometry(c, 20, radius, 6, false), m); o.userData.noOutline = true; return o;
 }
 
 export function cyl(r0: number, r1: number, len: number, m: THREE.Material, axis: 'x' | 'y' | 'z' = 'y', open = false) {
-  const g = new THREE.CylinderGeometry(r0, r1, len, 32, 1, open);
+  const g = new THREE.CylinderGeometry(r0, r1, len, 24, 1, open);
   if (axis === 'z') g.rotateX(Math.PI / 2);
   if (axis === 'x') g.rotateZ(Math.PI / 2);
   return mesh(g, m);

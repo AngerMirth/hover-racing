@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { startChase, stepChase } from './chase.ts';
 import type { Approach, CarBuild, DriverProfile, RideHeight } from '../core/types.ts';
 import { buildCar, type CarModel } from '../art/car.ts';
-import { buildProxy } from '../art/lod.ts';
 import { makeField } from '../core/field.ts';
 import { LIVERIES } from '../core/build.ts';
 import { type Layout, type Track, createTrack, groundHeight, roughness } from '../race/track.ts';
@@ -12,7 +11,9 @@ import { createAi } from '../race/ai.ts';
 import { buildTrackScene } from '../race/view.ts';
 import { createAudio } from './audio.ts';
 
-const FIELD = 20, GRID_SLOT = 11, NEAR = 60;
+const FIELD = 20, GRID_SLOT = 11;
+/** Detail tiers by distance (m): inked outline, full model, then the baked distant stand-in. `quality` drops on slow machines (frame rate under ~30 for 1.5 s). */
+const OUTLINE_NEAR = 32, quality = { near: 60, outlines: true, slow: 0 };
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
@@ -38,13 +39,13 @@ export function startRace(o: RaceOptions) {
   const pilots = entry.drivers.map((d) => createAi(d));
 
   const built0 = performance.now(), view = buildTrackScene(TRACK, o.environment);
-  const models: { full: CarModel; proxy: ReturnType<typeof buildProxy> }[] = race.cars.map((c, i) => {
-    const full = buildCar(entry.cars[i].build), proxy = buildProxy(full.group); view.scene.add(full.group, proxy.group); return { full, proxy };
+  const models: { full: CarModel; proxy: CarModel["proxy"] }[] = race.cars.map((c, i) => {
+    const full = buildCar(entry.cars[i].build), proxy = full.proxy; view.scene.add(full.group, proxy.group); return { full, proxy };
   });
   const buildMs = Math.round(performance.now() - built0);
   const camera = new THREE.PerspectiveCamera(48, 1, 0.5, 1500), lance = o.build.engines.filter((e) => e === 'lance').length / 2, audio = createAudio(lance);
   let ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z), shake = 0, banner = '', bannerFor = 0, count = -1, startTotal = race.countdown, done = false, t = 0;
-  let mode: CamMode = 'race', zoom = 1, showFps = false, fpsAcc = 0, fpsN = 0, towerClock = 0, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
+  let warm = 0, mode: CamMode = 'race', zoom = 1, showFps = false, fpsAcc = 0, fpsN = 0, towerClock = 0, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
   let prev = race.cars.map(pose);
   function pose(c: CarState) { return { x: c.x, y: c.y, z: c.z, h: c.heading }; }
   const say = (text: string, secs = 1.1) => { banner = text; bannerFor = secs; };
@@ -125,8 +126,8 @@ export function startRace(o: RaceOptions) {
   function placeCar(i: number, a: number, dt: number, paused: boolean, isPlayer: boolean) {
     const c = race.cars[i], m = models[i], p = prev[i];
     const x = p.x + (c.x - p.x) * a, y = p.y + (c.y - p.y) * a, z = p.z + (c.z - p.z) * a, h = p.h + wrapAngle(c.heading - p.h) * a, ground = groundHeight(TRACK, c.s, c.lat);
-    const dist = Math.hypot(x - camera.position.x, z - camera.position.z), full = isPlayer || dist < NEAR;
-    m.full.group.visible = full; m.proxy.group.visible = !full;
+    const dist = Math.hypot(x - camera.position.x, z - camera.position.z), full = isPlayer || dist < quality.near;
+    m.full.group.visible = full; m.proxy.group.visible = !full; m.full.setOutline(quality.outlines && dist < OUTLINE_NEAR);
     const speed = Math.hypot(c.vx, c.vz), slope = c.airborne ? Math.atan2(c.vy, Math.max(speed, 12)) : Math.atan2(groundHeight(TRACK, c.s + 2, c.lat) - groundHeight(TRACK, c.s - 2, c.lat), 4) * (Math.cos(c.heading - Math.atan2(c.vx, c.vz)) || 1);
     const pitch = -Math.max(-0.2, Math.min(0.2, slope));
     if (full) { m.full.group.position.set(x, ground, z); m.full.group.rotation.y = h; m.full.update(t, paused ? 0 : dt, { ride: c.ride, steer: c.steer, throttle: c.throttle, altitude: y - ground, pitch }); }
@@ -145,7 +146,11 @@ export function startRace(o: RaceOptions) {
     mute() { if (audio) $('mute').textContent = audio.toggleMute() ? 'Sound off' : 'Sound on'; },
     frame(dt: number, paused: boolean) {
       fpsAcc += dt; fpsN++;
-      if (fpsAcc > 0.5) { if (showFps) $('fpsline').textContent = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms  ·  ${N} cars  ·  built in ${buildMs} ms  ·  rival edge ${(o.edge ?? 0).toFixed(2)}`; fpsAcc = fpsN = 0; }
+      if (fpsAcc > 0.5) { if (showFps) $('fpsline').textContent = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms  ·  ${N} cars  ·  tier ${quality.outlines ? 'full' : 'lite'}/${quality.near} m  ·  built in ${buildMs} ms  ·  rival edge ${(o.edge ?? 0).toFixed(2)}`; const fps = fpsN / fpsAcc;
+        warm++;
+        if (warm > 8) quality.slow = fps < 30 ? quality.slow + 1 : Math.max(0, quality.slow - 1);
+        if (warm > 8 && quality.slow >= 3) { quality.slow = 0; if (quality.outlines) quality.outlines = false; else quality.near = Math.max(35, quality.near - 12); }
+        fpsAcc = fpsN = 0; }
       const w = $('racecanvas'); camera.aspect = w.clientWidth / Math.max(1, w.clientHeight);
       if (!paused) {
         t += dt; acc += dt; while (acc >= STEP) { tick(); acc -= STEP; }

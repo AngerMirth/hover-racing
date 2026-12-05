@@ -3,6 +3,7 @@ import type { CarBuild, ChassisId, ControlId, EngineId, RideHeight } from '../co
 import { ENGINES, LIVERIES, PANELS, RIDE, emitterLayout } from '../core/build.ts';
 import { type Station, canvas, cyl, loft, mesh, plate, rng, tube } from './kit.ts';
 import { hullTexture, panelTexture } from './livery.ts';
+import { bake, lowDetail, toon } from './toon.ts';
 
 const HULLS: Record<ChassisId, { st: Station[]; cockpit: number; deck: number; halfW: number; nose: number }> = {
   needle: { cockpit: 0.35, deck: 0.4, halfW: 0.55, nose: 3.35, st: [[-2.3, 0.14, 0.22, 0, 2.6], [-1.7, 0.32, 0.3, -0.08, 2.8], [-0.7, 0.53, 0.38, -0.14, 3], [0.2, 0.55, 0.42, -0.14, 2.8], [1.2, 0.36, 0.27, -0.1, 2.6], [2.35, 0.17, 0.12, -0.05, 2.4], [3.35, 0.025, 0.04, 0.0, 2]] },
@@ -15,26 +16,24 @@ const radial = () => (glowTex ??= canvas(128, 128, (c) => { const g = c.createRa
 
 /** altitude/pitch come from the race simulation; without them the car idles on display. */
 export interface Drive { ride: RideHeight; steer: number; throttle: number; parked?: boolean; altitude?: number; pitch?: number }
-export interface CarModel { group: THREE.Group; update(t: number, dt: number, d: Drive): void; dispose(): void }
+export interface CarModel { group: THREE.Group; /** low-detail stand-in for distant cars (a few thousand triangles) */ proxy: { group: THREE.Group; dispose(): void }; update(t: number, dt: number, d: Drive): void; /** inked outline on/off (it is switched off for distant cars and on slow machines) */ setOutline(on: boolean): void; dispose(): void }
 
 export function buildCar(b: CarBuild, damaged = false): CarModel {
   const L = LIVERIES[b.livery], feeder = b.finish === 'feeder', r = rng(b.number * 13 + 1), H = HULLS[b.chassis], P = PANELS[b.mount];
   const group = new THREE.Group(), body = new THREE.Group(), ground = new THREE.Group();
   group.add(body, ground);
-  const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
-  const paint = (color: string, map?: THREE.Texture) => new THREE.MeshPhysicalMaterial({ color: map ? '#ffffff' : color, map: map ?? null,
-    roughness: feeder ? 0.72 : 0.3, metalness: feeder ? 0.15 : 0.25, clearcoat: feeder ? 0 : 1, clearcoatRoughness: 0.08, side: THREE.DoubleSide });
+  const paint = (color: string, map?: THREE.Texture) => toon({ color: map ? '#ffffff' : color, map: map ?? null, side: THREE.DoubleSide, spec: feeder ? 0.12 : 0.4, size: 0.95 });
   const M = {
     hull: paint(L.base, hullTexture(b)),
     base: paint(feeder ? '#8d8878' : L.base), second: paint(feeder ? '#59645f' : L.second), accent: paint(feeder ? '#a2482f' : L.accent),
-    metal: std({ color: feeder ? '#6d655b' : '#8f99a6', metalness: 1, roughness: feeder ? 0.55 : 0.28, side: THREE.DoubleSide }),
-    chrome: std({ color: '#d9dee5', metalness: 1, roughness: feeder ? 0.4 : 0.14 }),
-    dark: std({ color: '#15171b', metalness: 0.5, roughness: 0.55, side: THREE.DoubleSide }),
-    copper: std({ color: '#b36a3c', metalness: 1, roughness: 0.4 }),
-    hose: std({ color: '#222326', roughness: 0.8 }),
-    teu: std({ color: feeder ? '#b9b4a2' : '#e7ebef', metalness: 0.35, roughness: 0.45 }),
-    teuMark: std({ color: '#12c2b4', emissive: '#0a6f68', roughness: 0.4 }),
-    glass: new THREE.MeshPhysicalMaterial({ color: '#0d2030', metalness: 0.2, roughness: 0.04, clearcoat: 1, transparent: true, opacity: 0.58 }),
+    metal: toon({ color: feeder ? '#8c8372' : '#a9b6c8', spec: 0.9, size: 0.9, side: THREE.DoubleSide }),
+    chrome: toon({ color: '#eef3fa', spec: 1, size: 0.88, rim: 0.3 }),
+    dark: toon({ color: '#252936', spec: 0.25, size: 0.95, side: THREE.DoubleSide }),
+    copper: toon({ color: '#d98046', spec: 0.7, size: 0.92 }),
+    hose: toon({ color: '#2d2f38', spec: 0.15 }),
+    teu: toon({ color: feeder ? '#cfc9b4' : '#e9eef3', spec: 0.3 }),
+    teuMark: toon({ color: '#12c2b4', emissive: '#0c8f85', spec: 0.2 }),
+    glass: toon({ color: '#16385a', transparent: true, opacity: 0.66, spec: 1, size: 0.9, rim: 0.5 }),
     glow: new THREE.MeshBasicMaterial({ color: '#7ff4ff', toneMapped: false }),
     hot: new THREE.MeshBasicMaterial({ color: '#ffb066', toneMapped: false }),
     halo: new THREE.MeshBasicMaterial({ map: radial(), color: '#35d7ff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.5 }),
@@ -73,20 +72,20 @@ export function buildCar(b: CarBuild, damaged = false): CarModel {
   const engine = (id: EngineId, [x, y, z]: [number, number, number], index: number) => {
     const e = new THREE.Group(); e.position.set(x, y, z); body.add(e);
     const fat = id === 'cyclone', rad = fat ? 0.37 : 0.27, half = fat ? 0.85 : 1.1;
-    const lathe = (pts: number[][], m: THREE.Material) => { const g = new THREE.LatheGeometry(pts.map(([a, c]) => new THREE.Vector2(a, c)), 40); g.rotateX(Math.PI / 2); return mesh(g, m); };
+    const lathe = (pts: number[][], m: THREE.Material) => { const g = new THREE.LatheGeometry(pts.map(([a, c]) => new THREE.Vector2(a, c)), 28); g.rotateX(Math.PI / 2); return mesh(g, m); };
     const casing: number[][] = fat ? [[0.25, -0.85], [0.32, -0.66], [0.365, -0.3], [0.38, 0.25], [0.405, 0.6], [0.39, 0.85]]
       : [[0.16, -1.1], [0.23, -0.82], [0.28, -0.2], [0.265, 0.45], [0.295, 0.9], [0.285, 1.1]];
     e.add(lathe(casing, M.metal));
     // painted collar identifies the engine family
     e.add(lathe(fat ? [[0.384, 0.16], [0.408, 0.52]] : [[0.278, -0.52], [0.286, -0.05]], fat ? M.second : M.accent));
-    const lip = mesh(new THREE.TorusGeometry(rad, fat ? 0.045 : 0.03, 14, 44), M.chrome, 0, 0, half); e.add(lip);
-    e.add(mesh(new THREE.CircleGeometry(rad - 0.03, 36), M.dark, 0, 0, half - 0.2));
+    const lip = mesh(new THREE.TorusGeometry(rad, fat ? 0.045 : 0.03, 8, 26), M.chrome, 0, 0, half); e.add(lip);
+    e.add(mesh(new THREE.CircleGeometry(rad - 0.03, 24), M.dark, 0, 0, half - 0.2));
     for (let i = 0; i < (fat ? 13 : 9); i++) { const blade = box(rad * 0.82, 0.05, 0.015, M.metal); const a = (i / (fat ? 13 : 9)) * Math.PI * 2; blade.position.set(Math.cos(a) * rad * 0.48, Math.sin(a) * rad * 0.48, half - 0.14); blade.rotation.set(0.55, 0, a, 'ZXY'); e.add(blade); }
     const spike = mesh(new THREE.ConeGeometry(fat ? 0.12 : 0.1, fat ? 0.26 : 0.62, 24), M.chrome, 0, 0, half + (fat ? -0.03 : 0.17)); spike.rotation.x = Math.PI / 2; e.add(spike);
-    for (const zz of fat ? [-0.55, -0.25, 0.0] : [0.25, 0.65]) e.add(mesh(new THREE.TorusGeometry(fat ? 0.372 : 0.272, 0.017, 8, 44), M.chrome, 0, 0, zz));
+    for (const zz of fat ? [-0.55, -0.25, 0.0] : [0.25, 0.65]) e.add(mesh(new THREE.TorusGeometry(fat ? 0.372 : 0.272, 0.017, 5, 26), M.chrome, 0, 0, zz));
     if (!fat) for (let i = 0; i < 3; i++) { const a = Math.PI / 2 + (i - 1) * 1.9; const f = box(0.19, 0.022, 0.55, M.second, Math.cos(a) * 0.33, Math.sin(a) * 0.33, -0.65); f.rotation.z = a; e.add(f); }
     const nz = cyl(fat ? 0.26 : 0.18, fat ? 0.21 : 0.14, 0.24, M.dark, 'z', true); nz.position.z = -half - 0.08; e.add(nz);
-    e.add(mesh(new THREE.TorusGeometry(fat ? 0.215 : 0.145, 0.022, 8, 32), M.copper, 0, 0, -half - 0.2));
+    e.add(mesh(new THREE.TorusGeometry(fat ? 0.215 : 0.145, 0.022, 5, 19), M.copper, 0, 0, -half - 0.2));
     const disc = mesh(new THREE.CircleGeometry(fat ? 0.18 : 0.12, 28), M.hot, 0, 0, -half - 0.08); disc.rotation.y = Math.PI; e.add(disc);
     const cone = new THREE.ConeGeometry(fat ? 0.17 : 0.11, 1, 24, 1, true); cone.rotateX(-Math.PI / 2); cone.translate(0, 0, -0.5);
     const fl = new THREE.Mesh(cone, M.flame); fl.position.z = -half - 0.15; e.add(fl); flames.push(fl);
@@ -104,7 +103,7 @@ export function buildCar(b: CarBuild, damaged = false): CarModel {
       const s = x > 0 || (b.mount === 'stacked' && index === 0) ? 1 : -1;
       e.add(tube([[s * rad * 0.7, rad * 0.6, half - 0.2], [s * rad * 1.15, rad * 0.45, 0.1], [s * rad * 0.8, rad * 0.75, -0.35], [s * rad * 0.5, rad * 0.7, -half + 0.2]], 0.026, M.copper));
       e.add(tube([[-s * rad * 0.3, rad * 0.95, 0.3], [-s * rad * 0.1, rad * 1.35, -0.1], [-s * rad * 0.45, rad * 0.85, -0.55]], 0.032, M.hose));
-      for (const zz of [-0.7, 0.42]) e.add(mesh(new THREE.TorusGeometry(rad + 0.035, 0.018, 6, 36), M.dark, 0, 0, zz));
+      for (const zz of [-0.7, 0.42]) e.add(mesh(new THREE.TorusGeometry(rad + 0.035, 0.018, 5, 22), M.dark, 0, 0, zz));
     }
     if (P.hood) {
       const g = loft([[-half * (feeder ? 0.45 : 0.9), rad * 0.9, rad * 0.9, -rad, 2], [-0.1, rad + 0.1, rad + 0.13, -rad, 2], [half * (feeder ? 0.3 : 0.72), rad + 0.05, rad + 0.06, -rad, 2]], { arc: [0.355, 0.645], cap: false, segs: 24, around: 24 });
@@ -171,10 +170,10 @@ export function buildCar(b: CarBuild, damaged = false): CarModel {
       if (feeder) add(tube([[sx * 0.45, 0.02, z + 0.2], [x * 0.8, 0.04, z + 0.1], [x, -0.17, z]], 0.018, M.hose));
     }
     if (broken) { for (let k = 0; k < 4; k++) add(tube([[x, -0.14, z], [x + (r() - 0.5) * 0.3, -0.25, z + (r() - 0.5) * 0.3], [x + (r() - 0.5) * 0.4, -0.34 - r() * 0.1, z + (r() - 0.5) * 0.4]], 0.012, k % 2 ? M.copper : M.hose)); add(mesh(new THREE.SphereGeometry(0.035, 8, 6), M.hot, x, -0.2, z)); return; }
-    add(mesh(new THREE.CylinderGeometry(0.2, 0.27, 0.15, 36), M.dark, x, y, z));
-    add(mesh(new THREE.CylinderGeometry(0.13, 0.18, 0.09, 36), feeder ? M.metal : M.chrome, x, y + 0.1, z));
-    const ring = mesh(new THREE.TorusGeometry(0.265, 0.024, 10, 40), feeder ? M.metal : M.accent, x, y - 0.05, z); ring.rotation.x = Math.PI / 2; add(ring);
-    const lit = mesh(new THREE.TorusGeometry(0.17, 0.026, 10, 40), M.glow, x, y - 0.085, z); lit.rotation.x = Math.PI / 2; add(lit);
+    add(mesh(new THREE.CylinderGeometry(0.2, 0.27, 0.15, 24), M.dark, x, y, z));
+    add(mesh(new THREE.CylinderGeometry(0.13, 0.18, 0.09, 24), feeder ? M.metal : M.chrome, x, y + 0.1, z));
+    const ring = mesh(new THREE.TorusGeometry(0.265, 0.024, 6, 24), feeder ? M.metal : M.accent, x, y - 0.05, z); ring.rotation.x = Math.PI / 2; add(ring);
+    const lit = mesh(new THREE.TorusGeometry(0.17, 0.026, 6, 24), M.glow, x, y - 0.085, z); lit.rotation.x = Math.PI / 2; add(lit);
     for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2; add(box(0.035, 0.12, 0.035, M.chrome, x + Math.cos(a) * 0.235, y + 0.01, z + Math.sin(a) * 0.235)); }
     const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), M.halo); halo.rotation.x = -Math.PI / 2; halo.position.set(x, 0.015 + i * 0.0005, z); ground.add(halo); halos.push(halo);
   });
@@ -225,9 +224,13 @@ export function buildCar(b: CarBuild, damaged = false): CarModel {
   if (A.winglets) for (const s of [-1, 1]) { const w = plate([[-2.0, 0], [-2.38, 0.42], [-2.55, 0.42], [-2.42, 0]], 0.035, 'side', M.accent); w.position.set(s * (b.mount === 'spaced' ? 1.5 : 0.4), b.mount === 'spaced' ? 0.4 : -0.02, 0); w.rotation.z = -s * 0.45; add(w); }
   if (A.diffuser) { add(box(0.95, 0.03, 0.55, M.dark, 0, -0.13, -2.15)).rotation.x = 0.2; for (let i = -3; i <= 3; i++) add(plate([[-2.5, -0.18], [-2.45, 0.0], [-1.9, -0.12], [-1.9, -0.19]], 0.025, 'side', i % 3 ? M.dark : M.accent)).position.x = i * 0.15; }
 
+  // ---- bake: static parts merge into one mesh per material; the deflecting controls and the flames stay live
+  const proxy = lowDetail(body);
+  const hulls = [bake(body, new Set<THREE.Object3D>([...controls, ...flames])), ...controls.map((c) => bake(c, new Set()))].filter(Boolean) as THREE.Object3D[];
   let ride = 0, steer = 0, power = 0.3;
   return {
-    group,
+    group, proxy,
+    setOutline(on) { for (const h of hulls) h.visible = on; },
     update(t, dt, d) {
       const k = 1 - Math.exp(-dt * 6), target = d.parked ? 0.95 : RIDE[d.ride];
       ride = ride ? ride + (target - ride) * k : target; steer += (d.steer - steer) * k; power += ((d.parked ? 0 : 0.3 + Math.max(0, d.throttle) * 0.7 + Math.min(0, d.throttle) * 0.25) - power) * k;
@@ -241,7 +244,7 @@ export function buildCar(b: CarBuild, damaged = false): CarModel {
     },
     dispose() {
       group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
-      const mats = new Set<THREE.Material>(); group.traverse((o) => { if (o instanceof THREE.Mesh) mats.add(o.material as THREE.Material); });
+      const mats = new Set<THREE.Material>(); group.traverse((o) => { if (o instanceof THREE.Mesh && !o.userData.outline) mats.add(o.material as THREE.Material); });
       for (const m of [...mats, ...Object.values(M)]) { const map = (m as THREE.MeshStandardMaterial).map; if (map && map !== glowTex) map.dispose(); m.dispose(); }
     },
   };

@@ -3,6 +3,8 @@ import type { CarBuild, SaveGame } from '../core/types.ts';
 import { CHASSIS, CONTROLS, ENGINES, LIVERIES, MOUNTS, PANELS, PRESETS, clone, newSave, nextRide, parseSave } from '../core/build.ts';
 import { buildCar, type CarModel } from '../art/car.ts';
 import { createStage } from '../art/stage.ts';
+import { applyTokens } from '../art/tokens.ts';
+import { syncOutline } from '../art/toon.ts';
 import { workshopArt } from '../art/workshop.ts';
 import { createInput } from './input.ts';
 import { startRace } from './race.ts';
@@ -20,7 +22,7 @@ const build = () => save.career.team.entries[0].build;
 
 async function start() {
   await Promise.race([Promise.all([document.fonts.load("italic 700 40px 'Chakra Petch'"), document.fonts.load("700 40px 'Chakra Petch'")]), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
-  const stage = createStage(), { renderer, scene, camera } = stage;
+  applyTokens(); const stage = createStage(), { renderer, scene, camera } = stage; (window as unknown as { __hover: unknown }).__hover = { renderer, scene };
   const shop = workshopArt($('shop'));
   let car: CarModel | null = null, t = 0, yaw = 0.72, pitch = 0.27, dist = 9.4, spin = true;
   const rebuild = () => { car?.dispose(); if (car) scene.remove(car.group); car = buildCar(build(), damaged); scene.add(car.group); car.update(t, 1, drive()); };
@@ -103,7 +105,7 @@ async function start() {
     sizeRace();
   }
   function leave() { race?.dispose(); race = null; $('race').hidden = true; setPause(false); show('track'); }
-  function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setSize(w.clientWidth, w.clientHeight, false); }
+  function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
   press('go-you', () => go(false)); press('go-ai', () => go(true)); press('again', () => go(lastAi)); press('leave', leave); press('quit', leave);
@@ -120,7 +122,7 @@ async function start() {
   function resize() {
     if (race) return;
     const box = el.parentElement!, w = box.clientWidth, h = box.clientHeight; if (!w || !h) return;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(w, h, false);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(w, h, false); syncOutline(renderer);
     if (view === 'workshop') {
       // Level camera with the principal point moved to the painted horizon, so car and room share one perspective.
       camera.fov = 41.6; camera.aspect = 1600 / 1140; camera.setViewOffset(1600, 1140, 0, 240, 1600, 900);
@@ -152,7 +154,7 @@ async function start() {
     t += dt; if (spin && view === 'hangar') yaw += dt * 0.22;
     car.update(t, dt, drive()); shop.update(t);
     if (view === 'hangar') { const tx = 0, ty = 0.75; camera.position.set(tx + Math.sin(yaw) * Math.cos(pitch) * dist, ty + Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist); camera.lookAt(tx, ty, 0); car.group.position.set(0, 0, 0); car.group.rotation.y = 0; }
-    else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.25, 0, 0); car.group.rotation.y = 0.98; }
+    else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.15, 0, 0); car.group.rotation.y = 0.8; }
     stands.position.copy(car.group.position); stands.rotation.y = car.group.rotation.y;
     renderer.render(scene, camera);
   });

@@ -31,6 +31,8 @@ aside { min-width:0; } aside h2:first-child { margin-top:0; }
 dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-transform:uppercase; letter-spacing:.08em; margin-top:8px; } dd { margin:0; }
 #shop { position:relative; aspect-ratio:16/9; max-width:100%; overflow:hidden; border:1px solid var(--line); }
 #shop > * { position:absolute; inset:0; width:100%; height:100%; }
+#shop { filter:saturate(1.14) contrast(1.05); }
+#shop::after { content:''; position:absolute; inset:0; pointer-events:none; mix-blend-mode:multiply; background:radial-gradient(120% 100% at 50% 42%,transparent 55%,rgba(20,18,31,.42) 100%),radial-gradient(circle,rgba(20,18,31,.2) .9px,transparent 1.3px) 0 0/6px 6px; }
 #moods { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
 #saves { max-width:640px; } textarea { width:100%; box-sizing:border-box; min-height:130px; padding:8px; font:12px ui-monospace,monospace; }
 .row { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }

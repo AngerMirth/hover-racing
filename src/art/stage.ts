@@ -1,20 +1,20 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { canvas } from './kit.ts';
+import { LIGHT, LIGHT_DIR, PALETTE } from './tokens.ts';
 
 /** One renderer shared by the hangar turntable and the workshop composite. */
 export function createStage() {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false });
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+  renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
   const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.62;
-  const key = new THREE.DirectionalLight('#fff1dc', 2.3); key.position.set(5, 9, 4); key.castShadow = true;
-  key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6 }); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02; key.shadow.radius = 4;
-  const rimA = new THREE.DirectionalLight('#3fd0ff', 0.9); rimA.position.set(-7, 3, -5);
-  const rimB = new THREE.DirectionalLight('#ff7a45', 1.1); rimB.position.set(6, 2, -7);
-  scene.add(key, rimA, rimB);
+  const key = new THREE.DirectionalLight(LIGHT.key, LIGHT.keyPower); key.position.copy(LIGHT_DIR).multiplyScalar(11); key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6 }); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02; key.shadow.radius = 1.5;
+  const back = new THREE.DirectionalLight(PALETTE.sky, 0.7); back.position.set(6, 3, -7);
+  scene.add(key, back, new THREE.HemisphereLight(LIGHT.sky, LIGHT.ground, LIGHT.hemi));
   const deck = canvas(1024, 1024, (c) => {
     const g = c.createRadialGradient(512, 512, 50, 512, 512, 512); g.addColorStop(0, '#2a303c'); g.addColorStop(0.75, '#222834'); g.addColorStop(1, '#171b24'); c.fillStyle = g; c.fillRect(0, 0, 1024, 1024);
     c.strokeStyle = 'rgba(150,175,205,.13)'; c.lineWidth = 2; for (let i = 0; i <= 1024; i += 64) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i, 1024); c.moveTo(0, i); c.lineTo(1024, i); c.stroke(); }
@@ -24,7 +24,7 @@ export function createStage() {
   const hangar = new THREE.Group();
   const floor = new THREE.Mesh(new THREE.CircleGeometry(6.4, 96), new THREE.MeshStandardMaterial({ map: deck, roughness: 0.85, metalness: 0.05, envMapIntensity: 0.4 }));
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; hangar.add(floor);
-  const catcher = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.ShadowMaterial({ opacity: 0.45 }));
+  const catcher = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.ShadowMaterial({ opacity: 0.4, color: PALETTE.shadow }));
   catcher.rotation.x = -Math.PI / 2; catcher.receiveShadow = true; catcher.visible = false;
   scene.add(hangar, catcher);
   return { renderer, scene, camera, hangar, catcher };

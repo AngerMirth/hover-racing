@@ -1,6 +1,6 @@
+import { INK } from './tokens.ts';
 import { MOODS, type Mood, mechanicSvg } from './mechanic.ts';
 
-const INK = '#12151b';
 const rect = (x: number, y: number, w: number, h: number, f: string, sw = 4, rx = 2) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${f}" stroke="${INK}" stroke-width="${sw}"/>`;
 const path = (d: string, f: string, sw = 4) => `<path d="${d}" fill="${f}" stroke="${INK}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>`;
 const seq = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i)).join('');
@@ -11,21 +11,22 @@ const emitter = (x: number, y: number) => `${path(`M${x - 44} ${y} v-14 a44 12 0
 const teu = (x: number, y: number) => `${rect(x, y, 78, 48, '#d3d0c3', 3, 5)}${seq(6, (i) => `<path d="M${x + 12 + i * 11} ${y + 10}v28" stroke="#4a4f57" stroke-width="4"/>`)}${rect(x + 18, y - 8, 42, 9, '#2a2e36', 3, 4)}<rect x="${x + 3}" y="${y + 40}" width="72" height="5" fill="#12c2b4"/>`;
 
 function backdrop() {
-  const floor = seq(19, (i) => { const x = 800 + (i - 9) * 190; return `<path d="M${800 + (x - 800) * 0.298} 500 L${800 + (x - 800) * 1.2} 1015" stroke="#222831" stroke-width="3"/>`; });
+  const floor = seq(19, (i) => { const x = 800 + (i - 9) * 190; return `<path d="M${800 + (x - 800) * 0.298} 500 L${800 + (x - 800) * 1.2} 1015" stroke="#14121f" stroke-opacity=".35" stroke-width="3"/>`; });
   return `<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" role="img" aria-label="A small, worn race team workshop at night">
   <defs>
-    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#222b35"/><stop offset="1" stop-color="#3b4852"/></linearGradient>
-    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a414b"/><stop offset="1" stop-color="#59616a"/></linearGradient>
-    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#141a3a"/><stop offset="1" stop-color="#b5566b"/></linearGradient>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a5f6e"/><stop offset="1" stop-color="#6f9aa2"/></linearGradient>
+    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9b9488"/><stop offset="1" stop-color="#c9bfae"/></linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4d9cf0"/><stop offset="0.7" stop-color="#ffd7a0"/><stop offset="1" stop-color="#ffb870"/></linearGradient>
+    <linearGradient id="sunpatch" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe3a0" stop-opacity=".62"/><stop offset="1" stop-color="#ffe3a0" stop-opacity="0"/></linearGradient>
     <radialGradient id="glow"><stop offset="0" stop-color="#ffdf9a" stop-opacity=".55"/><stop offset="1" stop-color="#ffdf9a" stop-opacity="0"/></radialGradient>
   </defs>
   <rect width="1600" height="500" fill="url(#wall)"/>
-  ${seq(17, (i) => `<path d="M${i * 100} 0V500" stroke="#1d242d" stroke-width="3"/><path d="M${i * 100 + 5} 0V500" stroke="#4a5864" stroke-width="2" opacity=".5"/>`)}
+  ${seq(17, (i) => `<path d="M${i * 100} 0V500" stroke="#2c4752" stroke-width="3"/><path d="M${i * 100 + 5} 0V500" stroke="#8fb4b8" stroke-width="2" opacity=".5"/>`)}
   <!-- roller door half open onto the night -->
-  ${rect(60, 108, 400, 392, '#11141a', 8)}
+  ${rect(60, 108, 400, 392, '#14121f', 8)}
   <rect x="72" y="250" width="376" height="246" fill="url(#sky)"/>
-  ${seq(11, (i) => { const x = 74 + i * 34, h = 50 + ((i * 53) % 110); return `<rect x="${x}" y="${496 - h}" width="31" height="${h}" fill="#141830"/>${seq(4, (k) => `<rect x="${x + 6 + (k % 2) * 13}" y="${506 - h + Math.floor(k / 2) * 18}" width="6" height="8" fill="${(i + k) % 3 ? '#ffd27a' : '#6fe8f0'}"/>`)}`; })}
-  ${seq(8, (i) => rect(72, 120 + i * 17, 376, 17, i % 2 ? '#56616c' : '#616d79', 2, 0))}${rect(72, 252, 376, 12, '#d89a18', 3, 0)}
+  ${seq(11, (i) => { const x = 74 + i * 34, h = 50 + ((i * 53) % 110); return `<rect x="${x}" y="${496 - h}" width="31" height="${h}" fill="#6d5c96"/>${seq(4, (k) => `<rect x="${x + 6 + (k % 2) * 13}" y="${506 - h + Math.floor(k / 2) * 18}" width="6" height="8" fill="${(i + k) % 3 ? '#ffeab8' : '#c4e6ff'}"/>`)}`; })}
+  ${seq(8, (i) => rect(72, 120 + i * 17, 376, 17, i % 2 ? '#8a9ca8' : '#9bacb7', 2, 0))}${rect(72, 252, 376, 12, '#d89a18', 3, 0)}
   <!-- banner and round board -->
   ${path('M545 96 L890 104 L884 205 L866 192 L548 198Z', '#b8402c', 5)}${label(716, 168, 'YOUR TEAM', 52, '#f4efe2', 'text-anchor="middle" font-style="italic"')}
   ${rect(552, 232, 240, 150, '#e8e6dc', 6)}${label(672, 268, 'FEEDER LEAGUE', 23, '#1d2430', 'text-anchor="middle"')}${label(672, 316, 'ROUND 1', 42, '#a2482f', 'text-anchor="middle"')}
@@ -41,12 +42,13 @@ function backdrop() {
   ${rect(1294, 440, 120, 60, '#2f4a57')}${rect(1430, 452, 110, 48, '#a2482f')}
   <!-- floor -->
   <rect y="500" width="1600" height="400" fill="url(#floor)"/>${floor}
-  ${[527, 574, 658, 800].map((y) => `<path d="M0 ${y}H1600" stroke="#222831" stroke-width="3"/>`).join('')}
+  ${[527, 574, 658, 800].map((y) => `<path d="M0 ${y}H1600" stroke="#14121f" stroke-opacity=".35" stroke-width="3"/>`).join('')}
   <rect y="492" width="1600" height="14" fill="#d89a18"/>${seq(40, (i) => `<path d="M${i * 42} 506 l14 -14 h20 l-14 14z" fill="${INK}"/>`)}
-  <ellipse cx="610" cy="690" rx="420" ry="110" fill="url(#glow)" opacity=".5"/>
+  <path d="M72 504 L448 504 L1010 840 L380 900Z" fill="url(#sunpatch)"/>
+  <ellipse cx="610" cy="690" rx="420" ry="110" fill="url(#glow)" opacity=".25"/>
   <ellipse cx="920" cy="800" rx="90" ry="20" fill="#1c2027" opacity=".5"/>
   <!-- lamps -->
-  ${[430, 1050].map((x) => `<path d="M${x} 0V52" stroke="${INK}" stroke-width="5"/><path d="M${x - 40} 78 L${x - 210} 600 L${x + 210} 600 L${x + 40} 78Z" fill="url(#glow)" opacity=".28"/>${path(`M${x - 46} 82 q4 -36 46 -36 q42 0 46 36z`, '#d89a18')}<ellipse cx="${x}" cy="83" rx="42" ry="8" fill="#fff1c4"/>`).join('')}
+  ${[430, 1050].map((x) => `<path d="M${x} 0V52" stroke="${INK}" stroke-width="5"/><path d="M${x - 40} 78 L${x - 210} 600 L${x + 210} 600 L${x + 40} 78Z" fill="url(#glow)" opacity=".1"/>${path(`M${x - 46} 82 q4 -36 46 -36 q42 0 46 36z`, '#d89a18')}<ellipse cx="${x}" cy="83" rx="42" ry="8" fill="#fff1c4"/>`).join('')}
   </svg>`;
 }
 

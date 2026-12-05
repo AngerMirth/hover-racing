@@ -1,0 +1,143 @@
+import * as THREE from 'three';
+import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { INK, OUTLINE_PX } from './tokens.ts';
+
+/**
+ * The shared 3D look: stepped ("cel") lighting from a small gradient ramp, a hard-edged highlight and a thin cool rim, plus inked outlines.
+ * All toon materials share ONE shader program (the highlight and rim are uniforms), so the 20-car field costs no extra programs.
+ */
+let ramp: THREE.DataTexture | null = null;
+function gradient() {
+  if (ramp) return ramp;
+  const n = 32, data = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const d = ((i + 0.5) / n) * 2 - 1, v = d < 0.0 ? 0.5 : d < 0.45 ? 0.78 : 1.0; // shade / mid / lit
+    data.set([v * 255, v * 255, v * 255, 255], i * 4);
+  }
+  ramp = new THREE.DataTexture(data, n, 1, THREE.RGBAFormat); ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+  return ramp;
+}
+
+export interface ToonOptions extends THREE.MeshToonMaterialParameters {
+  /** strength of the hard highlight (0 = none; metal ~0.8, paint ~0.35) */
+  spec?: number;
+  /** highlight size: higher = smaller */
+  size?: number;
+  rim?: number;
+}
+
+export function toon({ spec = 0.3, size = 0.955, rim = 0.22, ...p }: ToonOptions = {}) {
+  const m = new THREE.MeshToonMaterial({ gradientMap: gradient(), ...p });
+  m.customProgramCacheKey = () => 'toon-v1';
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uSpec = { value: spec }; s.uniforms.uSize = { value: size }; s.uniforms.uRim = { value: rim };
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uSpec; uniform float uSize; uniform float uRim;')
+      .replace('#include <opaque_fragment>', `{
+        vec3 vd = normalize(vViewPosition);
+        outgoingLight += vec3(0.62, 0.86, 1.0) * step(0.74, 1.0 - saturate(dot(normal, vd))) * uRim;
+        #if NUM_DIR_LIGHTS > 0
+        vec3 hv = normalize(directionalLights[0].direction + vd);
+        outgoingLight += directionalLights[0].color * step(uSize, dot(normal, hv)) * uSpec * 0.45;
+        #endif
+      }
+      #include <opaque_fragment>`);
+  };
+  return m;
+}
+
+// ---- outlines: a back-face shell pushed outward by a constant number of screen pixels (reads as ink at any distance) ----
+export const outlineUniforms = { uRes: { value: new THREE.Vector2(1280, 720) }, uPx: { value: OUTLINE_PX }, uInk: { value: new THREE.Color(INK) } };
+export const outlineMaterial = new THREE.ShaderMaterial({
+  side: THREE.BackSide, uniforms: outlineUniforms,
+  vertexShader: `uniform vec2 uRes; uniform float uPx;
+    void main() {
+      vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      vec3 n = normalize(normalMatrix * normal);
+      vec2 dir = (projectionMatrix * vec4(n, 0.0)).xy; float l = length(dir); dir = l > 1e-4 ? dir / l : vec2(0.0);
+      float w = uPx * clamp(26.0 / max(clip.w, 0.1), 0.55, 1.8);
+      clip.xy += dir * (w * 2.0 / uRes) * clip.w;
+      gl_Position = clip;
+    }`,
+  fragmentShader: `uniform vec3 uInk; void main() { gl_FragColor = vec4(uInk, 1.0); }`,
+});
+/** Tell the outline shader the drawing-buffer size so its width stays constant in real pixels. Call after every renderer.setSize / setPixelRatio. */
+export function syncOutline(renderer: THREE.WebGLRenderer) {
+  const v = renderer.getDrawingBufferSize(new THREE.Vector2()); outlineUniforms.uRes.value.copy(v);
+  outlineUniforms.uPx.value = OUTLINE_PX * renderer.getPixelRatio();
+}
+
+/** One smoothed-normal hull for a whole set of meshes already expressed in a common space (so a box does not split into pieces at its corners). */
+export function outlineHull(geos: THREE.BufferGeometry[]) {
+  const flat = geos.map((g) => { const n = g.index ? g.toNonIndexed() : g.clone(); for (const k of Object.keys(n.attributes)) if (k !== 'position') n.deleteAttribute(k); return n; });
+  const merged = mergeGeometries(flat, false); flat.forEach((g) => g.dispose());
+  if (!merged) return null;
+  const smooth = toCreasedNormals(merged, Math.PI); merged.dispose();
+  const hull = new THREE.Mesh(smooth, outlineMaterial); hull.userData.outline = true; hull.frustumCulled = true; hull.renderOrder = -1;
+  return hull;
+}
+
+/**
+ * Bake every static mesh under `root` into one mesh per material (the animated parts are left alone), and optionally one inked hull.
+ * A detailed car goes from ~140 draw calls to ~35 and the outline costs one more.
+ */
+export function bake(root: THREE.Object3D, skip: Set<THREE.Object3D>, { outline = true } = {}) {
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), by = new Map<THREE.Material, THREE.BufferGeometry[]>(), hulls: THREE.BufferGeometry[] = [], old: THREE.Mesh[] = [];
+  const visit = (o: THREE.Object3D) => {
+    if (skip.has(o)) return;
+    if (o instanceof THREE.Mesh) {
+      old.push(o);
+      const m = o.material as THREE.Material, g = o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+      if (!g.getAttribute('normal')) g.computeVertexNormals();
+      if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
+      const flat = g.index ? g.toNonIndexed() : g; if (flat !== g) g.dispose();
+      (by.get(m) ?? by.set(m, []).get(m)!).push(flat);
+      o.geometry.computeBoundingSphere();
+      if (outline && !o.userData.noOutline && !(m as THREE.Material).transparent && !(m as THREE.MeshBasicMaterial).isMeshBasicMaterial && (o.geometry.boundingSphere?.radius ?? 0) > 0.2) hulls.push(flat);
+    }
+    for (const c of [...o.children]) visit(c);
+  };
+  visit(root);
+  const outlineSrc = hulls.map((g) => g.clone());
+  for (const o of old) { o.parent?.remove(o); o.geometry.dispose(); }
+  for (const [m, list] of by) {
+    const merged = mergeGeometries(list, false); list.forEach((g) => g.dispose()); if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, m); mesh.castShadow = !(m as THREE.Material).transparent; mesh.receiveShadow = true; if ((m as THREE.Material).transparent) mesh.renderOrder = 2; root.add(mesh);
+  }
+  const hull = outline && outlineSrc.length ? outlineHull(outlineSrc) : null;
+  outlineSrc.forEach((g) => g.dispose());
+  if (hull) root.add(hull);
+  return hull;
+}
+
+/**
+ * A genuinely cheaper distant stand-in, built from the same parts BEFORE they are baked: small details (rings, blades, bolts, hoses) are left out,
+ * everything else merges into one mesh per material. At 60 m+ the car is a few dozen pixels, so nothing visible is lost; triangles drop by about 80%.
+ */
+export function lowDetail(root: THREE.Object3D, minRadius = 0.3) {
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), by = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const m = o.material as THREE.Material;
+    if (m.blending === THREE.AdditiveBlending) return;
+    o.geometry.computeBoundingSphere(); if ((o.geometry.boundingSphere?.radius ?? 0) < minRadius) return;
+    const g = o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
+    const flat = g.index ? g.toNonIndexed() : g; if (flat !== g) g.dispose();
+    (by.get(m) ?? by.set(m, []).get(m)!).push(flat);
+  });
+  const group = new THREE.Group(), mats: THREE.Material[] = [], geos: THREE.BufferGeometry[] = [];
+  for (const [m, list] of by) {
+    const src = m as THREE.MeshToonMaterial, merged = mergeGeometries(list, false); list.forEach((g) => g.dispose()); if (!merged) continue;
+    const cheap = src.transparent ? new THREE.MeshBasicMaterial({ color: '#16385a' })
+      : (src as unknown as THREE.MeshBasicMaterial).isMeshBasicMaterial ? new THREE.MeshBasicMaterial({ color: src.color, toneMapped: false })
+      : toon({ color: src.color, map: src.map ?? null, side: THREE.DoubleSide, spec: 0.15, rim: 0.1 });
+    group.add(new THREE.Mesh(merged, cheap)); mats.push(cheap); geos.push(merged);
+  }
+  return { group, dispose() { geos.forEach((g) => g.dispose()); mats.forEach((x) => x.dispose()); } };
+}
