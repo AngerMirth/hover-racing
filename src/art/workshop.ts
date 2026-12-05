@@ -1,6 +1,6 @@
 import { INK } from './tokens.ts';
 import { blink, flyby, glance, headRoll, lampSway, motes, sun } from './life.ts';
-import { MOODS, type Mood, mechanicSvg } from './mechanic.ts';
+import { type Mood, mechanicSvg } from './mechanic.ts';
 
 const rect = (x: number, y: number, w: number, h: number, f: string, sw = 4, rx = 2) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${f}" stroke="${INK}" stroke-width="${sw}"/>`;
 const path = (d: string, f: string, sw = 4) => `<path d="${d}" fill="${f}" stroke="${INK}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>`;
@@ -67,21 +67,12 @@ function foreground(mood: Mood) {
 export function workshopArt(host: HTMLElement) {
   const carSlot = host.querySelector<HTMLElement>('#shopcar')!;
   let mood: Mood = 'focused';
-  const back = document.createElement('div'), front = document.createElement('div'), speech = document.createElement('p');
-  back.innerHTML = backdrop(); front.innerHTML = foreground(mood); front.style.pointerEvents = 'none';
+  const back = document.createElement('div'), front = document.createElement('div');
+  back.className = front.className = 'layer'; back.innerHTML = backdrop(); front.innerHTML = foreground(mood); front.style.pointerEvents = 'none';
   host.insertBefore(back, carSlot); host.append(front);
-  speech.className = 'note'; speech.setAttribute('aria-live', 'polite');
-  const bar = document.getElementById('moods')!;
-  const say = () => (speech.textContent = `Head mechanic: “${MOODS[mood].line}”`);
-  bar.append('Head mechanic:');
-  for (const m of Object.keys(MOODS) as Mood[]) {
-    const b = document.createElement('button'); b.textContent = MOODS[m].label; b.setAttribute('aria-pressed', String(m === mood));
-    b.onclick = () => { mood = m; front.innerHTML = foreground(mood); rig = null; bar.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); say(); };
-    bar.append(b);
-  }
-  bar.after(speech); say();
+
   // third layer above the car and the mechanic: dust motes drifting in the sunbeam
-  const dust = document.createElement('div'); dust.style.pointerEvents = 'none';
+  const dust = document.createElement('div'); dust.className = 'layer'; dust.style.pointerEvents = 'none';
   const MOTES = 30, DX = 140, DY = 500, DW = 780, DH = 360;
   dust.innerHTML = `<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">${seq(MOTES, () => '<circle r="2" fill="#fff2c4" opacity="0"/>')}</svg>`; host.append(dust);
   const q = <T extends Element>(root: ParentNode, s: string) => [...root.querySelectorAll<T>(s)];
@@ -103,6 +94,8 @@ export function workshopArt(host: HTMLElement) {
       const s = sun(t); patch.style.opacity = Math.min(1, Math.max(0, (s - 0.6) / 0.4)).toFixed(3);
       motes(t, MOTES, DW, DH).forEach((m, i) => { const d = dots[i]; d.setAttribute('cx', (DX + m.x).toFixed(1)); d.setAttribute('cy', (DY + m.y).toFixed(1)); d.setAttribute('r', m.r.toFixed(1)); d.setAttribute('opacity', (m.a * s * 0.85).toFixed(3)); });
     },
+    /** The mechanic's expression (focused, pleased, unimpressed); the face is redrawn and the animation rig rebinds. */
+    setMood(m: Mood) { if (m === mood) return; mood = m; front.innerHTML = foreground(mood); rig = null; },
     /** 0.72..1: strength of the sun this moment, so the 3D key light can follow the painted sunbeam. */
     sun,
   };

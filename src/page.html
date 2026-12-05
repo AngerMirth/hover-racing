@@ -15,7 +15,6 @@ button { padding:7px 13px; cursor:pointer; } button:hover { border-color:var(--a
 :focus-visible { outline:2px solid var(--cool); outline-offset:2px; }
 nav button[aria-selected=true], #presets button[aria-pressed=true], #moods button[aria-pressed=true], .primary { background:var(--accent); border-color:var(--accent); color:#17110a; }
 #savestate { color:var(--dim); font-size:13px; }
-#hangar { display:grid; grid-template-columns:minmax(0,1fr) 330px; gap:16px; }
 #viewport { position:relative; height:min(66vh,640px); min-height:340px; background:radial-gradient(120% 90% at 50% 15%,#34405a 0%,#171c27 55%,#0d1016 100%); border:1px solid var(--line); overflow:hidden; }
 canvas { display:block; width:100%; height:100%; touch-action:none; }
 #angles { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
@@ -56,14 +55,47 @@ dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-tran
 #banner { position:absolute; top:24%; left:0; right:0; text-align:center; font:italic 700 46px var(--display); text-shadow:0 3px 10px #000; pointer-events:none; }
 #results { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); background:rgba(16,20,27,.94); border:1px solid var(--line); padding:20px 26px; width:min(360px,86vw); box-sizing:border-box; } #results strong { font:italic 700 26px var(--display); }
 @media (max-width:700px) { .bl { display:none; } .tr { top:76px; } .tr button { padding:5px 8px; font-size:12px; } }
-@media (max-width:900px) { #hangar { grid-template-columns:minmax(0,1fr); } #viewport { height:62vw; min-height:260px; } }
+
+/* ---- UI kit: chunky inked comic panels on the dark base (scoped to the page chrome so the race HUD keeps its own look) ---- */
+body { background-color:#171527; background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.03) 0 14px,transparent 14px 28px); }
+.wrap { max-width:1680px; }
+.wrap header { gap:10px 20px; padding:10px 16px; background:#2a3354; border:3px solid var(--ink); border-radius:12px; box-shadow:5px 5px 0 var(--ink), inset 0 0 0 2px #46558a; margin-bottom:22px; }
+.wrap h1 { font-size:28px; color:var(--paper); text-shadow:3px 3px 0 var(--ink); } .wrap h1 em { color:var(--sun); }
+.wrap button { font:700 14px var(--display); letter-spacing:.04em; color:var(--ink); background:var(--paper); border:3px solid var(--ink); border-radius:8px; padding:6px 13px; box-shadow:3px 3px 0 var(--ink); transition:transform .08s,box-shadow .08s,background .1s; }
+.wrap button:hover { background:#fff; border-color:var(--ink); transform:translate(-1px,-1px); box-shadow:4px 4px 0 var(--ink); }
+.wrap button:active { transform:translate(3px,3px); box-shadow:0 0 0 var(--ink); }
+.wrap nav button { text-transform:uppercase; }
+.wrap nav button[aria-selected=true], .wrap .tabs button[aria-selected=true], .wrap button[aria-pressed=true], .wrap .primary { background:var(--sun); color:var(--ink); border-color:var(--ink); }
+.wrap #savestate { color:#c9d2f5; }
+.panel { background:#2a3354; border:3px solid var(--ink); border-radius:12px; box-shadow:6px 6px 0 var(--ink), inset 0 0 0 2px #46558a; padding:16px; min-width:0; }
+.panel h2 { display:inline-block; margin:-30px 0 12px -24px; padding:4px 16px; background:var(--sun); color:var(--ink); border:3px solid var(--ink); box-shadow:3px 3px 0 var(--ink); transform:rotate(-1.5deg); font:italic 700 16px var(--display); letter-spacing:.06em; }
+#workshop { display:grid; grid-template-columns:minmax(0,1fr) 400px; gap:28px; align-items:start; padding-top:6px; }
+#workshop[hidden] { display:none; }
+.stagecol { display:grid; gap:20px; min-width:0; }
+.side { display:grid; gap:34px; min-width:0; }
+#shop { border:4px solid var(--ink); border-radius:12px; box-shadow:6px 6px 0 var(--ink); }
+#shop.inspect { background:radial-gradient(120% 90% at 50% 15%,#46558a 0%,#232a45 55%,#14121f 100%); }
+#shop .layer { transition:opacity .45s; } #shop.inspect .layer { opacity:0; }
+#toolbar { display:flex; flex-wrap:wrap; gap:12px 26px; align-items:center; padding:12px 16px; }
+.grp { display:flex; flex-wrap:wrap; gap:8px 10px; align-items:center; }
+.lab { font:700 12px var(--display); text-transform:uppercase; letter-spacing:.1em; color:#b9c4ee; } .lab b { color:var(--sun); margin-left:6px; }
+.chips { display:flex; flex-wrap:wrap; gap:8px; } .chips button, .tabs button { font-size:13px; padding:5px 11px; }
+.hint { margin:0; flex-basis:100%; color:#c9d2f5; font-size:13.5px; } .hint kbd { background:var(--paper); color:var(--ink); border:2px solid var(--ink); border-radius:5px; border-bottom-width:4px; } .hint kbd.on { background:var(--sun); }
+.tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+.pane[hidden] { display:none; } .pane { display:grid; gap:14px; }
+.field { display:grid; gap:6px; }
+.cards { display:grid; gap:10px; } .cards .card { display:grid; gap:2px; text-align:left; width:100%; padding:9px 12px; text-transform:none; } .cards .card b { font:700 16px var(--display); } .cards .card span { font:500 13px var(--body); letter-spacing:0; opacity:.8; }
+.swatches { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; } .swatch { display:grid; gap:5px; padding:6px; text-transform:none; } .swatch .bars { display:flex; height:30px; border:2px solid var(--ink); border-radius:4px; overflow:hidden; } .swatch .bars i { flex:1; } .swatch .nm { font:700 12px var(--display); letter-spacing:.02em; text-align:center; }
+.panel dl { margin:0; } .panel dt { color:var(--teal); } .panel dd { color:var(--paper); }
+#shop > #bubble { position:absolute; inset:auto; left:48%; top:4%; width:max-content; height:auto; max-width:27%; z-index:3; pointer-events:none; background:var(--paper); color:var(--ink); border:3px solid var(--ink); border-radius:14px; padding:8px 13px; font:600 15px/1.3 var(--body); box-shadow:4px 4px 0 var(--ink); opacity:0; transform:translateY(8px) scale(.96); transition:opacity .25s,transform .25s; }
+#shop > #bubble.show { opacity:1; transform:none; } #bubble::after { content:''; position:absolute; right:22px; bottom:-17px; border:9px solid transparent; border-top:11px solid var(--ink); border-bottom:0; }
+@media (max-width:1100px) { #workshop { grid-template-columns:minmax(0,1fr); } .side { gap:34px; } #bubble { font-size:13px; } }
 </style>
 <div class="wrap">
 <header>
   <h1>Hover <em>Racing</em></h1>
   <nav role="tablist">
-    <button id="tab-hangar" role="tab">Car look test</button>
-    <button id="tab-workshop" role="tab">Workshop look test</button>
+    <button id="tab-workshop" role="tab">Workshop</button>
     <button id="tab-track" role="tab">Test track</button>
     <button id="tab-saves" role="tab">Saves and controls</button>
   </nav>
@@ -74,35 +106,25 @@ dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-tran
   <button id="full">Fullscreen</button>
 </header>
 <p id="loading" class="note">Building the car&hellip;</p>
-<section id="hangar">
-  <div>
-    <div id="viewport"></div>
-    <div id="angles"></div>
-    <div id="keys">
-      <span><kbd data-key="forward">W</kbd> <kbd data-key="reverse">S</kbd> thrust</span>
-      <span><kbd data-key="left">A</kbd> <kbd data-key="right">D</kbd> steer</span>
-      <span><kbd data-key="ride">Space</kbd> ride height: <span id="ride"></span></span>
-      <span>Arrow keys also work. Drag to turn, scroll to zoom.</span>
+<section id="workshop">
+  <div class="stagecol">
+    <div id="shop"><div id="shopcar"></div><div id="bubble" role="status" aria-live="polite"></div></div>
+    <div id="toolbar" class="panel">
+      <div class="grp"><span class="lab">View</span><div id="angles" class="chips"></div><button id="inspect" aria-pressed="false">Inspect</button></div>
+      <div class="grp" id="ridegrp" hidden><span class="lab">Ride height <b id="ride"></b></span><div id="rides" class="chips"></div></div>
+      <button id="damage" role="switch" aria-pressed="false">Show damage</button>
+      <p id="hint" class="hint"></p>
     </div>
   </div>
-  <aside>
-    <h2>Example cars</h2><div id="presets"></div>
-    <h2>Swap parts</h2><div id="parts"></div>
-    <h2>Aero</h2><div id="aero"></div>
-    <h2>Condition</h2><label><input type="checkbox" id="damage">Show damage (lost emitter and panel)</label>
-    <h2>What this build means</h2><dl id="facts"></dl>
-  </aside>
-</section>
-<section id="workshop" hidden>
-  <div id="shop"><div id="shopcar"></div></div>
-  <div id="moods"></div>
-  <p class="note">Your current car from the look test stands here on its service cradles.</p>
-  <span id="stand" hidden></span>
+  <div class="side">
+    <aside id="garage" class="panel"></aside>
+    <section id="report" class="panel"><h2>Build report</h2><dl id="facts"></dl></section>
+  </div>
 </section>
 <section id="track" hidden>
   <h2>Circuit</h2>
   <p class="row"><label>Venue <select id="circuit"><option value="0">Kestrel Ridge: the first proper circuit, 3.7 km, three laps</option><option value="1">Proving Loop: the short test circuit, 2 km, four laps</option></select></label></p>
-  <p class="note">A sprint of about three minutes on a grid of 20 in the car you last had in the look test, starting 12th. Rivals race each other and you: they give way, defend, and dive on you depending on their approach, personality and how they feel about you (those feelings are placeholders until the relationship system exists). Ramps and broken ground vary by circuit. Saving is off until you leave the track.</p>
+  <p class="note">A sprint of about three minutes on a grid of 20 in your workshop build, starting 12th. Rivals race each other and you: they give way, defend, and dive on you depending on their approach, personality and how they feel about you (those feelings are placeholders until the relationship system exists). Ramps and broken ground vary by circuit. Saving is off until you leave the track.</p>
   <p id="carline"></p>
   <div class="row"><button id="go-you" class="primary">Drive it yourself</button><button id="go-ai">Watch the AI drive</button></div>
   <p class="note"><kbd>W</kbd> thrust, <kbd>S</kbd> brake then reverse, <kbd>A</kbd> <kbd>D</kbd> steer, <kbd>Space</kbd> ride height, <kbd>P</kbd> pause. Use the mouse to hand over to the AI at any moment.</p>

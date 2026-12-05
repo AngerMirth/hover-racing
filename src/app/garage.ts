@@ -1,0 +1,87 @@
+import type { CarBuild } from '../core/types.ts';
+import { CHASSIS, CONTROLS, ENGINES, LIVERIES, MOUNTS, PRESETS, clone } from '../core/build.ts';
+
+/**
+ * The workshop's parts bench: the same choices the old car look test offered, as a tabbed garage panel (cars, body, power, aero, paint).
+ * It only edits the build it is given; the caller saves, rebuilds the 3D car and lets the mechanic comment.
+ */
+export interface GarageHooks {
+  build(): CarBuild;
+  replace(b: CarBuild, label: string): void;
+  changed(label: string, kind: 'preset' | 'chassis' | 'mount' | 'engine' | 'emitters' | 'control' | 'finish' | 'livery' | 'aero'): void;
+}
+type Kind = Parameters<GarageHooks['changed']>[1];
+interface Field { id: string; label: string; kind: Kind; opts: [string, string][]; get(b: CarBuild): string; set(b: CarBuild, v: string): void }
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+
+export function buildGarage(root: HTMLElement, h: GarageHooks) {
+  const engineOpts = Object.entries(ENGINES).map(([k, v]) => [k, v.name] as [string, string]);
+  const FIELDS: Record<'body' | 'power', Field[]> = {
+    body: [
+      { id: 'finish', label: 'Finish', kind: 'finish', opts: [['feeder', 'Feeder league'], ['league1', 'League One']], get: (b) => b.finish, set: (b, v) => (b.finish = v as CarBuild['finish']) },
+      { id: 'chassis', label: 'Chassis', kind: 'chassis', opts: Object.entries(CHASSIS), get: (b) => b.chassis, set: (b, v) => (b.chassis = v as CarBuild['chassis']) },
+      { id: 'mount', label: 'Engine mount', kind: 'mount', opts: Object.entries(MOUNTS), get: (b) => b.mount, set: (b, v) => (b.mount = v as CarBuild['mount']) },
+      { id: 'ctrl', label: 'Control surfaces', kind: 'control', opts: Object.entries(CONTROLS), get: (b) => b.control, set: (b, v) => (b.control = v as CarBuild['control']) },
+    ],
+    power: [
+      // In the car's own frame +x is its left, so engine 0 is the left engine in side-by-side mounts.
+      { id: 'eng0', label: 'Left engine', kind: 'engine', opts: engineOpts, get: (b) => b.engines[0], set: (b, v) => (b.engines[0] = v as CarBuild['engines'][0]) },
+      { id: 'eng1', label: 'Right engine', kind: 'engine', opts: engineOpts, get: (b) => b.engines[1], set: (b, v) => (b.engines[1] = v as CarBuild['engines'][1]) },
+      { id: 'emit', label: 'Emitters', kind: 'emitters', opts: [4, 5, 6, 7, 8].map((n) => [String(n), `${n} emitters`]), get: (b) => String(b.emitters), set: (b, v) => (b.emitters = Number(v) as CarBuild['emitters']) },
+    ],
+  };
+  const AERO = [['frontWing', 'Front wing'], ['canards', 'Canards'], ['fenders', 'Fenders'], ['rearWing', 'Rear wing'], ['winglets', 'Winglets'], ['diffuser', 'Diffuser']] as const;
+  const TABS = [['cars', 'Cars'], ['body', 'Body'], ['power', 'Power'], ['aero', 'Aero'], ['paint', 'Paint']] as const;
+
+  root.textContent = '';
+  const tabs = el('div', 'tabs'), panes = el('div', 'panes'); tabs.setAttribute('role', 'tablist');
+  const paneOf: Record<string, HTMLElement> = {}, tabOf: Record<string, HTMLButtonElement> = {}, syncs: (() => void)[] = [];
+  for (const [id, name] of TABS) {
+    const t = el('button', '', name); t.setAttribute('role', 'tab'); tabOf[id] = t; tabs.append(t);
+    const p = el('div', 'pane'); paneOf[id] = p; panes.append(p);
+    t.onclick = () => select(id);
+  }
+  function select(id: string) { for (const [k] of TABS) { paneOf[k].hidden = k !== id; tabOf[k].setAttribute('aria-selected', String(k === id)); } }
+
+  // ---- cars (example builds)
+  const cards = el('div', 'cards'); paneOf.cars.append(el('p', 'hint', 'Start from an example car, then change anything.'), cards);
+  for (const p of PRESETS) {
+    const b = el('button', 'card'), n = el('b', '', p.name), s = el('span', '', p.note); b.dataset.id = p.id; b.append(n, s);
+    b.onclick = () => h.replace(clone(p.build), p.name); cards.append(b);
+  }
+  syncs.push(() => cards.querySelectorAll<HTMLButtonElement>('button').forEach((x) => x.setAttribute('aria-pressed', String(JSON.stringify(PRESETS.find((p) => p.id === x.dataset.id)!.build) === JSON.stringify(h.build())))));
+
+  // ---- option rows
+  for (const tab of ['body', 'power'] as const) for (const f of FIELDS[tab]) {
+    const row = el('div', 'field'), lab = el('span', 'lab', f.label), chips = el('div', 'chips'); row.append(lab, chips); paneOf[tab].append(row);
+    const buttons = f.opts.map(([v, name]) => { const b = el('button', '', name); b.onclick = () => { f.set(h.build(), v); h.changed(name, f.kind); }; chips.append(b); return [v, b] as const; });
+    syncs.push(() => {
+      const cur = f.get(h.build()); for (const [v, b] of buttons) b.setAttribute('aria-pressed', String(v === cur));
+      if (f.id === 'eng0') lab.textContent = h.build().mount === 'stacked' ? 'Lower engine' : 'Left engine';
+      if (f.id === 'eng1') lab.textContent = h.build().mount === 'stacked' ? 'Upper engine' : 'Right engine';
+    });
+  }
+
+  // ---- aero
+  paneOf.aero.append(el('p', 'hint', 'Each piece is optional. Fit what the car needs.'));
+  const aero = el('div', 'chips'); paneOf.aero.append(aero);
+  for (const [k, name] of AERO) {
+    const b = el('button', '', name); b.setAttribute('role', 'switch');
+    b.onclick = () => { const a = h.build().aero; a[k] = !a[k]; h.changed(`${name} ${a[k] ? 'fitted' : 'removed'}`, 'aero'); }; aero.append(b);
+    syncs.push(() => b.setAttribute('aria-pressed', String(h.build().aero[k])));
+  }
+
+  // ---- paint
+  paneOf.paint.append(el('p', 'hint', 'Livery'));
+  const sw = el('div', 'swatches'); paneOf.paint.append(sw);
+  for (const [id, L] of Object.entries(LIVERIES)) {
+    const b = el('button', 'swatch'), bars = el('span', 'bars');
+    for (const c of [L.base, L.second, L.accent]) { const i = el('i'); i.style.background = c; bars.append(i); }
+    b.append(bars, el('span', 'nm', L.name)); b.onclick = () => { h.build().livery = id; h.changed(L.name, 'livery'); }; sw.append(b);
+    syncs.push(() => b.setAttribute('aria-pressed', String(h.build().livery === id)));
+  }
+
+  root.append(tabs, panes); select('cars');
+  return { sync() { for (const f of syncs) f(); }, select };
+}

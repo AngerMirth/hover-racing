@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { CarBuild, SaveGame } from '../core/types.ts';
 import { CHASSIS, CONTROLS, ENGINES, LIVERIES, MOUNTS, PANELS, PRESETS, clone, newSave, nextRide, parseSave } from '../core/build.ts';
 import { buildCar, type CarModel } from '../art/car.ts';
+import { toon } from '../art/toon.ts';
+import { buildGarage } from './garage.ts';
 import { createStage } from '../art/stage.ts';
 import { LIGHT, applyTokens } from '../art/tokens.ts';
 import { syncOutline } from '../art/toon.ts';
@@ -17,84 +19,91 @@ import { readCloud, readLocal, write } from './store.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 let save: SaveGame = readLocal() ?? newSave();
-let dirty = false, paused = false, damaged = false, view: 'hangar' | 'workshop' | 'track' | 'saves' = 'hangar';
+let dirty = false, paused = false, damaged = false, inspect = false, view: 'workshop' | 'track' | 'saves' = 'workshop';
 const build = () => save.career.team.entries[0].build;
 
 async function start() {
   await Promise.race([Promise.all([document.fonts.load("italic 700 40px 'Chakra Petch'"), document.fonts.load("700 40px 'Chakra Petch'")]), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
   applyTokens(); const stage = createStage(), { renderer, scene, camera } = stage; (window as unknown as { __hover: unknown }).__hover = { renderer, scene };
   const shop = workshopArt($('shop'));
-  let car: CarModel | null = null, t = 0, yaw = 0.72, pitch = 0.27, dist = 9.4, spin = true;
+  let car: CarModel | null = null, t = 0, yaw = 0.72, pitch = 0.27, dist = 9.4, spin = true, carYaw = 0.8;
   const rebuild = () => { car?.dispose(); if (car) scene.remove(car.group); car = buildCar(build(), damaged); scene.add(car.group); car.update(t, 1, drive()); };
   let race: ReturnType<typeof startRace> | null = null;
   const input = createInput({ ride: () => { if (race) return race.cycleRide(nextRide); save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused });
-  const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: view === 'workshop' });
+  const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: !inspect });
 
   function setPause(v: boolean) { paused = v; race?.pause(v); $('quit').hidden = !race; $('pause').hidden = !v; input.clear(); document.body.classList.toggle('paused', v); if (v) $('resume').focus(); else (document.activeElement as HTMLElement | null)?.blur(); }
   function markDirty() { dirty = true; $('savestate').textContent = 'Unsaved changes'; }
   function hud() {
     const b = build(), p = PANELS[b.mount];
-    $('ride').textContent = save.settings.rideHeight;
+    $('ride').textContent = save.settings.rideHeight === 'medium' ? 'mid' : save.settings.rideHeight; document.querySelectorAll<HTMLButtonElement>('#rides button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.r === save.settings.rideHeight)));
     $('facts').innerHTML = '';
     for (const [k, v] of [['Side protection', p.text], ['Cooling', `${ENGINES[b.engines[0]].teuPerEngine + ENGINES[b.engines[1]].teuPerEngine} Thermal Exchanger Units fitted`], ['Lift', `${b.emitters} matched emitters`]]) {
       const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v; $('facts').append(dt, dd);
     }
   }
 
-  // ---- parts bench
-  const selects: [string, string, [string, string][], (b: CarBuild) => string, (b: CarBuild, v: string) => void][] = [
-    ['finish', 'Finish', [['feeder', 'Feeder league'], ['league1', 'League One']], (b) => b.finish, (b, v) => (b.finish = v as CarBuild['finish'])],
-    ['chassis', 'Chassis', Object.entries(CHASSIS), (b) => b.chassis, (b, v) => (b.chassis = v as CarBuild['chassis'])],
-    ['mount', 'Engine mount', Object.entries(MOUNTS), (b) => b.mount, (b, v) => (b.mount = v as CarBuild['mount'])],
-    ['eng0', 'Left engine', Object.entries(ENGINES).map(([k, v]) => [k, v.name]), (b) => b.engines[0], (b, v) => (b.engines[0] = v as CarBuild['engines'][0])],
-    ['eng1', 'Right engine', Object.entries(ENGINES).map(([k, v]) => [k, v.name]), (b) => b.engines[1], (b, v) => (b.engines[1] = v as CarBuild['engines'][1])],
-    ['emit', 'Emitters', [4, 5, 6, 7, 8].map((n) => [String(n), `${n} emitters`]), (b) => String(b.emitters), (b, v) => (b.emitters = Number(v) as CarBuild['emitters'])],
-    ['ctrl', 'Control surfaces', Object.entries(CONTROLS), (b) => b.control, (b, v) => (b.control = v as CarBuild['control'])],
-    ['livery', 'Livery', Object.entries(LIVERIES).map(([k, v]) => [k, v.name]), (b) => b.livery, (b, v) => (b.livery = v)],
-  ];
-  const syncs: (() => void)[] = [];
-  for (const [id, label, opts, get, set] of selects) {
-    const l = document.createElement('label'), s = document.createElement('select'); l.textContent = label; s.id = id;
-    for (const [v, n] of opts) s.add(new Option(n, v));
-    // In the car's own frame +x is its left, so engine 0 is the left engine in side-by-side mounts.
-    s.onchange = () => { set(build(), s.value); markDirty(); rebuild(); hud(); presetMarks(); };
-    l.append(s); $('parts').append(l); syncs.push(() => { s.value = get(build()); if (id === 'eng0') l.firstChild!.textContent = build().mount === 'stacked' ? 'Lower engine' : 'Left engine'; if (id === 'eng1') $(id).parentElement!.firstChild!.textContent = build().mount === 'stacked' ? 'Upper engine' : 'Right engine'; });
-  }
-  for (const [k, name] of [['frontWing', 'Front wing'], ['canards', 'Canards'], ['fenders', 'Fenders'], ['rearWing', 'Rear wing'], ['winglets', 'Winglets'], ['diffuser', 'Diffuser']] as const) {
-    const l = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.id = k;
-    c.onchange = () => { build().aero[k] = c.checked; markDirty(); rebuild(); presetMarks(); };
-    l.append(c, name); $('aero').append(l); syncs.push(() => (c.checked = build().aero[k]));
-  }
-  const presetMarks = () => document.querySelectorAll<HTMLButtonElement>('#presets button').forEach((x) => x.setAttribute('aria-pressed', String(JSON.stringify(PRESETS.find((p) => p.id === x.dataset.id)!.build) === JSON.stringify(build()))));
-  const refresh = () => { for (const f of syncs) f(); hud(); presetMarks(); rebuild(); };
-  for (const p of PRESETS) {
-    const b = document.createElement('button'); b.dataset.id = p.id; b.innerHTML = `<b></b><span></span>`; b.querySelector('b')!.textContent = p.name; b.querySelector('span')!.textContent = p.note;
-    b.onclick = () => { save.career.team.entries[0].build = clone(p.build); markDirty(); refresh(); }; $('presets').append(b);
-  }
-  $<HTMLInputElement>('damage').onchange = (e) => { damaged = (e.target as HTMLInputElement).checked; rebuild(); };
+  // ---- workshop: garage panel, mechanic, inspect mode
+  const bubble = $('bubble'); let bubbleTimer = 0;
+  const say = (text: string, mood: 'focused' | 'pleased' | 'unimpressed' = 'focused') => {
+    shop.setMood(mood); bubble.textContent = text; bubble.classList.add('show'); clearTimeout(bubbleTimer); bubbleTimer = window.setTimeout(() => { bubble.classList.remove('show'); shop.setMood('focused'); }, 6500);
+  };
+  const LINES: Record<string, (n: string) => string> = {
+    preset: (n) => `${n}. Right, I know this one. Hold still while I swap the bits.`,
+    chassis: (n) => `${n}? Fine. I'll have to re-hang the whole car.`,
+    mount: (n) => `${n} engines. That moves the weight, so mind the handling.`,
+    engine: (n) => `${n} it is. Check the cooling units are all still seated.`,
+    emitters: (n) => `${n}, matched left to right. Lift has to be even or she'll tilt.`,
+    control: (n) => `${n}. Make sure they swing clean before you trust them.`,
+    finish: (n) => `${n} finish. Same car underneath, different promise on the door.`,
+    livery: (n) => `${n}? Suits her. Don't let anyone scrape it.`,
+    aero: (n) => `${n}. Everything on a wing costs you somewhere else.`,
+  };
+  const garage = buildGarage($('garage'), {
+    build,
+    replace(b, label) { save.career.team.entries[0].build = b; markDirty(); refresh(); say(LINES.preset(label), 'pleased'); },
+    changed(label, kind) { markDirty(); refresh(); say(LINES[kind](label), kind === 'livery' ? 'pleased' : 'focused'); },
+  });
+  const refresh = () => { garage.sync(); hud(); rebuild(); };
+  const damage = $<HTMLButtonElement>('damage');
+  damage.onclick = () => { damaged = !damaged; damage.setAttribute('aria-pressed', String(damaged)); rebuild(); damage.blur(); say(damaged ? 'Ouch. A lost emitter and a torn panel. I can fix that, but not by staring at it.' : 'Good as new. Try not to put it in a wall.', damaged ? 'unimpressed' : 'pleased'); };
 
-  // ---- camera
-  const host = $('viewport'), el = renderer.domElement;
+  // ---- camera: the workshop pose (drag to turn the car on its cradles) or the free Inspect camera (drag to orbit, wheel to zoom, car hovers)
+  const el = renderer.domElement;
   let drag: { x: number; y: number } | null = null;
-  el.addEventListener('pointerdown', (e) => { if (view !== 'hangar' || paused) return; drag = { x: e.clientX, y: e.clientY }; spin = false; el.setPointerCapture(e.pointerId); });
-  el.addEventListener('pointermove', (e) => { if (!drag || paused) return; yaw -= (e.clientX - drag.x) * 0.008; pitch = Math.min(1.45, Math.max(-0.02, pitch + (e.clientY - drag.y) * 0.006)); drag = { x: e.clientX, y: e.clientY }; });
+  el.addEventListener('pointerdown', (e) => { if (view !== 'workshop' || paused) return; drag = { x: e.clientX, y: e.clientY }; spin = false; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointermove', (e) => {
+    if (!drag || paused) return;
+    if (inspect) { yaw -= (e.clientX - drag.x) * 0.008; pitch = Math.min(1.45, Math.max(-0.02, pitch + (e.clientY - drag.y) * 0.006)); } else carYaw += (e.clientX - drag.x) * 0.01;
+    drag = { x: e.clientX, y: e.clientY };
+  });
   el.addEventListener('pointerup', () => (drag = null)); el.addEventListener('pointercancel', () => (drag = null));
-  el.addEventListener('wheel', (e) => { if (view !== 'hangar' || paused) return; e.preventDefault(); dist = Math.min(18, Math.max(6, dist + e.deltaY * 0.008)); }, { passive: false });
-  for (const [name, y, p] of [['Front quarter', 0.72, 0.27], ['Side', Math.PI / 2, 0.08], ['Rear quarter', 2.5, 0.3], ['Top', Math.PI / 2, 1.45]] as const) {
-    const b = document.createElement('button'); b.textContent = name; b.onclick = () => { yaw = y; pitch = p; spin = false; }; $('angles').append(b);
+  el.addEventListener('wheel', (e) => { if (view !== 'workshop' || paused || !inspect) return; e.preventDefault(); dist = Math.min(18, Math.max(6, dist + e.deltaY * 0.008)); }, { passive: false });
+  const angleSets = {
+    shop: [['Front quarter', 0.8], ['Side', 1.5], ['Rear quarter', 2.5], ['Front', 0.05]] as [string, number][],
+    free: [['Front quarter', 0.72, 0.27], ['Side', Math.PI / 2, 0.08], ['Rear quarter', 2.5, 0.3], ['Top', Math.PI / 2, 1.45]] as [string, number, number][],
+  };
+  const angles = $('angles'), rides = $('rides');
+  function modeUi() {
+    angles.textContent = '';
+    for (const a of inspect ? angleSets.free : angleSets.shop) { const b = document.createElement('button'); b.textContent = a[0]; b.onclick = () => { if (inspect) { yaw = a[1]; pitch = (a as [string, number, number])[2]; spin = false; } else carYaw = a[1]; b.blur(); }; angles.append(b); }
+    if (inspect) { const b = document.createElement('button'); b.textContent = 'Turntable'; b.onclick = () => { spin = !spin; b.blur(); }; angles.append(b); }
+    $('ridegrp').hidden = !inspect; $('shop').classList.toggle('inspect', inspect); $('inspect').setAttribute('aria-pressed', String(inspect));
+    $('hint').innerHTML = inspect ? 'Drag to orbit, scroll to zoom. <kbd data-key="forward">W</kbd> <kbd data-key="reverse">S</kbd> thrust, <kbd data-key="left">A</kbd> <kbd data-key="right">D</kbd> steer, <kbd data-key="ride">Space</kbd> ride height.' : 'Drag the car to turn it on its cradles. Inspect gives you a free camera and lets it hover.';
+    stage.hangar.visible = inspect; stage.catcher.visible = !inspect; stands.visible = !inspect; resize();
   }
-  const turn = document.createElement('button'); turn.textContent = 'Turntable'; turn.onclick = () => (spin = !spin); $('angles').append(turn);
+  $('inspect').onclick = () => { inspect = !inspect; if (inspect) { spin = true; } modeUi(); $('inspect').blur(); };
+  for (const r of ['low', 'medium', 'high'] as const) { const b = document.createElement('button'); b.dataset.r = r; b.textContent = r === 'medium' ? 'Mid' : r[0].toUpperCase() + r.slice(1); b.onclick = () => { save.settings.rideHeight = r; markDirty(); hud(); b.blur(); }; rides.append(b); }
 
   // ---- views
   function show(v: typeof view) {
     view = v;
-    for (const id of ['hangar', 'workshop', 'track', 'saves'] as const) { $(id).hidden = id !== v; $(`tab-${id}`).setAttribute('aria-selected', String(id === v)); }
-    if (v === 'hangar' || v === 'workshop') (v === 'hangar' ? host : $('shopcar')).prepend(el);
+    for (const id of ['workshop', 'track', 'saves'] as const) { $(id).hidden = id !== v; $(`tab-${id}`).setAttribute('aria-selected', String(id === v)); }
+    if (v === 'workshop') $('shopcar').prepend(el);
     if (v === 'track') { const b = build(); $('carline').textContent = `Your car: #${b.number}, ${CHASSIS[b.chassis]}, ${MOUNTS[b.mount]}, ${b.emitters} emitters.`; }
-    stage.hangar.visible = v === 'hangar'; stage.catcher.visible = v === 'workshop'; $('stand').hidden = true;
-    stands.visible = v === 'workshop'; resize();
+    resize();
   }
-  for (const id of ['hangar', 'workshop', 'track', 'saves'] as const) $(`tab-${id}`).onclick = () => show(id);
+  for (const id of ['workshop', 'track', 'saves'] as const) $(`tab-${id}`).onclick = () => show(id);
 
   // ---- test track
   let lastAi = false;
@@ -112,7 +121,7 @@ async function start() {
   press('who-you', () => race?.setAi(false)); press('who-ai', () => race?.setAi(true)); press('mute', () => race?.mute()); press('view', () => race?.cycleView()); press('fps', () => race?.toggleFps()); press('racepause', () => setPause(true));
   document.querySelectorAll<HTMLButtonElement>('#approaches button').forEach((b) => (b.onclick = () => { race?.setApproach(b.dataset.a as 'balanced'); b.blur(); }));
   const stands = new THREE.Group(); scene.add(stands);
-  const steel = new THREE.MeshStandardMaterial({ color: '#e0a126', metalness: 0.6, roughness: 0.45 }), grey = new THREE.MeshStandardMaterial({ color: '#3a404a', metalness: 0.8, roughness: 0.45 });
+  const steel = toon({ color: '#f0b030', spec: 0.6, size: 0.9 }), grey = toon({ color: '#4a5262', spec: 0.5, size: 0.92 });
   for (const z of [-1.1, 0.9]) {
     const put = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = true; stands.add(o); };
     put(new THREE.BoxGeometry(1.5, 0.1, 0.22), steel, 0, 0.75);
@@ -123,13 +132,13 @@ async function start() {
     if (race) return;
     const box = el.parentElement!, w = box.clientWidth, h = box.clientHeight; if (!w || !h) return;
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(w, h, false); syncOutline(renderer);
-    if (view === 'workshop') {
+    if (!inspect) {
       // Level camera with the principal point moved to the painted horizon, so car and room share one perspective.
       camera.fov = 41.6; camera.aspect = 1600 / 1140; camera.setViewOffset(1600, 1140, 0, 240, 1600, 900);
     } else { camera.clearViewOffset(); camera.fov = w / h < 1.2 ? 44 : 32; camera.aspect = w / h; }
     camera.updateProjectionMatrix();
   }
-  new ResizeObserver(resize).observe(host); new ResizeObserver(resize).observe($('shopcar'));
+  new ResizeObserver(resize).observe($('shopcar'));
 
   // ---- pause, fullscreen, saving
   $('pausebtn').onclick = () => setPause(true); $('resume').onclick = () => setPause(false);
@@ -141,7 +150,7 @@ async function start() {
   $('copy').onclick = async () => { backup.value = JSON.stringify(save); try { await navigator.clipboard.writeText(backup.value); note('Backup copied. Paste it into a text file to keep it.'); } catch { backup.select(); note('Copy is blocked here. The text is selected: press Ctrl+C or Cmd+C.'); } };
   $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = s; markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); };
 
-  $('loading').hidden = true; show('hangar'); refresh(); backup.value = JSON.stringify(save);
+  $('loading').hidden = true; show('workshop'); modeUi(); refresh(); backup.value = JSON.stringify(save);
   $('savestate').textContent = save.savedAt ? 'Save loaded' : 'New game';
   readCloud().then((s) => { if (s && s.savedAt > save.savedAt && !dirty) { save = s; refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); } });
 
@@ -149,12 +158,12 @@ async function start() {
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (race) { race.frame(dt, paused); renderer.render(race.scene, race.camera); return; }
-    const showing = view === 'hangar' || view === 'workshop';
+    const showing = view === 'workshop';
     if (paused || !showing || !car) { if (showing && paused) renderer.render(scene, camera); return; }
-    t += dt; if (spin && view === 'hangar') yaw += dt * 0.22;
-    car.update(t, dt, drive()); stage.key.intensity = LIGHT.keyPower * (view === 'workshop' ? shop.sun(t) / 0.95 : 1); if (view === 'workshop') shop.update(t);
-    if (view === 'hangar') { const tx = 0, ty = 0.75; camera.position.set(tx + Math.sin(yaw) * Math.cos(pitch) * dist, ty + Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist); camera.lookAt(tx, ty, 0); car.group.position.set(0, 0, 0); car.group.rotation.y = 0; }
-    else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.15, 0, 0); car.group.rotation.y = 0.8; }
+    t += dt; if (spin && inspect) yaw += dt * 0.22;
+    car.update(t, dt, drive()); stage.key.intensity = LIGHT.keyPower * (inspect ? 1 : shop.sun(t) / 0.95); if (!inspect) shop.update(t);
+    if (inspect) { const tx = 0, ty = 0.75; camera.position.set(tx + Math.sin(yaw) * Math.cos(pitch) * dist, ty + Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist); camera.lookAt(tx, ty, 0); car.group.position.set(0, 0, 0); car.group.rotation.y = 0; }
+    else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.15, 0, 0); car.group.rotation.y = carYaw; }
     stands.position.copy(car.group.position); stands.rotation.y = car.group.rotation.y;
     renderer.render(scene, camera);
   });
