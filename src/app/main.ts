@@ -54,7 +54,7 @@ async function start() {
   const bubble = $('bubble'), chatter = createChatter(); let bubbleTimer = 0;
   let nextMutter = 40, panel: 'configure' | 'report' | null = null;
   const rm = matchMedia('(prefers-reduced-motion: reduce)'); shop.reduce(rm.matches); rm.addEventListener('change', () => shop.reduce(rm.matches));
-  /** `look`: what the mechanic glances at while he speaks; `talk`: a face-to-face moment, so the scene pushes in on him (not while a panel is open). */
+  /** `look`: what the mechanic glances at while she speaks; `talk`: reserved for a true interactive conversation (the scene pushes in on her). Nothing uses it yet: one-liners and mutters never take over the scene. */
   const say = (l: Line, o: { look?: LookTarget; talk?: boolean } = {}) => {
     shop.setMood(l.mood); shop.gesture(l.gesture); if (o.look) shop.look(o.look, t); if (o.talk && !panel && !inspect) shop.focus(true); bubble.textContent = l.text; bubble.style.right = `${Math.max(2, 100 - shop.headX() + 8).toFixed(1)}%`; bubble.classList.add('show');
     clearTimeout(bubbleTimer); bubbleTimer = window.setTimeout(() => { bubble.classList.remove('show'); shop.setMood('focused'); shop.focus(false); }, Math.min(9000, 3800 + l.text.length * 45));
@@ -67,7 +67,7 @@ async function start() {
   const refresh = () => { garage.sync(); hud(); rebuild(); };
   const damage = $<HTMLButtonElement>('damage');
   damage.onclick = () => { damaged = !damaged; damage.setAttribute('aria-pressed', String(damaged)); rebuild(); damage.blur(); say(chatter.damage(damaged), { look: 'car' }); };
-  $('talk').onclick = () => { say(chatter.poke(), { look: 'viewer', talk: true }); $('talk').blur(); };
+  $('talk').onclick = () => { say(chatter.poke(), { look: 'viewer' }); $('talk').blur(); };
 
   // ---- slide-out panels (one at a time): configure car, build report
   const drawer = $('drawer');
@@ -116,7 +116,7 @@ async function start() {
     const entering = v === 'workshop' && view !== 'workshop'; view = v;
     for (const id of ['workshop', 'track', 'saves'] as const) { $(id).hidden = id !== v; $(`tab-${id}`).setAttribute('aria-selected', String(id === v)); }
     if (v === 'workshop') $('shopcar').prepend(el);
-    if (entering) { shop.newVisit((Math.random() * 1e9) | 0, t); nextMutter = t + 30 + Math.random() * 30; if (Math.random() < 0.7) setTimeout(() => { if (view === 'workshop') say(chatter.greet(), { look: 'viewer', talk: true }); }, 1100); }
+    if (entering) { shop.newVisit((Math.random() * 1e9) | 0, t); nextMutter = t + 30 + Math.random() * 30; if (Math.random() < 0.7) setTimeout(() => { if (view === 'workshop') say(chatter.greet(), { look: 'viewer' }); }, 1100); }
     if (v === 'track') { const b = build(); $('carline').textContent = `Your car: #${b.number}, ${CHASSIS[b.chassis]}, ${MOUNTS[b.mount]}, ${b.emitters} emitters.`; }
     resize();
   }
@@ -177,7 +177,7 @@ async function start() {
   $('copy').onclick = async () => { backup.value = JSON.stringify(save); try { await navigator.clipboard.writeText(backup.value); note('Backup copied. Paste it into a text file to keep it.'); } catch { backup.select(); note('Copy is blocked here. The text is selected: press Ctrl+C or Cmd+C.'); } };
   $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = s; markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); };
 
-  $('loading').hidden = true; show('workshop'); modeUi(); refresh(); setTimeout(() => say(chatter.greet(), { look: 'viewer', talk: true }), 1200); backup.value = JSON.stringify(save);
+  $('loading').hidden = true; show('workshop'); modeUi(); refresh(); setTimeout(() => say(chatter.greet(), { look: 'viewer' }), 1200); backup.value = JSON.stringify(save);
   $('savestate').textContent = save.savedAt ? 'Save loaded' : 'New game';
   readCloud().then((s) => { if (s && s.savedAt > save.savedAt && !dirty) { save = s; refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); } });
 

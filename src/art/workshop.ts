@@ -2,7 +2,7 @@ import { INK } from './tokens.ts';
 import { activity, blink, evt, evtSlot, flicker, gesturePose, glance, hash, headRoll, idleGesture, lampSway, motes, pass, sun, type Activity, type Gaze, type Gesture } from './life.ts';
 import { EVENTS, type EventKind, type Visit, eventAccum, eventProgress, makeVisit } from './director.ts';
 import { bot, birds, bucket, cat, clockFace, coil, crate, note, worker } from './props.ts';
-import { type Mood, mechanicSvg } from './mechanic.ts';
+import { type Mood, armRig, mechanicSvg } from './mechanic.ts';
 
 const rect = (x: number, y: number, w: number, h: number, f: string, sw = 4, rx = 2) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${f}" stroke="${INK}" stroke-width="${sw}"/>`;
 const path = (d: string, f: string, sw = 4) => `<path d="${d}" fill="${f}" stroke="${INK}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>`;
@@ -88,7 +88,7 @@ function foreground(v: Visit) {
   <g class="person" transform="translate(${1100 + v.personX} 168)"><g class="breathe">${mechanicSvg()}</g></g></svg>`;
 }
 
-type Rig = { person: SVGGElement; body: SVGGElement; head: SVGGElement; eyes: SVGGElement[]; pupils: SVGGElement[]; faces: Record<Mood, SVGGElement>; poses: Record<Activity, SVGGElement>; beltSpanner: SVGGElement; tabBars: SVGRectElement[]; fore: SVGGElement; spin: SVGGElement };
+type Rig = { person: SVGGElement; body: SVGGElement; head: SVGGElement; eyes: SVGGElement[]; pupils: SVGGElement[]; faces: Record<Mood, SVGGElement>; arms: ReturnType<typeof armRig> };
 
 /** Things in the scene the mechanic can look at (x: -1 toward the car and the door, +1 toward the shelves; y: -1 up). */
 export const LOOKS = { car: { x: -1, y: 0.2 }, viewer: { x: 0.12, y: 0 }, door: { x: -1, y: -0.35 }, cat: { x: 1, y: 0.4 }, lamp: { x: -0.55, y: -1 }, floor: { x: -0.4, y: 0.9 }, tablet: { x: -0.1, y: 0.85 }, tool: { x: 0.55, y: -0.4 } } satisfies Record<string, Gaze>;
@@ -99,7 +99,7 @@ const tdirOf = (slot: number) => hash(slot + 90) < 0.5;
 export function workshopArt(host: HTMLElement) {
   const carSlot = host.querySelector<HTMLElement>('#shopcar')!;
   let mood: Mood = 'focused', v: Visit = makeVisit(1), t0 = 0, lastT = 0, aside = 0, asideTarget = 0, forced: { name: Gesture; t: number } | null = null, openness = 1;
-  let reduced = false, seed = 1, stance: Activity = 'crossed', gz: Gaze = { x: 0, y: 0 }, look: { to: LookTarget; until: number } | null = null, focusF = 0, focusTo = 0, focusApplied = -1;
+  let reduced = false, seed = 1, snapArms = true, gz: Gaze = { x: 0, y: 0 }, look: { to: LookTarget; until: number } | null = null, focusF = 0, focusTo = 0, focusApplied = -1;
   const dim = document.createElement('div');
   const back = document.createElement('div'), front = document.createElement('div'), dust = document.createElement('div');
   back.className = front.className = dust.className = 'layer'; front.style.pointerEvents = dust.style.pointerEvents = 'none';
@@ -121,21 +121,20 @@ export function workshopArt(host: HTMLElement) {
   }
   function bindFront() {
     const g = (s: string) => one<SVGGElement>(front, s)!;
-    return { rig: { person: g('.person'), body: g('.breathe'), head: g('.head'), eyes: q<SVGGElement>(front, '.eye'), pupils: q<SVGGElement>(front, '.pupil'), faces: { focused: g('.face-focused'), pleased: g('.face-pleased'), unimpressed: g('.face-unimpressed') }, poses: { crossed: g('.pose-crossed'), hips: g('.pose-hips'), tablet: g('.pose-tablet'), tool: g('.pose-tool') }, beltSpanner: g('.belt-spanner'), tabBars: q<SVGRectElement>(front, '.tab-bar'), fore: g('.fore'), spin: g('.spin') } as Rig, drawer: one<SVGGElement>(front, '.drawer')!, drawerInt: one<SVGRectElement>(front, '.drawer-int')!, steam: q<SVGPathElement>(front, '.steam'), bars: q<SVGRectElement>(front, '.tbar') };
+    return { rig: { person: g('.person'), body: g('.breathe'), head: g('.head'), eyes: q<SVGGElement>(front, '.eye'), pupils: q<SVGGElement>(front, '.pupil'), faces: { focused: g('.face-focused'), pleased: g('.face-pleased'), unimpressed: g('.face-unimpressed') }, arms: armRig(front) } as Rig, drawer: one<SVGGElement>(front, '.drawer')!, drawerInt: one<SVGRectElement>(front, '.drawer-int')!, steam: q<SVGPathElement>(front, '.steam'), bars: q<SVGRectElement>(front, '.tbar') };
   }
   let B: Back, F: ReturnType<typeof bindFront>;
   const rot = (e: Element | null, a: number) => e?.setAttribute('transform', `rotate(${a.toFixed(2)} ${(e as SVGElement).dataset.px} ${(e as SVGElement).dataset.py})`);
 
   const vis = (e: Element, on: boolean) => e.setAttribute('visibility', on ? 'visible' : 'hidden');
   function showMood() { for (const m of Object.keys(F.rig.faces) as Mood[]) vis(F.rig.faces[m], m === mood); }
-  function showPose(p: Activity) { stance = p; for (const k of Object.keys(F.rig.poses) as Activity[]) vis(F.rig.poses[k], k === p); vis(F.rig.beltSpanner, p !== 'tool'); }
   function applyFocus() {
     const S = 1 + 0.17 * focusF, tr = `translate(${(-2.5 * focusF).toFixed(2)}%, ${(2 * focusF).toFixed(2)}%) scale(${S.toFixed(4)})`; focusApplied = focusF;
     for (const e of [back, carSlot, front, dust]) { e.style.transformOrigin = '82% 42%'; e.style.transform = focusF < 0.001 ? '' : tr; }
     dim.style.opacity = focusF.toFixed(3); host.classList.toggle('focus', focusF > 0.05);
   }
   function newVisit(s: number, t: number) {
-    v = makeVisit(s); t0 = t; lastT = t; forced = null; look = null; seed = (v.seed % 997) + 1; stance = 'crossed';
+    v = makeVisit(s); t0 = t; lastT = t; forced = null; look = null; seed = (v.seed % 997) + 1; snapArms = true;
     back.innerHTML = backdrop(v); front.innerHTML = foreground(v); B = bindBack(); F = bindFront(); showMood();
   }
   newVisit((Math.random() * 1e9) | 0, 0);
@@ -158,7 +157,7 @@ export function workshopArt(host: HTMLElement) {
       // ---- mechanic
       const gest = !reduced && forced && t - forced.t < 1.8 ? { name: forced.name, p: (t - forced.t) / 1.8 } : (forced = null, reduced ? null : idleGesture(u, seed)), gp2 = gest ? gesturePose(gest.name, gest.p) : { dx: 0, dy: 0, head: 0, headDy: 0, lookY: 0 };
       // what the hands are doing (changed by swapping part sets), and where the eyes are pointed: a look asked for > something happening in the room > the activity > an idle glance
-      const act = reduced ? { name: 'crossed' as Activity, p: 0 } : activity(u, seed); if (act.name !== stance) showPose(act.name);
+      const act = reduced ? { name: 'crossed' as Activity, p: 0 } : activity(u, seed); r.arms.update(act.name, dt, u, snapArms || reduced); snapArms = false;
       let tgt: Gaze = { x: glance(t, seed), y: Math.abs(glance(t, seed)) * 0.25 };
       const ws2 = evtSlot(u, EVENTS.worker.period), ts2 = evtSlot(u, EVENTS.tidybot.period);
       if (act.name === 'tablet') tgt = LOOKS.tablet; else if (act.name === 'tool') tgt = LOOKS.tool;
@@ -174,8 +173,6 @@ export function workshopArt(host: HTMLElement) {
       for (const e of r.eyes) e.style.transform = b > 0.02 ? `scaleY(${(1 - 0.92 * b).toFixed(3)})` : '';
       for (const p of r.pupils) p.style.transform = `translate(${(gz.x * 6).toFixed(2)}px, ${(gz.y * 4 + gp2.lookY).toFixed(2)}px)`;
       r.head.style.transform = `translateY(${(gp2.headDy + gz.y * 3).toFixed(2)}px) rotate(${(headRoll(tt, seed) - glance(tt, seed) * 3.2 + gz.x * 3.2 + gp2.head).toFixed(2)}deg)`;
-      if (act.name === 'tablet') r.tabBars.forEach((e, i) => e.setAttribute('width', (34 + 56 * (0.5 + 0.5 * Math.sin(u * (0.9 + i * 0.45) + i * 2.1))).toFixed(1)));
-      if (act.name === 'tool') { const e = Math.min(1, act.p * 8, (1 - act.p) * 8); r.fore.style.transform = `rotate(${(Math.sin(u * 1.4) * 5 * e).toFixed(2)}deg)`; r.spin.style.transform = `rotate(${((Math.sin(u * 2.2) * 26 + Math.sin(u * 5.3) * 7) * e).toFixed(2)}deg)`; }
       // ---- lamps, banner, clouds, hanging things
       B.lamps.forEach((l, i) => {
         l.setAttribute('transform', `rotate(${((reduced ? 0.25 : 1) * lampSway(t, i * 2.1) + g * 2.4 * Math.sin(t * 5 + i)).toFixed(3)} ${l.dataset.x} 0)`);
@@ -195,7 +192,7 @@ export function workshopArt(host: HTMLElement) {
       if (wp >= 0) {
         const dir = hash(ws + 70) < 0.5, carry = Math.floor(hash(ws + 71) * 3), x = dir ? 40 + wp * 436 : 480 - wp * 436, sw = Math.sin(u * 9) * 26;
         B.worker.setAttribute('transform', `translate(${x.toFixed(1)} 494) scale(${dir ? 1 : -1} 1)`);
-        for (const e of q<SVGGElement>(B.worker, '.wl,.ar')) rot(e, sw); for (const e of q<SVGGElement>(B.worker, '.wr,.al')) rot(e, -sw);
+        rot(one<SVGGElement>(B.worker, '.wl'), sw); rot(one<SVGGElement>(B.worker, '.wr'), -sw);
         one<SVGGElement>(B.worker, '.c-box')!.setAttribute('visibility', carry === 1 ? 'visible' : 'hidden'); one<SVGGElement>(B.worker, '.c-tyre')!.setAttribute('visibility', carry === 2 ? 'visible' : 'hidden');
       }
       const bp = A('birds', u), bs = evtSlot(u, EVENTS.birds.period), bdir = hash(bs + 80) < 0.5;

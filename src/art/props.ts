@@ -27,15 +27,14 @@ export const bucket = (x: number, y: number) => `<g transform="translate(${x} ${
 export const crate = (x: number, y: number) => `<g transform="translate(${x} ${y})"><ellipse cx="0" cy="2" rx="48" ry="9" fill="#000" opacity=".25"/><rect x="-42" y="-58" width="84" height="58" fill="#b6803c" ${sw(4)}/><path d="M-42 -38h84M-42 -19h84" ${sw(3)} fill="none"/><path d="M-42 -58 L42 0M42 -58 L-42 0" stroke="${INK}" stroke-width="3" opacity=".55"/></g>`;
 export const coil = (x: number, y: number) => `<g transform="translate(${x} ${y})"><ellipse cx="0" cy="2" rx="46" ry="9" fill="#000" opacity=".25"/>${[0, 1, 2].map((i) => `<ellipse cx="0" cy="${-8 - i * 9}" rx="${40 - i * 2}" ry="12" fill="none" stroke="${INK}" stroke-width="12"/><ellipse cx="0" cy="${-8 - i * 9}" rx="${40 - i * 2}" ry="12" fill="none" stroke="#ffc23d" stroke-width="6"/>`).join('')}</g>`;
 
-/** A small silhouette crew member seen through the door, drawn around their feet; legs and arms are `.wl`, `.wr`, `.al`, `.ar`; one carry prop is shown. */
+/** A small silhouette crew member seen through the door, drawn around their feet; legs are `.wl`, `.wr`; one carry prop is shown held against the body. */
 export const worker = () => `<g class="worker" visibility="hidden"><g class="wk" transform="scale(.95)">
   <g class="wl" data-px="0" data-py="-56"><path d="M-5 -56 V0 h12" fill="none" stroke="${INK}" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/><path d="M-5 -56 V0 h12" fill="none" stroke="#2b2745" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></g>
   <g class="wr" data-px="0" data-py="-56"><path d="M5 -56 V0 h12" fill="none" stroke="${INK}" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 -56 V0 h12" fill="none" stroke="#3a3560" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></g>
   <rect x="-15" y="-106" width="30" height="54" rx="9" fill="#2b2745" ${sw(3.5)}/><circle cx="2" cy="-120" r="11" fill="#2b2745" ${sw(3.5)}/><path d="M-9 -122 q11 -14 23 -2z" fill="#ffc23d" ${sw(2.5)}/>
-  <g class="al" data-px="0" data-py="-98"><path d="M0 -98 l-6 36" stroke="${INK}" stroke-width="13" stroke-linecap="round"/><path d="M0 -98 l-6 36" stroke="#3a3560" stroke-width="7" stroke-linecap="round"/></g>
-  <g class="carry c-box" visibility="hidden"><rect x="6" y="-90" width="34" height="26" fill="#b6803c" ${sw(3)}/></g>
-  <g class="carry c-tyre" visibility="hidden"><circle cx="22" cy="-70" r="19" fill="#22262e" ${sw(3)}/><circle cx="22" cy="-70" r="7" fill="#8c9bb0"/></g>
-  <g class="ar" data-px="0" data-py="-98"><path d="M0 -98 l10 36" stroke="${INK}" stroke-width="13" stroke-linecap="round"/><path d="M0 -98 l10 36" stroke="#2b2745" stroke-width="7" stroke-linecap="round"/></g></g></g>`;
+  <g class="carry c-box" visibility="hidden"><rect x="4" y="-96" width="36" height="28" fill="#b6803c" ${sw(3)}/><path d="M4 -86h36" ${sw(2.5)} fill="none"/></g>
+  <g class="carry c-tyre" visibility="hidden"><circle cx="20" cy="-76" r="19" fill="#22262e" ${sw(3)}/><circle cx="20" cy="-76" r="7" fill="#8c9bb0"/></g>
+</g></g>`;
 
 export const birds = (n: number) => `<g class="birds" visibility="hidden">${Array.from({ length: n }, () => `<path class="bird" d="M-8 0 Q-4 -8 0 0 Q4 -8 8 0" fill="none" ${sw(2.6)}/>`).join('')}</g>`;
 

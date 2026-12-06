@@ -69,7 +69,7 @@ const SPECIFIC: Record<string, string[]> = {
   'emitters:8': ['Eight! That is a lot of lift to keep happy.', '+Eight emitters. She will float like a duchess.'],
   'control:blade': ['Blade fins. Sharp little things, mind your knuckles.', '+Blades. They bite the air nicely.'],
   'control:delta': ['Delta vanes. Wide, flat, forgiving.', '+Deltas. Calm and steady, like a good dog.'],
-  'control:plank': ['Plank and strut. Old school. Honest, if not pretty.', 'A plank on a strut. My granny would approve. Simple and it works.'],
+  'control:plank': ['Plank and strut. Old school. Honest, if not pretty.', 'A plank on a strut. Grandad would approve. Simple and it works.'],
   'livery:ember': ['Ember: red and a bit of gold. Looks fast even in the garage.'], 'livery:glacier': ['Glacier. Cool as you like. Shows every oil drip, mind.'],
   'livery:nightjar': ['Nightjar: dark, with a bit of electric. Looks like it is sneaking up on someone.'], 'livery:marigold': ['Marigold. Cheerful. Reminds me of a taxi, in a good way.'],
   'livery:verdant': ['Verdant. Green. The garden is finally going to match.'], 'livery:cobalt': ['Cobalt. Deep blue, clean white. Very respectable.'],
@@ -99,7 +99,7 @@ const MUTTER = ['...where did I put that torque wrench?', 'Hm. That is not right
   'Hmm. Smells like hot metal. Good sign.', 'One day I will finish this list.', 'Quiet enough to hear the lamps hum.'];
 const MUTTER_CAT = ['Cat has been on that box since breakfast. Do not wake her.', 'Do not mind the cat, she is the foreman.'];
 const DAMAGE_ON = ['Ouch. A lost emitter and a torn panel. I can fix that, but not by staring at it.', 'That is a proper mess. Bring tea, this takes a while.', '-Who did that? Do not answer. I can see who.', 'Oof. That is going to need a new panel. And an apology.',
-  '-Show damage, he says. Right. Welcome to my nightmare.', '-Torn panels, bent arms. It looked better in the brochure.', 'Yeah, that is a wall. Walls win.', 'I can fix that. I can fix most things. Not your driving, mind.'];
+  '-Show damage, you say. Right. Welcome to my nightmare.', '-Torn panels, bent arms. It looked better in the brochure.', 'Yeah, that is a wall. Walls win.', 'I can fix that. I can fix most things. Not your driving, mind.'];
 const DAMAGE_OFF = ['Good as new. Try not to put it in a wall.', '+Right, back to pristine. Pretend it never happened.', '+That is better. Looks like it just left the factory.', 'Mended. Do not make me do it twice.', '+Lovely. Clean as a whistle.', 'Nice and whole again. Keep it that way.'];
 const NUM = ['', '', '', '', 'four', 'five', 'six', 'seven', 'eight'];
 

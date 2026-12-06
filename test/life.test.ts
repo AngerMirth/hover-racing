@@ -17,6 +17,8 @@ test('the scene animation timelines stay in range, repeat deterministically and 
   for (const m of motes(10, 30, 700, 300)) assert.ok(m.y >= 0 && m.y <= 300 && m.a >= 0 && m.a <= 1);
 });
 
+import { twoBone } from '../src/art/mechanic.ts';
+import { hash } from '../src/art/life.ts';
 import { EVENTS, eventAccum, eventProgress, makeVisit } from '../src/art/director.ts';
 import { evt, evtAccum, flicker, gesturePose, GESTURES, idleGesture, pass } from '../src/art/life.ts';
 
@@ -77,4 +79,16 @@ test('the director never runs more events at once than the visit cap, always sho
   }
   assert.ok(ran > 1000 && skipped > 0, 'events do happen, and a calm visit really does skip some');
   const v = makeVisit(7); let last = 0; for (let u = 0; u < 300; u += 0.2) { const a = eventAccum(v, 'gust', u); assert.ok(a >= last - 1e-9); last = a; }
+});
+
+test('arm rig: the two-bone arm keeps its bone lengths, never leaves its shoulder, and pulls in an out-of-reach hand', () => {
+  const s: [number, number] = [100, 348], A = 108, B = 106;
+  for (let i = 0; i < 400; i++) {
+    const h: [number, number] = [-50 + hash(i) * 500, 250 + hash(i + 900) * 400], hint: [number, number] = [hash(i + 5) - 0.5, hash(i + 6) - 0.5];
+    const r = twoBone(s, h, A, B, hint), up = Math.hypot(r.e[0] - s[0], r.e[1] - s[1]), fore = Math.hypot(r.h[0] - r.e[0], r.h[1] - r.e[1]);
+    assert.ok(Math.abs(up - A) < 0.01 && Math.abs(fore - B) < 0.01, 'bone lengths hold');
+    if (Math.hypot(h[0] - s[0], h[1] - s[1]) < A + B - 1 && Math.hypot(h[0] - s[0], h[1] - s[1]) > 3) assert.ok(Math.hypot(r.h[0] - h[0], r.h[1] - h[1]) < 3, 'reachable hand is hit');
+  }
+  // the elbow goes the way the hint points
+  const out = twoBone(s, [124, 502], A, B, [-1, 0]); assert.ok(out.e[0] < s[0]); const inn = twoBone(s, [124, 502], A, B, [1, 0]); assert.ok(inn.e[0] > s[0]);
 });
