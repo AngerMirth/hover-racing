@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blink, flyby, glance, headRoll, lampSway, motes, sun } from '../src/art/life.ts';
+import { activity, blink, flyby, glance, headRoll, lampSway, motes, sun } from '../src/art/life.ts';
 
 test('the scene animation timelines stay in range, repeat deterministically and actually move', () => {
   let blinks = 0, was = 0, minSun = 9, maxSun = 0, left = 0, right = 0, still = 0;
@@ -17,7 +17,7 @@ test('the scene animation timelines stay in range, repeat deterministically and 
   for (const m of motes(10, 30, 700, 300)) assert.ok(m.y >= 0 && m.y <= 300 && m.a >= 0 && m.a <= 1);
 });
 
-import { EVENTS, makeVisit } from '../src/art/director.ts';
+import { EVENTS, eventAccum, eventProgress, makeVisit } from '../src/art/director.ts';
 import { evt, evtAccum, flicker, gesturePose, GESTURES, idleGesture, pass } from '../src/art/life.ts';
 
 test('scheduled events run once per slot, deterministically, and the spotlight starts early', () => {
@@ -47,4 +47,34 @@ test('gestures are bounded and the idle schedule uses them all', () => {
   const used = new Set<string>();
   for (let u = 0; u < 400; u += 0.05) { const g = idleGesture(u); if (g) { used.add(g.name); assert.ok(g.p >= 0 && g.p <= 1); const o = gesturePose(g.name, g.p); assert.ok(Math.abs(o.dx) <= 17 && Math.abs(o.dy) <= 11 && Math.abs(o.head) <= 6 && Math.abs(o.headDy) <= 9 && Math.abs(o.lookY) <= 7); } }
   assert.equal(used.size, GESTURES.length);
+});
+
+test('per-actor seeds: characters do not blink, glance or fidget in step, and seed 0 keeps the original pattern', () => {
+  let same = 0, n = 0; const acts = new Set<string>();
+  for (let t = 0; t < 200; t += 0.05) {
+    n++; if (Math.abs(blink(t, 1) - blink(t, 2)) < 1e-9 && Math.abs(glance(t, 1) - glance(t, 2)) < 1e-9) same++;
+    assert.equal(blink(t, 0), blink(t)); assert.equal(glance(t, 0), glance(t));
+    assert.ok(blink(t, 5) >= 0 && blink(t, 5) <= 1 && Math.abs(glance(t, 5)) <= 1);
+    acts.add(activity(t, 3).name);
+  }
+  assert.ok(same / n < 0.9, 'two actors are not identical');
+  assert.deepEqual([...acts].sort(), ['crossed', 'hips', 'tablet', 'tool']);
+  for (let t = 0; t < 3.9; t += 0.1) assert.equal(activity(t, 4).name, 'crossed'); // starts in the default stance
+  for (let t = 0; t < 400; t += 0.1) { const a = activity(t, 2); assert.ok(a.p >= 0 && a.p <= 1); }
+});
+
+test('the director never runs more events at once than the visit cap, always shows the spotlight first, and skipped runs are whole', () => {
+  let skipped = 0, ran = 0;
+  for (let seed = 1; seed <= 150; seed++) {
+    const v = makeVisit(seed); assert.ok(v.cap === 1 || v.cap === 2);
+    const sp = eventProgress(v, v.spotlight, v.first + 0.05); assert.ok(sp >= 0, 'the spotlight event is never skipped');
+    let prev = new Map<string, number>();
+    for (let u = 0; u < 400; u += 0.1) {
+      const live = v.active.filter((k) => eventProgress(v, k, u) >= 0); assert.ok(live.length <= v.cap, `seed ${seed} u ${u.toFixed(1)}`);
+      for (const k of v.active) { const p = eventProgress(v, k, u); const was = prev.get(k) ?? -1; if (was >= 0 && p >= 0) assert.ok(p >= was, 'progress only increases within a run'); if (was < 0 && p >= 0) ran++; prev.set(k, p); }
+    }
+    for (const k of v.active) if (v.active.indexOf(k) > 0) skipped += eventAccum(v, k, 400) < 400 / EVENTS[k].period - 1 ? 1 : 0;
+  }
+  assert.ok(ran > 1000 && skipped > 0, 'events do happen, and a calm visit really does skip some');
+  const v = makeVisit(7); let last = 0; for (let u = 0; u < 300; u += 0.2) { const a = eventAccum(v, 'gust', u); assert.ok(a >= last - 1e-9); last = a; }
 });

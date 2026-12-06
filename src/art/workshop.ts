@@ -1,6 +1,6 @@
 import { INK } from './tokens.ts';
-import { blink, evt, evtAccum, evtSlot, flicker, gesturePose, glance, hash, headRoll, idleGesture, lampSway, motes, pass, sun, type Gesture } from './life.ts';
-import { EVENTS, type EventKind, type Visit, makeVisit } from './director.ts';
+import { activity, blink, evt, evtSlot, flicker, gesturePose, glance, hash, headRoll, idleGesture, lampSway, motes, pass, sun, type Activity, type Gaze, type Gesture } from './life.ts';
+import { EVENTS, type EventKind, type Visit, eventAccum, eventProgress, makeVisit } from './director.ts';
 import { bot, birds, bucket, cat, clockFace, coil, crate, note, worker } from './props.ts';
 import { type Mood, mechanicSvg } from './mechanic.ts';
 
@@ -76,7 +76,7 @@ function backdrop(v: Visit) {
   </svg>`;
 }
 
-function foreground(mood: Mood, v: Visit) {
+function foreground(v: Visit) {
   return `<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" style="pointer-events:none">
   <path d="${CABLES[v.cable]}" fill="none" stroke="${INK}" stroke-width="16"/><path d="${CABLES[v.cable]}" fill="none" stroke="#d89a18" stroke-width="7"/>
   <g>${rect(30, 700, 250, 190, '#a93224', 6, 8)}
@@ -85,17 +85,25 @@ function foreground(mood: Mood, v: Visit) {
   ${v.mug ? `${path('M70 682 v-46 h46 v46z', '#e8e6dc')}<path d="M116 648 q26 2 0 24" fill="none" stroke="${INK}" stroke-width="7"/>${[0, 1, 2].map(() => `<path class="steam" d="M0 0 q-7 -9 0 -17 q7 -8 0 -16" fill="none" stroke="#fff6e4" stroke-width="5" stroke-linecap="round" opacity="0"/>`).join('')}` : ''}
   ${path('M150 682 l10 -20 90 -4 8 14 -10 10z', '#2a2f38')}<path d="M164 676 l8 -13 74 -3 6 10 -8 7z" fill="#0f3b3a"/>${seq(5, (i) => `<rect class="tbar" x="${172 + i * 14}" y="676" width="7" height="8" fill="#14c4b8" data-x="${172 + i * 14}"/>`)}</g>
   <ellipse cx="1330" cy="892" rx="190" ry="26" fill="#000" opacity=".35"/>
-  <g class="person" transform="translate(${1100 + v.personX} 168)"><g class="breathe">${mechanicSvg(mood)}</g></g></svg>`;
+  <g class="person" transform="translate(${1100 + v.personX} 168)"><g class="breathe">${mechanicSvg()}</g></g></svg>`;
 }
 
-type Rig = { person: SVGGElement; body: SVGGElement; head: SVGGElement; eyes: SVGGElement[]; pupils: SVGGElement[] };
+type Rig = { person: SVGGElement; body: SVGGElement; head: SVGGElement; eyes: SVGGElement[]; pupils: SVGGElement[]; faces: Record<Mood, SVGGElement>; poses: Record<Activity, SVGGElement>; beltSpanner: SVGGElement; tabBars: SVGRectElement[]; fore: SVGGElement; spin: SVGGElement };
+
+/** Things in the scene the mechanic can look at (x: -1 toward the car and the door, +1 toward the shelves; y: -1 up). */
+export const LOOKS = { car: { x: -1, y: 0.2 }, viewer: { x: 0.12, y: 0 }, door: { x: -1, y: -0.35 }, cat: { x: 1, y: 0.4 }, lamp: { x: -0.55, y: -1 }, floor: { x: -0.4, y: 0.9 }, tablet: { x: -0.1, y: 0.85 }, tool: { x: 0.55, y: -0.4 } } satisfies Record<string, Gaze>;
+export type LookTarget = keyof typeof LOOKS;
+const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+const tdirOf = (slot: number) => hash(slot + 90) < 0.5;
 
 export function workshopArt(host: HTMLElement) {
   const carSlot = host.querySelector<HTMLElement>('#shopcar')!;
   let mood: Mood = 'focused', v: Visit = makeVisit(1), t0 = 0, lastT = 0, aside = 0, asideTarget = 0, forced: { name: Gesture; t: number } | null = null, openness = 1;
+  let reduced = false, seed = 1, stance: Activity = 'crossed', gz: Gaze = { x: 0, y: 0 }, look: { to: LookTarget; until: number } | null = null, focusF = 0, focusTo = 0, focusApplied = -1;
+  const dim = document.createElement('div');
   const back = document.createElement('div'), front = document.createElement('div'), dust = document.createElement('div');
   back.className = front.className = dust.className = 'layer'; front.style.pointerEvents = dust.style.pointerEvents = 'none';
-  host.insertBefore(back, carSlot); host.append(front);
+  host.insertBefore(back, carSlot); host.append(front); dim.style.cssText = 'position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse 42% 60% at 80% 46%,rgba(36,28,70,0) 45%,rgba(20,14,40,.62) 100%),rgba(46,34,90,.22)'; host.insertBefore(dim, front);
   const MOTES = 30, DX = 140, DY = 500, DW = 780, DH = 360;
   dust.innerHTML = `<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">${seq(MOTES, () => '<circle r="2" fill="#fff2c4" opacity="0"/>')}</svg>`; host.append(dust);
   const q = <T extends Element>(root: ParentNode, s: string) => [...root.querySelectorAll<T>(s)];
@@ -112,54 +120,77 @@ export function workshopArt(host: HTMLElement) {
     };
   }
   function bindFront() {
-    return { rig: { person: one<SVGGElement>(front, '.person')!, body: one<SVGGElement>(front, '.breathe')!, head: one<SVGGElement>(front, '.head')!, eyes: q<SVGGElement>(front, '.eye'), pupils: q<SVGGElement>(front, '.pupil') } as Rig, drawer: one<SVGGElement>(front, '.drawer')!, drawerInt: one<SVGRectElement>(front, '.drawer-int')!, steam: q<SVGPathElement>(front, '.steam'), bars: q<SVGRectElement>(front, '.tbar') };
+    const g = (s: string) => one<SVGGElement>(front, s)!;
+    return { rig: { person: g('.person'), body: g('.breathe'), head: g('.head'), eyes: q<SVGGElement>(front, '.eye'), pupils: q<SVGGElement>(front, '.pupil'), faces: { focused: g('.face-focused'), pleased: g('.face-pleased'), unimpressed: g('.face-unimpressed') }, poses: { crossed: g('.pose-crossed'), hips: g('.pose-hips'), tablet: g('.pose-tablet'), tool: g('.pose-tool') }, beltSpanner: g('.belt-spanner'), tabBars: q<SVGRectElement>(front, '.tab-bar'), fore: g('.fore'), spin: g('.spin') } as Rig, drawer: one<SVGGElement>(front, '.drawer')!, drawerInt: one<SVGRectElement>(front, '.drawer-int')!, steam: q<SVGPathElement>(front, '.steam'), bars: q<SVGRectElement>(front, '.tbar') };
   }
   let B: Back, F: ReturnType<typeof bindFront>;
   const rot = (e: Element | null, a: number) => e?.setAttribute('transform', `rotate(${a.toFixed(2)} ${(e as SVGElement).dataset.px} ${(e as SVGElement).dataset.py})`);
 
-  function newVisit(seed: number, t: number) {
-    v = makeVisit(seed); t0 = t; lastT = t; forced = null;
-    back.innerHTML = backdrop(v); front.innerHTML = foreground(mood, v); B = bindBack(); F = bindFront();
+  const vis = (e: Element, on: boolean) => e.setAttribute('visibility', on ? 'visible' : 'hidden');
+  function showMood() { for (const m of Object.keys(F.rig.faces) as Mood[]) vis(F.rig.faces[m], m === mood); }
+  function showPose(p: Activity) { stance = p; for (const k of Object.keys(F.rig.poses) as Activity[]) vis(F.rig.poses[k], k === p); vis(F.rig.beltSpanner, p !== 'tool'); }
+  function applyFocus() {
+    const S = 1 + 0.17 * focusF, tr = `translate(${(-2.5 * focusF).toFixed(2)}%, ${(2 * focusF).toFixed(2)}%) scale(${S.toFixed(4)})`; focusApplied = focusF;
+    for (const e of [back, carSlot, front, dust]) { e.style.transformOrigin = '82% 42%'; e.style.transform = focusF < 0.001 ? '' : tr; }
+    dim.style.opacity = focusF.toFixed(3); host.classList.toggle('focus', focusF > 0.05);
+  }
+  function newVisit(s: number, t: number) {
+    v = makeVisit(s); t0 = t; lastT = t; forced = null; look = null; seed = (v.seed % 997) + 1; stance = 'crossed';
+    back.innerHTML = backdrop(v); front.innerHTML = foreground(v); B = bindBack(); F = bindFront(); showMood();
   }
   newVisit((Math.random() * 1e9) | 0, 0);
 
-  const A = (k: EventKind, u: number) => (v.active.includes(k) ? evt(u, EVENTS[k].period, EVENTS[k].dur, EVENTS[k].key, v.spotlight === k ? v.first : undefined) : -1);
+  const A = (k: EventKind, u: number) => (reduced ? -1 : eventProgress(v, k, u));
   const env = (p: number) => (p < 0 ? 0 : Math.sin(Math.PI * p));
 
   return {
     /** Driven by the game clock, so pausing freezes the scene too. */
     update(t: number) {
       const dt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t; const u = t - t0, r = F.rig; if (!r.body) return;
-      aside += (asideTarget - aside) * Math.min(1, dt * 4);
+      aside += (asideTarget - aside) * Math.min(1, dt * 4); focusF += (focusTo - focusF) * Math.min(1, dt * 3.5); if (Math.abs(focusF - focusTo) < 0.002) focusF = focusTo; if (focusF !== focusApplied) applyFocus();
+      const tt = reduced ? 0 : t; // motion that is not an event: frozen when the viewer asks for reduced motion
       // ---- events of this visit
-      const gp = A('gust', u), g = env(gp), gustShift = v.active.includes('gust') ? evtAccum(u, EVENTS.gust.period, EVENTS.gust.dur, EVENTS.gust.key, v.spotlight === 'gust' ? v.first : undefined) * 70 : 0;
-      const fp = A('flicker', u), fl = fp >= 0 ? flicker(fp) : 1;
+      const gp = A('gust', u), g = env(gp), gustShift = reduced ? 0 : eventAccum(v, 'gust', u) * 70;
+      const fp = A('flicker', u), fl = fp >= 0 ? flicker(fp) : 1, wp = A('worker', u), tp = A('tidybot', u), awake = !!B.tail && evt(u, 17, 2.2, 8) >= 0;
       const dp = A('door', u), dslot = evtSlot(u, EVENTS.door.period), doorDy = v.door + (dp >= 0 ? (hash(dslot + 9) < 0.5 ? -1 : 1) * 45 * Math.min(1, Math.sin(Math.PI * dp) * 1.6) : 0);
       openness = Math.min(1, Math.max(0.45, 1 - (doorDy + 10) / 220));
       B.slats.setAttribute('transform', `translate(0 ${doorDy.toFixed(1)})`);
       // ---- mechanic
-      const gest = forced && t - forced.t < 1.8 ? { name: forced.name, p: (t - forced.t) / 1.8 } : (forced = null, idleGesture(u)), pose = gest ? gesturePose(gest.name, gest.p) : { dx: 0, dy: 0, head: 0, headDy: 0, lookY: 0 };
+      const gest = !reduced && forced && t - forced.t < 1.8 ? { name: forced.name, p: (t - forced.t) / 1.8 } : (forced = null, reduced ? null : idleGesture(u, seed)), gp2 = gest ? gesturePose(gest.name, gest.p) : { dx: 0, dy: 0, head: 0, headDy: 0, lookY: 0 };
+      // what the hands are doing (changed by swapping part sets), and where the eyes are pointed: a look asked for > something happening in the room > the activity > an idle glance
+      const act = reduced ? { name: 'crossed' as Activity, p: 0 } : activity(u, seed); if (act.name !== stance) showPose(act.name);
+      let tgt: Gaze = { x: glance(t, seed), y: Math.abs(glance(t, seed)) * 0.25 };
+      const ws2 = evtSlot(u, EVENTS.worker.period), ts2 = evtSlot(u, EVENTS.tidybot.period);
+      if (act.name === 'tablet') tgt = LOOKS.tablet; else if (act.name === 'tool') tgt = LOOKS.tool;
+      if (awake && hash(Math.floor(u / 17) + 300) < 0.6) tgt = LOOKS.cat;
+      if (tp >= 0 && hash(ts2 + 92) < 0.5) { const bx = tp < 0.45 ? tp / 0.9 : tp > 0.55 ? (tp - 0.1) / 0.9 : 0.5; tgt = { x: clamp(((tdirOf(ts2) ? -60 + bx * 1720 : 1660 - bx * 1720) - 1313) / 700, -1, 1), y: 0.8 }; }
+      if (wp >= 0.08 && wp <= 0.92 && hash(ws2 + 72) < 0.7) tgt = LOOKS.door;
+      if (fp >= 0 && fp < 0.9) tgt = LOOKS.lamp;
+      if (look && t < look.until) tgt = LOOKS[look.to]; else look = null;
+      const k = Math.min(1, dt * (look ? 9 : 6)); gz = { x: gz.x + (tgt.x - gz.x) * k, y: gz.y + (tgt.y - gz.y) * k };
       r.person.setAttribute('transform', `translate(${(1100 + v.personX - aside * 175).toFixed(1)} 168)`);
-      r.body.setAttribute('transform', `translate(${pose.dx.toFixed(2)} ${(Math.sin(t * 1.7) * 3 + pose.dy).toFixed(2)})`);
-      const b = blink(t), gz = glance(t);
+      r.body.setAttribute('transform', `translate(${gp2.dx.toFixed(2)} ${(Math.sin(tt * 1.7) * 3 + gp2.dy).toFixed(2)})`);
+      const b = blink(t, seed);
       for (const e of r.eyes) e.style.transform = b > 0.02 ? `scaleY(${(1 - 0.92 * b).toFixed(3)})` : '';
-      for (const p of r.pupils) p.style.transform = `translate(${(gz * 6).toFixed(2)}px, ${(Math.abs(gz) * 0.8 + pose.lookY).toFixed(2)}px)`;
-      r.head.style.transform = `translateY(${pose.headDy.toFixed(2)}px) rotate(${(headRoll(t) + pose.head).toFixed(2)}deg)`;
+      for (const p of r.pupils) p.style.transform = `translate(${(gz.x * 6).toFixed(2)}px, ${(gz.y * 4 + gp2.lookY).toFixed(2)}px)`;
+      r.head.style.transform = `translateY(${(gp2.headDy + gz.y * 3).toFixed(2)}px) rotate(${(headRoll(tt, seed) - glance(tt, seed) * 3.2 + gz.x * 3.2 + gp2.head).toFixed(2)}deg)`;
+      if (act.name === 'tablet') r.tabBars.forEach((e, i) => e.setAttribute('width', (34 + 56 * (0.5 + 0.5 * Math.sin(u * (0.9 + i * 0.45) + i * 2.1))).toFixed(1)));
+      if (act.name === 'tool') { const e = Math.min(1, act.p * 8, (1 - act.p) * 8); r.fore.style.transform = `rotate(${(Math.sin(u * 1.4) * 5 * e).toFixed(2)}deg)`; r.spin.style.transform = `rotate(${((Math.sin(u * 2.2) * 26 + Math.sin(u * 5.3) * 7) * e).toFixed(2)}deg)`; }
       // ---- lamps, banner, clouds, hanging things
       B.lamps.forEach((l, i) => {
-        l.setAttribute('transform', `rotate(${(lampSway(t, i * 2.1) + g * 2.4 * Math.sin(t * 5 + i)).toFixed(3)} ${l.dataset.x} 0)`);
+        l.setAttribute('transform', `rotate(${((reduced ? 0.25 : 1) * lampSway(t, i * 2.1) + g * 2.4 * Math.sin(t * 5 + i)).toFixed(3)} ${l.dataset.x} 0)`);
         const f = i === v.flickerLamp ? fl : 1; (l.querySelector('.bulb') as SVGElement).style.opacity = (0.3 + 0.7 * f).toFixed(2); (l.querySelector('.cone') as SVGElement).style.opacity = (0.1 * f).toFixed(3);
       });
-      B.banner.setAttribute('transform', `rotate(${(Math.sin(t * 1.3) * 0.3 + g * 1.3 * Math.sin(t * 4)).toFixed(3)} 545 96)`);
-      B.clouds.forEach((c) => { const x = 72 + (((Number(c.dataset.o) + t * Number(c.dataset.s) + gustShift) % 540) + 540) % 540 - 80; c.setAttribute('transform', `translate(${x.toFixed(1)} ${c.dataset.y})`); });
+      B.banner.setAttribute('transform', `rotate(${((reduced ? 0 : Math.sin(t * 1.3) * 0.3) + g * 1.3 * Math.sin(t * 4)).toFixed(3)} 545 96)`);
+      B.clouds.forEach((c) => { const x = 72 + (((Number(c.dataset.o) + tt * Number(c.dataset.s) + gustShift) % 540) + 540) % 540 - 80; c.setAttribute('transform', `translate(${x.toFixed(1)} ${c.dataset.y})`); });
       B.spanners.forEach((s, i) => rot(s, g * 4 * Math.sin(u * 5 + i)));
       if (B.note) B.note.setAttribute('transform', `translate(${B.note.dataset.x} ${B.note.dataset.y}) rotate(${(Number(B.note.dataset.r) + g * 14 * Math.sin(u * 9)).toFixed(2)})`);
       if (B.clockS) { const f = t % 1; B.clockS.setAttribute('transform', `rotate(${((Math.floor(t) + Math.min(1, f * 6)) * 6).toFixed(1)})`); }
       // ---- outside the door: hover traffic, crew, birds
-      const hp = pass(u, v.flyEvery, 4.5), left = hash(hp.k + 60) < 0.5;
+      const hp = reduced ? { k: 0, p: -1 } : pass(u, v.flyEvery, 4.5), left = hash(hp.k + 60) < 0.5;
       B.fly.setAttribute('visibility', hp.p < 0 ? 'hidden' : 'visible');
       if (hp.p >= 0) { B.flyBody.setAttribute('fill', FLY_COLOURS[Math.floor(hash(hp.k + 61) * FLY_COLOURS.length)]); const x = left ? 460 - hp.p * 470 : 40 + hp.p * 470, y = 300 + hash(hp.k + 62) * 40 - hp.p * 22; B.fly.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${left ? -1 : 1} 1)`); }
-      const wp = A('worker', u), ws = evtSlot(u, EVENTS.worker.period);
+      const ws = evtSlot(u, EVENTS.worker.period);
       B.worker.setAttribute('visibility', wp < 0 ? 'hidden' : 'visible');
       if (wp >= 0) {
         const dir = hash(ws + 70) < 0.5, carry = Math.floor(hash(ws + 71) * 3), x = dir ? 40 + wp * 436 : 480 - wp * 436, sw = Math.sin(u * 9) * 26;
@@ -171,16 +202,16 @@ export function workshopArt(host: HTMLElement) {
       B.birds.setAttribute('visibility', bp < 0 ? 'hidden' : 'visible');
       if (bp >= 0) B.bird.forEach((e, i) => { const x = (bdir ? 40 + bp * 436 : 480 - bp * 436) + (bdir ? -1 : 1) * i * 20, y = 190 + hash(bs + 81) * 60 - bp * 30 + (i % 2) * 16 - i * 5; e.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(1 ${(0.15 + 0.85 * (0.5 + 0.5 * Math.sin(u * 16 + i * 1.7))).toFixed(2)})`); });
       // ---- floor and chest
-      const tp = A('tidybot', u), ts = evtSlot(u, EVENTS.tidybot.period), tdir = hash(ts + 90) < 0.5;
+      const ts = evtSlot(u, EVENTS.tidybot.period), tdir = hash(ts + 90) < 0.5;
       B.bot.setAttribute('visibility', tp < 0 ? 'hidden' : 'visible');
       if (tp >= 0) { const qn = tp < 0.45 ? tp / 0.9 : tp > 0.55 ? (tp - 0.1) / 0.9 : 0.5, x = tdir ? -60 + qn * 1720 : 1660 - qn * 1720; B.bot.setAttribute('transform', `translate(${x.toFixed(1)} ${(556 + Math.sin(u * 20) * 0.6).toFixed(1)}) scale(${tdir ? 1 : -1} 1)`); B.led.setAttribute('opacity', Math.sin(u * 8) > 0 ? '1' : '0.25'); }
       const wd = A('drawer', u), o = Math.min(1, env(wd) * 2.2);
       F.drawer.setAttribute('transform', `translate(0 ${(22 * o).toFixed(1)})`); F.drawerInt.setAttribute('height', (22 * o).toFixed(1));
-      F.steam.forEach((s, i) => { const ph = (t * 0.33 + i / 3) % 1; s.setAttribute('transform', `translate(${(93 + Math.sin(t * 2 + i * 2) * 3).toFixed(1)} ${(634 - ph * 30).toFixed(1)})`); s.setAttribute('opacity', (Math.sin(Math.PI * ph) * 0.65).toFixed(2)); });
+      F.steam.forEach((s, i) => { const ph = (tt * 0.33 + i / 3) % 1; s.setAttribute('transform', `translate(${(93 + Math.sin(tt * 2 + i * 2) * 3).toFixed(1)} ${(634 - ph * 30).toFixed(1)})`); s.setAttribute('opacity', (Math.sin(Math.PI * ph) * 0.65).toFixed(2)); });
       F.bars.forEach((e, i) => { const h = 3 + 9 * (0.5 + 0.5 * Math.sin(t * (1.3 + i * 0.4) + i * 2)); e.setAttribute('height', h.toFixed(1)); e.setAttribute('y', (684 - h).toFixed(1)); });
       // ---- the cat
       if (B.tail) {
-        const slot = Math.floor(u / 5.3), ep = evt(u, 5.3, 0.35, 9), awake = evt(u, 17, 2.2, 8) >= 0;
+        const slot = Math.floor(u / 5.3), ep = evt(u, 5.3, 0.35, 9);
         rot(B.tail, Math.sin(u * 1.3) * 7 + Math.sin(u * 3.1) * 2.5);
         const twitch = ep >= 0 && hash(slot + 123) < 0.5 ? -16 * Math.sin(Math.PI * ep) : 0; rot(B.ear, twitch);
         B.shut!.setAttribute('visibility', awake ? 'hidden' : 'visible'); B.open!.setAttribute('visibility', awake ? 'visible' : 'hidden');
@@ -189,19 +220,25 @@ export function workshopArt(host: HTMLElement) {
       // ---- sunbeam and dust
       const s = sun(t) * (0.92 + 0.08 * openness), sb = Math.min(1, Math.max(0, (s - 0.6) / 0.4)) * Math.min(1, 0.55 + openness * 0.45);
       B.patch.style.opacity = sb.toFixed(3);
-      motes(t, MOTES, DW, DH).forEach((m, i) => { const d = dots[i]; d.setAttribute('cx', (DX + m.x + g * 40).toFixed(1)); d.setAttribute('cy', (DY + m.y).toFixed(1)); d.setAttribute('r', m.r.toFixed(1)); d.setAttribute('opacity', (m.a * s * 0.85).toFixed(3)); });
+      motes(tt, MOTES, DW, DH).forEach((m, i) => { const d = dots[i]; d.setAttribute('cx', (DX + m.x + g * 40).toFixed(1)); d.setAttribute('cy', (DY + m.y).toFixed(1)); d.setAttribute('r', m.r.toFixed(1)); d.setAttribute('opacity', (m.a * s * 0.85).toFixed(3)); });
     },
     /** A fresh arrangement of the room and a fresh set of minor events, from `seed`; `t` is the game clock now. */
     newVisit,
-    /** The mechanic's expression (focused, pleased, unimpressed); the face is redrawn and the animation rig rebinds. */
-    setMood(m: Mood) { if (m === mood) return; mood = m; front.innerHTML = foreground(mood, v); F = bindFront(); },
+    /** The mechanic's expression (focused, pleased, unimpressed): the matching face part is shown, nothing is redrawn. */
+    setMood(m: Mood) { if (m === mood) return; mood = m; showMood(); },
     /** Make the mechanic do a gesture now (nod, shrug, lean, ...). */
     gesture(name: Gesture) { forced = { name, t: lastT }; },
     /** Step aside to make room for a slide-out panel. */
     aside(on: boolean) { asideTarget = on ? 1 : 0; },
     /** Horizontal position of the mechanic's head as a percentage of the scene width (for the speech bubble). */
-    headX() { return ((1100 + v.personX - aside * 175 + 213) / 1600) * 100; },
+    headX() { const x = ((1100 + v.personX - aside * 175 + 213) / 1600) * 100; return 82 + (x - 82) * (1 + 0.17 * focusF) - 2.5 * focusF; },
     hasCat() { return v.cat; },
+    /** Point the mechanic's eyes (and a little of his head) at something in the scene for `secs` seconds. */
+    look(to: LookTarget, now: number, secs = 2.4) { look = { to, until: now + secs }; },
+    /** Reduced motion: events, sway, drift, idle gestures and fidgeting stop; blinking and the slow clock stay. */
+    reduce(on: boolean) { reduced = on; },
+    /** Character-focused framing: push in on the mechanic and quiet the background (`snap` skips the ease). */
+    focus(on: boolean, snap = false) { focusTo = on ? 1 : 0; if (snap) { focusF = focusTo; applyFocus(); } },
     /** 0.72..1: strength of the sun this moment, so the 3D key light can follow the painted sunbeam. */
     sun(t: number) { return sun(t) * (0.92 + 0.08 * openness); },
   };

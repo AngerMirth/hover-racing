@@ -5,21 +5,28 @@
 export const hash = (n: number) => { let x = Math.imul(n | 0, 0x9e3779b1) ^ 0x85ebca6b; x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d); x ^= x >>> 12; return ((x >>> 0) % 100000) / 100000; };
 export const smooth = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c); };
 
+/**
+ * Per-actor seed: every behaviour below takes one, so two characters never blink or glance in step. Seed 0 is the original pattern;
+ * any other seed shifts both the clock and the hashed choices.
+ */
+const shift = (t: number, seed: number) => t + seed * 1.37;
+const salt = (seed: number) => seed * 7919;
+
 /** 0 = eyes open, 1 = closed. A blink every ~3 s at an irregular moment, a quarter of them double. */
-export function blink(t: number) {
-  const SLOT = 3.2, k = Math.floor(t / SLOT), u = t - k * SLOT, at = 0.4 + hash(k) * 2.2, double = hash(k + 777) < 0.25;
+export function blink(t0: number, seed = 0) {
+  const t = shift(t0, seed), o = salt(seed), SLOT = 3.2, k = Math.floor(t / SLOT), u = t - k * SLOT, at = 0.4 + hash(k + o) * 2.2, double = hash(k + 777 + o) < 0.25;
   const one = (s: number) => { const d = (u - s) / 0.17; return d < 0 || d > 1 ? 0 : Math.sin(d * Math.PI); };
   return Math.min(1, one(at) + (double ? one(at + 0.3) : 0));
 }
 /** Where the mechanic looks: -1 toward the car, +1 toward the viewer's right, 0 straight ahead; eased in and out. Looks at the car most often. */
-export function glance(t: number) {
-  const SLOT = 6.5, k = Math.floor(t / SLOT), u = t - k * SLOT, at = 0.8 + hash(k + 31) * 2.5, len = 1.4 + hash(k + 63) * 1.6;
-  if (hash(k + 99) < 0.2) return 0;
-  const dir = hash(k + 5) < 0.75 ? -1 : 1, e = smooth((u - at) / 0.35) * (1 - smooth((u - at - len) / 0.4));
+export function glance(t0: number, seed = 0) {
+  const t = shift(t0, seed), o = salt(seed), SLOT = 6.5, k = Math.floor(t / SLOT), u = t - k * SLOT, at = 0.8 + hash(k + 31 + o) * 2.5, len = 1.4 + hash(k + 63 + o) * 1.6;
+  if (hash(k + 99 + o) < 0.2) return 0;
+  const dir = hash(k + 5 + o) < 0.75 ? -1 : 1, e = smooth((u - at) / 0.35) * (1 - smooth((u - at - len) / 0.4));
   return dir * e;
 }
 /** Head sway in degrees: a slow idle roll plus a turn into the glance. */
-export const headRoll = (t: number) => Math.sin(t * 0.5) * 1.3 + Math.sin(t * 0.23 + 1) * 0.8 + glance(t) * 3.2;
+export const headRoll = (t: number, seed = 0) => Math.sin(t * 0.5 + seed) * 1.3 + Math.sin(t * 0.23 + 1 + seed * 2) * 0.8 + glance(t, seed) * 3.2;
 /** Sunlight strength 0.72..1: a slow drift, and every so often a cloud passes (the light dims and returns). */
 export function sun(t: number) {
   const P = 17, k = Math.floor(t / P), u = t - k * P, start = 2 + hash(k + 11) * 8, cloud = smooth((u - start) / 1.2) * (1 - smooth((u - start - 2.2) / 1.4));
@@ -60,11 +67,11 @@ export function flicker(p: number) { if (p < 0 || p > 0.88) return 1; return has
 export const GESTURES = ['nod', 'shrug', 'lean', 'sigh', 'tilt', 'lookUp', 'shake'] as const;
 export type Gesture = (typeof GESTURES)[number];
 /** An idle gesture: one slot in four-fifths of 6.5 s slots holds a 1.8 s gesture chosen by hash. */
-export function idleGesture(u: number): { name: Gesture; p: number } | null {
-  if (u < 3) return null;
-  const SLOT = 6.5, k = Math.floor(u / SLOT), x = u - k * SLOT, at = 0.5 + hash(k + 400) * 3.5;
-  if (hash(k + 450) < 0.25 || x < at || x > at + 1.8) return null;
-  return { name: GESTURES[Math.floor(hash(k + 500) * GESTURES.length)], p: (x - at) / 1.8 };
+export function idleGesture(u0: number, seed = 0): { name: Gesture; p: number } | null {
+  if (u0 < 3) return null;
+  const u = shift(u0, seed), o = salt(seed), SLOT = 6.5, k = Math.floor(u / SLOT), x = u - k * SLOT, at = 0.5 + hash(k + 400 + o) * 3.5;
+  if (hash(k + 450 + o) < 0.25 || x < at || x > at + 1.8) return null;
+  return { name: GESTURES[Math.floor(hash(k + 500 + o) * GESTURES.length)], p: (x - at) / 1.8 };
 }
 /** Body offsets (px in the 1600x900 scene) for a gesture at progress p. */
 export function gesturePose(name: Gesture, p: number) {
@@ -82,3 +89,15 @@ export function gesturePose(name: Gesture, p: number) {
 }
 /** A hover racer passing the door: slot index and progress (period seconds apart, `dur` seconds long). */
 export function pass(u: number, period: number, dur: number) { const k = Math.floor(u / period), x = u - k * period; return { k, p: x < dur ? x / dur : -1 }; }
+
+/** What a character is doing with their hands: a default stance, and now and then a different activity for a few seconds. */
+export type Activity = 'crossed' | 'hips' | 'tablet' | 'tool';
+export const ACTIVITIES: readonly Activity[] = ['hips', 'tablet', 'tool'];
+/** Slots of ~17 s; in about two of three the character takes up one of `choices` for 6-10 s at a hashed moment (never in the first 4 s). */
+export function activity(u0: number, seed = 0, choices: readonly Activity[] = ACTIVITIES): { name: Activity; p: number } {
+  const u = shift(u0, seed), o = salt(seed), SLOT = 17, k = Math.floor(u / SLOT), x = u - k * SLOT, at = 1 + hash(k + 610 + o) * 5, len = 6 + hash(k + 620 + o) * 4;
+  if (u0 < 4 || hash(k + 630 + o) < 0.35 || x < at || x > at + len) return { name: 'crossed', p: 0 };
+  return { name: choices[Math.floor(hash(k + 640 + o) * choices.length) % choices.length], p: (x - at) / len };
+}
+/** Where a character looks: x -1 (toward the car) .. +1 (viewer's right), y -1 (up) .. +1 (down). */
+export interface Gaze { x: number; y: number }

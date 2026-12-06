@@ -8,7 +8,7 @@ import { createChatter, type Line } from './chatter.ts';
 import { createStage } from '../art/stage.ts';
 import { LIGHT, applyTokens } from '../art/tokens.ts';
 import { syncOutline } from '../art/toon.ts';
-import { workshopArt } from '../art/workshop.ts';
+import { type LookTarget, workshopArt } from '../art/workshop.ts';
 import { createInput } from './input.ts';
 import { startRace } from './race.ts';
 import { fieldEdge, paceIndex, updateIndex } from '../core/adaptive.ts';
@@ -29,7 +29,7 @@ async function start() {
   const shop = workshopArt($('shop'));
   let car: CarModel | null = null, t = 0, yaw = 0.72, pitch = 0.27, dist = 9.4, spin = true, carYaw = 0.8;
   const rebuild = () => { car?.dispose(); if (car) scene.remove(car.group); car = buildCar(build(), damaged); scene.add(car.group); car.update(t, 1, drive()); };
-  Object.assign((window as unknown as { __hover: object }).__hover, { skip: (n: number) => { t += n; }, visit: (seed: number) => shop.newVisit(seed, t) }); // test hooks
+  Object.assign((window as unknown as { __hover: object }).__hover, { skip: (n: number) => { t += n; }, visit: (seed: number) => shop.newVisit(seed, t), reduce: (on: boolean) => shop.reduce(on), look: (to: LookTarget) => shop.look(to, t), focus: (on: boolean) => shop.focus(on, true) }); // test hooks
   let race: ReturnType<typeof startRace> | null = null;
   const input = createInput({ ride: () => { if (race) return race.cycleRide(nextRide); save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused });
   const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: !inspect });
@@ -53,24 +53,26 @@ async function start() {
   // ---- workshop: the scene is the interface. Hotspots in the room open slide-out panels; the mechanic reacts.
   const bubble = $('bubble'), chatter = createChatter(); let bubbleTimer = 0;
   let nextMutter = 40, panel: 'configure' | 'report' | null = null;
-  const say = (l: Line) => {
-    shop.setMood(l.mood); shop.gesture(l.gesture); bubble.textContent = l.text; bubble.style.right = `${Math.max(2, 100 - shop.headX() + 8).toFixed(1)}%`; bubble.classList.add('show');
-    clearTimeout(bubbleTimer); bubbleTimer = window.setTimeout(() => { bubble.classList.remove('show'); shop.setMood('focused'); }, Math.min(9000, 3800 + l.text.length * 45));
+  const rm = matchMedia('(prefers-reduced-motion: reduce)'); shop.reduce(rm.matches); rm.addEventListener('change', () => shop.reduce(rm.matches));
+  /** `look`: what the mechanic glances at while he speaks; `talk`: a face-to-face moment, so the scene pushes in on him (not while a panel is open). */
+  const say = (l: Line, o: { look?: LookTarget; talk?: boolean } = {}) => {
+    shop.setMood(l.mood); shop.gesture(l.gesture); if (o.look) shop.look(o.look, t); if (o.talk && !panel && !inspect) shop.focus(true); bubble.textContent = l.text; bubble.style.right = `${Math.max(2, 100 - shop.headX() + 8).toFixed(1)}%`; bubble.classList.add('show');
+    clearTimeout(bubbleTimer); bubbleTimer = window.setTimeout(() => { bubble.classList.remove('show'); shop.setMood('focused'); shop.focus(false); }, Math.min(9000, 3800 + l.text.length * 45));
   };
   const garage = buildGarage($('garage'), {
     build,
-    replace(b, label, id) { save.career.team.entries[0].build = b; markDirty(); refresh(); say(chatter.react('preset', label, id)); },
-    changed(label, kind, value) { markDirty(); refresh(); say(chatter.react(kind, label, value)); },
+    replace(b, label, id) { save.career.team.entries[0].build = b; markDirty(); refresh(); say(chatter.react('preset', label, id), { look: 'car' }); },
+    changed(label, kind, value) { markDirty(); refresh(); say(chatter.react(kind, label, value), { look: 'car' }); },
   });
   const refresh = () => { garage.sync(); hud(); rebuild(); };
   const damage = $<HTMLButtonElement>('damage');
-  damage.onclick = () => { damaged = !damaged; damage.setAttribute('aria-pressed', String(damaged)); rebuild(); damage.blur(); say(chatter.damage(damaged)); };
-  $('talk').onclick = () => { say(chatter.poke()); $('talk').blur(); };
+  damage.onclick = () => { damaged = !damaged; damage.setAttribute('aria-pressed', String(damaged)); rebuild(); damage.blur(); say(chatter.damage(damaged), { look: 'car' }); };
+  $('talk').onclick = () => { say(chatter.poke(), { look: 'viewer', talk: true }); $('talk').blur(); };
 
   // ---- slide-out panels (one at a time): configure car, build report
   const drawer = $('drawer');
   function openPanel(p: typeof panel) {
-    panel = panel === p ? null : p;
+    panel = panel === p ? null : p; shop.focus(false);
     drawer.classList.toggle('open', !!panel); drawer.toggleAttribute('inert', !panel); $('shop').classList.toggle('aside', !!panel); shop.aside(!!panel);
     $('garage').hidden = panel !== 'configure'; $('reportbody').hidden = panel !== 'report'; $('drawer-title').textContent = panel === 'report' ? 'Build report' : 'Configure car';
     resize();
@@ -79,7 +81,7 @@ async function start() {
   }
   const tap = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
   tap('hot-configure', () => openPanel('configure')); tap('dk-configure', () => openPanel('configure')); tap('hot-report', () => openPanel('report')); tap('dk-report', () => openPanel('report')); tap('drawer-x', () => openPanel(panel));
-  tap('hot-track', () => { openPanel(null); show('track'); });
+  tap('hot-track', () => { openPanel(null); route('track'); });
 
   // ---- camera: the workshop pose (drag to turn the car on its cradles) or the free Inspect camera (drag to orbit, wheel to zoom, car hovers)
   const el = renderer.domElement;
@@ -105,7 +107,7 @@ async function start() {
     $('hint').innerHTML = 'Drag to orbit, scroll to zoom. <kbd data-key="forward">W</kbd> <kbd data-key="reverse">S</kbd> thrust, <kbd data-key="left">A</kbd> <kbd data-key="right">D</kbd> steer, <kbd data-key="ride">Space</kbd> ride height.';
     stage.hangar.visible = inspect; stage.catcher.visible = !inspect; stands.visible = !inspect; resize();
   }
-  const toggleInspect = () => { inspect = !inspect; if (inspect) spin = true; modeUi(); };
+  const toggleInspect = () => { inspect = !inspect; shop.focus(false, true); if (inspect) spin = true; modeUi(); };
   tap('hot-inspect', toggleInspect); tap('dk-exit', toggleInspect);
   for (const r of ['low', 'medium', 'high'] as const) { const b = document.createElement('button'); b.dataset.r = r; b.textContent = r === 'medium' ? 'Mid' : r[0].toUpperCase() + r.slice(1); b.onclick = () => { save.settings.rideHeight = r; markDirty(); hud(); b.blur(); }; rides.append(b); }
 
@@ -114,11 +116,21 @@ async function start() {
     const entering = v === 'workshop' && view !== 'workshop'; view = v;
     for (const id of ['workshop', 'track', 'saves'] as const) { $(id).hidden = id !== v; $(`tab-${id}`).setAttribute('aria-selected', String(id === v)); }
     if (v === 'workshop') $('shopcar').prepend(el);
-    if (entering) { shop.newVisit((Math.random() * 1e9) | 0, t); nextMutter = t + 30 + Math.random() * 30; if (Math.random() < 0.7) setTimeout(() => { if (view === 'workshop') say(chatter.greet()); }, 1100); }
+    if (entering) { shop.newVisit((Math.random() * 1e9) | 0, t); nextMutter = t + 30 + Math.random() * 30; if (Math.random() < 0.7) setTimeout(() => { if (view === 'workshop') say(chatter.greet(), { look: 'viewer', talk: true }); }, 1100); }
     if (v === 'track') { const b = build(); $('carline').textContent = `Your car: #${b.number}, ${CHASSIS[b.chassis]}, ${MOUNTS[b.mount]}, ${b.emitters} emitters.`; }
     resize();
   }
-  for (const id of ['workshop', 'track', 'saves'] as const) $(`tab-${id}`).onclick = () => show(id);
+  // scene changes cover the screen with an ink sweep (a plain cut under reduced motion); the swap happens while it is covered
+  const ink = $('ink'); let routing = false;
+  function route(id: typeof view) {
+    if (id === view || routing) return;
+    if (rm.matches || !ink.animate) { show(id); return; }
+    routing = true; const at = (x: string) => `translateX(${x}) skewX(-14deg)`;
+    ink.animate([{ transform: at('-120%') }, { transform: at('0%') }], { duration: 230, easing: 'cubic-bezier(.6,0,.4,1)', fill: 'forwards' });
+    setTimeout(() => { show(id); ink.animate([{ transform: at('0%') }, { transform: at('120%') }], { duration: 270, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' }); }, 240);
+    setTimeout(() => { ink.getAnimations().forEach((a) => a.cancel()); routing = false; }, 540);
+  }
+  for (const id of ['workshop', 'track', 'saves'] as const) $(`tab-${id}`).onclick = () => route(id);
 
   // ---- test track
   let lastAi = false;
@@ -165,7 +177,7 @@ async function start() {
   $('copy').onclick = async () => { backup.value = JSON.stringify(save); try { await navigator.clipboard.writeText(backup.value); note('Backup copied. Paste it into a text file to keep it.'); } catch { backup.select(); note('Copy is blocked here. The text is selected: press Ctrl+C or Cmd+C.'); } };
   $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = s; markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); };
 
-  $('loading').hidden = true; show('workshop'); modeUi(); refresh(); setTimeout(() => say(chatter.greet()), 1200); backup.value = JSON.stringify(save);
+  $('loading').hidden = true; show('workshop'); modeUi(); refresh(); setTimeout(() => say(chatter.greet(), { look: 'viewer', talk: true }), 1200); backup.value = JSON.stringify(save);
   $('savestate').textContent = save.savedAt ? 'Save loaded' : 'New game';
   readCloud().then((s) => { if (s && s.savedAt > save.savedAt && !dirty) { save = s; refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); } });
 

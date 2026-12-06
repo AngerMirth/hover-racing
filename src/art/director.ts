@@ -1,4 +1,4 @@
-import { hash } from './life.ts';
+import { hash, smooth } from './life.ts';
 
 /**
  * The scene director: every time the workshop opens it draws a fresh "visit" from a seed: where the props are, how high the door sits,
@@ -25,6 +25,8 @@ export interface Visit {
   /** horizontal shift of the mechanic's standing spot */
   personX: number;
   active: EventKind[]; spotlight: EventKind; first: number; flickerLamp: number;
+  /** how many minor events may run at once this visit (1 = calm, 2 = lively); the listing order of `active` is their priority */
+  cap: 1 | 2;
   /** seconds between hover racers passing the door */
   flyEvery: number;
 }
@@ -43,7 +45,36 @@ export function makeVisit(seed: number): Visit {
     emitters: 1 + Math.floor(r() * 3), teus: [0, 1, 2, 3, 4].map((i) => i < 2 || r() < 0.7),
     floor: pick(['bucket', 'crate', 'coil', 'none'] as const), floorX: Math.round(905 + r() * 120),
     cable: pick([0, 1, 2] as const), personX: Math.round(-30 + r() * 60),
-    active, spotlight, first: 1.2 + r() * 2.8, flickerLamp: r() < 0.5 ? 0 : 1,
+    active, spotlight, first: 1.2 + r() * 2.8, flickerLamp: r() < 0.5 ? 0 : 1, cap: r() < 0.5 ? 1 : 2,
     flyEvery: 9 + Math.round(r() * 9),
   };
+}
+
+/** Start and end (seconds into the visit) of one run of an event: hashed inside its slot, the spotlight's first run pinned early. */
+function runWindow(v: Visit, kind: EventKind, k: number): [number, number] {
+  const { period, dur, key } = EVENTS[kind], s = k * period + (v.spotlight === kind && k === 0 ? Math.min(v.first, period - dur) : hash(k * 13 + key * 101) * (period - dur));
+  return [s, s + dur];
+}
+/** Does this run overlap enough higher-priority runs (priority = order in `v.active`) that it is skipped entirely? Skipping never cuts a run short. */
+function crowded(v: Visit, kind: EventKind, k: number) {
+  const [s, e] = runWindow(v, kind, k); let over = 0;
+  for (const other of v.active.slice(0, v.active.indexOf(kind))) {
+    const P = EVENTS[other].period;
+    for (let j = Math.max(0, Math.floor(s / P) - 1); j <= Math.floor(e / P); j++) { const [s2, e2] = runWindow(v, other, j); if (s2 < e && e2 > s) over++; }
+  }
+  return over >= v.cap;
+}
+/** Progress 0..1 of an event this visit, or -1 when it is not running (or was skipped to keep the room calm). At most `v.cap` events run at once. */
+export function eventProgress(v: Visit, kind: EventKind, u: number) {
+  if (u < 0 || !v.active.includes(kind)) return -1;
+  const k = Math.floor(u / EVENTS[kind].period), [s, e] = runWindow(v, kind, k);
+  return u < s || u >= e || crowded(v, kind, k) ? -1 : (u - s) / (e - s);
+}
+/** Runs completed so far plus the eased fraction of the current run, counting only runs that were not skipped (for effects that leave something changed). */
+export function eventAccum(v: Visit, kind: EventKind, u: number) {
+  if (u < 0 || !v.active.includes(kind)) return 0;
+  const k = Math.floor(u / EVENTS[kind].period); let n = 0;
+  for (let j = 0; j < k; j++) if (!crowded(v, kind, j)) n++;
+  const [s, e] = runWindow(v, kind, k);
+  return n + (crowded(v, kind, k) ? 0 : smooth((u - s) / (e - s)));
 }
