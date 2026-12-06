@@ -4,6 +4,7 @@ import { CHASSIS, CONTROLS, ENGINES, LIVERIES, MOUNTS, PANELS, PRESETS, clone, n
 import { buildCar, type CarModel } from '../art/car.ts';
 import { toon } from '../art/toon.ts';
 import { buildGarage } from './garage.ts';
+import { createChatter, type Line } from './chatter.ts';
 import { createStage } from '../art/stage.ts';
 import { LIGHT, applyTokens } from '../art/tokens.ts';
 import { syncOutline } from '../art/toon.ts';
@@ -28,6 +29,7 @@ async function start() {
   const shop = workshopArt($('shop'));
   let car: CarModel | null = null, t = 0, yaw = 0.72, pitch = 0.27, dist = 9.4, spin = true, carYaw = 0.8;
   const rebuild = () => { car?.dispose(); if (car) scene.remove(car.group); car = buildCar(build(), damaged); scene.add(car.group); car.update(t, 1, drive()); };
+  Object.assign((window as unknown as { __hover: object }).__hover, { skip: (n: number) => { t += n; }, visit: (seed: number) => shop.newVisit(seed, t) }); // test hooks
   let race: ReturnType<typeof startRace> | null = null;
   const input = createInput({ ride: () => { if (race) return race.cycleRide(nextRide); save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused });
   const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: !inspect });
@@ -38,35 +40,46 @@ async function start() {
     const b = build(), p = PANELS[b.mount];
     $('ride').textContent = save.settings.rideHeight === 'medium' ? 'mid' : save.settings.rideHeight; document.querySelectorAll<HTMLButtonElement>('#rides button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.r === save.settings.rideHeight)));
     $('facts').innerHTML = '';
-    for (const [k, v] of [['Side protection', p.text], ['Cooling', `${ENGINES[b.engines[0]].teuPerEngine + ENGINES[b.engines[1]].teuPerEngine} Thermal Exchanger Units fitted`], ['Lift', `${b.emitters} matched emitters`]]) {
+    const aeroOn = Object.entries(b.aero).filter(([, on]) => on).map(([k]) => k.replace(/([A-Z])/g, ' $1').toLowerCase());
+    for (const [k, v] of [
+      ['Car', `#${b.number}, ${CHASSIS[b.chassis]}`], ['Finish', b.finish === 'league1' ? 'League One' : 'Feeder league'], ['Livery', LIVERIES[b.livery]?.name ?? b.livery], ['Engine mount', MOUNTS[b.mount]],
+      ['Engines', b.engines.map((e) => ENGINES[e].name.replace(/\s*\(.*\)/, '')).join(' and ')], ['Emitters', `${b.emitters} fitted`], ['Control surfaces', CONTROLS[b.control]], ['Aero', aeroOn.length ? aeroOn.join(', ') : 'None fitted'],
+      ['Side protection', p.text], ['Cooling', `${ENGINES[b.engines[0]].teuPerEngine + ENGINES[b.engines[1]].teuPerEngine} Thermal Exchanger Units fitted`], ['Lift', `${b.emitters} matched emitters`],
+    ]) {
       const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v; $('facts').append(dt, dd);
     }
   }
 
-  // ---- workshop: garage panel, mechanic, inspect mode
-  const bubble = $('bubble'); let bubbleTimer = 0;
-  const say = (text: string, mood: 'focused' | 'pleased' | 'unimpressed' = 'focused') => {
-    shop.setMood(mood); bubble.textContent = text; bubble.classList.add('show'); clearTimeout(bubbleTimer); bubbleTimer = window.setTimeout(() => { bubble.classList.remove('show'); shop.setMood('focused'); }, 6500);
-  };
-  const LINES: Record<string, (n: string) => string> = {
-    preset: (n) => `${n}. Right, I know this one. Hold still while I swap the bits.`,
-    chassis: (n) => `${n}? Fine. I'll have to re-hang the whole car.`,
-    mount: (n) => `${n} engines. That moves the weight, so mind the handling.`,
-    engine: (n) => `${n} it is. Check the cooling units are all still seated.`,
-    emitters: (n) => `${n}, matched left to right. Lift has to be even or she'll tilt.`,
-    control: (n) => `${n}. Make sure they swing clean before you trust them.`,
-    finish: (n) => `${n} finish. Same car underneath, different promise on the door.`,
-    livery: (n) => `${n}? Suits her. Don't let anyone scrape it.`,
-    aero: (n) => `${n}. Everything on a wing costs you somewhere else.`,
+  // ---- workshop: the scene is the interface. Hotspots in the room open slide-out panels; the mechanic reacts.
+  const bubble = $('bubble'), chatter = createChatter(); let bubbleTimer = 0;
+  let nextMutter = 40, panel: 'configure' | 'report' | null = null;
+  const say = (l: Line) => {
+    shop.setMood(l.mood); shop.gesture(l.gesture); bubble.textContent = l.text; bubble.style.right = `${Math.max(2, 100 - shop.headX() + 8).toFixed(1)}%`; bubble.classList.add('show');
+    clearTimeout(bubbleTimer); bubbleTimer = window.setTimeout(() => { bubble.classList.remove('show'); shop.setMood('focused'); }, Math.min(9000, 3800 + l.text.length * 45));
   };
   const garage = buildGarage($('garage'), {
     build,
-    replace(b, label) { save.career.team.entries[0].build = b; markDirty(); refresh(); say(LINES.preset(label), 'pleased'); },
-    changed(label, kind) { markDirty(); refresh(); say(LINES[kind](label), kind === 'livery' ? 'pleased' : 'focused'); },
+    replace(b, label, id) { save.career.team.entries[0].build = b; markDirty(); refresh(); say(chatter.react('preset', label, id)); },
+    changed(label, kind, value) { markDirty(); refresh(); say(chatter.react(kind, label, value)); },
   });
   const refresh = () => { garage.sync(); hud(); rebuild(); };
   const damage = $<HTMLButtonElement>('damage');
-  damage.onclick = () => { damaged = !damaged; damage.setAttribute('aria-pressed', String(damaged)); rebuild(); damage.blur(); say(damaged ? 'Ouch. A lost emitter and a torn panel. I can fix that, but not by staring at it.' : 'Good as new. Try not to put it in a wall.', damaged ? 'unimpressed' : 'pleased'); };
+  damage.onclick = () => { damaged = !damaged; damage.setAttribute('aria-pressed', String(damaged)); rebuild(); damage.blur(); say(chatter.damage(damaged)); };
+  $('talk').onclick = () => { say(chatter.poke()); $('talk').blur(); };
+
+  // ---- slide-out panels (one at a time): configure car, build report
+  const drawer = $('drawer');
+  function openPanel(p: typeof panel) {
+    panel = panel === p ? null : p;
+    drawer.classList.toggle('open', !!panel); drawer.toggleAttribute('inert', !panel); $('shop').classList.toggle('aside', !!panel); shop.aside(!!panel);
+    $('garage').hidden = panel !== 'configure'; $('reportbody').hidden = panel !== 'report'; $('drawer-title').textContent = panel === 'report' ? 'Build report' : 'Configure car';
+    resize();
+    for (const id of ['hot-configure', 'dk-configure']) $(id).setAttribute('aria-pressed', String(panel === 'configure'));
+    for (const id of ['hot-report', 'dk-report']) $(id).setAttribute('aria-pressed', String(panel === 'report'));
+  }
+  const tap = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
+  tap('hot-configure', () => openPanel('configure')); tap('dk-configure', () => openPanel('configure')); tap('hot-report', () => openPanel('report')); tap('dk-report', () => openPanel('report')); tap('drawer-x', () => openPanel(panel));
+  tap('hot-track', () => { openPanel(null); show('track'); });
 
   // ---- camera: the workshop pose (drag to turn the car on its cradles) or the free Inspect camera (drag to orbit, wheel to zoom, car hovers)
   const el = renderer.domElement;
@@ -88,18 +101,20 @@ async function start() {
     angles.textContent = '';
     for (const a of inspect ? angleSets.free : angleSets.shop) { const b = document.createElement('button'); b.textContent = a[0]; b.onclick = () => { if (inspect) { yaw = a[1]; pitch = (a as [string, number, number])[2]; spin = false; } else carYaw = a[1]; b.blur(); }; angles.append(b); }
     if (inspect) { const b = document.createElement('button'); b.textContent = 'Turntable'; b.onclick = () => { spin = !spin; b.blur(); }; angles.append(b); }
-    $('ridegrp').hidden = !inspect; $('shop').classList.toggle('inspect', inspect); $('inspect').setAttribute('aria-pressed', String(inspect));
-    $('hint').innerHTML = inspect ? 'Drag to orbit, scroll to zoom. <kbd data-key="forward">W</kbd> <kbd data-key="reverse">S</kbd> thrust, <kbd data-key="left">A</kbd> <kbd data-key="right">D</kbd> steer, <kbd data-key="ride">Space</kbd> ride height.' : 'Drag the car to turn it on its cradles. Inspect gives you a free camera and lets it hover.';
+    $('ridegrp').hidden = !inspect; $('inspgrp').hidden = !inspect; $('hint').hidden = !inspect; $('shop').classList.toggle('inspect', inspect); $('hot-inspect').setAttribute('aria-pressed', String(inspect));
+    $('hint').innerHTML = 'Drag to orbit, scroll to zoom. <kbd data-key="forward">W</kbd> <kbd data-key="reverse">S</kbd> thrust, <kbd data-key="left">A</kbd> <kbd data-key="right">D</kbd> steer, <kbd data-key="ride">Space</kbd> ride height.';
     stage.hangar.visible = inspect; stage.catcher.visible = !inspect; stands.visible = !inspect; resize();
   }
-  $('inspect').onclick = () => { inspect = !inspect; if (inspect) { spin = true; } modeUi(); $('inspect').blur(); };
+  const toggleInspect = () => { inspect = !inspect; if (inspect) spin = true; modeUi(); };
+  tap('hot-inspect', toggleInspect); tap('dk-exit', toggleInspect);
   for (const r of ['low', 'medium', 'high'] as const) { const b = document.createElement('button'); b.dataset.r = r; b.textContent = r === 'medium' ? 'Mid' : r[0].toUpperCase() + r.slice(1); b.onclick = () => { save.settings.rideHeight = r; markDirty(); hud(); b.blur(); }; rides.append(b); }
 
   // ---- views
   function show(v: typeof view) {
-    view = v;
+    const entering = v === 'workshop' && view !== 'workshop'; view = v;
     for (const id of ['workshop', 'track', 'saves'] as const) { $(id).hidden = id !== v; $(`tab-${id}`).setAttribute('aria-selected', String(id === v)); }
     if (v === 'workshop') $('shopcar').prepend(el);
+    if (entering) { shop.newVisit((Math.random() * 1e9) | 0, t); nextMutter = t + 30 + Math.random() * 30; if (Math.random() < 0.7) setTimeout(() => { if (view === 'workshop') say(chatter.greet()); }, 1100); }
     if (v === 'track') { const b = build(); $('carline').textContent = `Your car: #${b.number}, ${CHASSIS[b.chassis]}, ${MOUNTS[b.mount]}, ${b.emitters} emitters.`; }
     resize();
   }
@@ -135,7 +150,7 @@ async function start() {
     if (!inspect) {
       // Level camera with the principal point moved to the painted horizon, so car and room share one perspective.
       camera.fov = 41.6; camera.aspect = 1600 / 1140; camera.setViewOffset(1600, 1140, 0, 240, 1600, 900);
-    } else { camera.clearViewOffset(); camera.fov = w / h < 1.2 ? 44 : 32; camera.aspect = w / h; }
+    } else { const sh = panel ? drawer.offsetWidth / 2 : 0; if (sh) camera.setViewOffset(w, h, sh, 0, w, h); else camera.clearViewOffset(); camera.fov = w / h < 1.2 ? 44 : 32; camera.aspect = w / h; }
     camera.updateProjectionMatrix();
   }
   new ResizeObserver(resize).observe($('shopcar'));
@@ -150,7 +165,7 @@ async function start() {
   $('copy').onclick = async () => { backup.value = JSON.stringify(save); try { await navigator.clipboard.writeText(backup.value); note('Backup copied. Paste it into a text file to keep it.'); } catch { backup.select(); note('Copy is blocked here. The text is selected: press Ctrl+C or Cmd+C.'); } };
   $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = s; markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); };
 
-  $('loading').hidden = true; show('workshop'); modeUi(); refresh(); backup.value = JSON.stringify(save);
+  $('loading').hidden = true; show('workshop'); modeUi(); refresh(); setTimeout(() => say(chatter.greet()), 1200); backup.value = JSON.stringify(save);
   $('savestate').textContent = save.savedAt ? 'Save loaded' : 'New game';
   readCloud().then((s) => { if (s && s.savedAt > save.savedAt && !dirty) { save = s; refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); } });
 
@@ -162,6 +177,8 @@ async function start() {
     if (paused || !showing || !car) { if (showing && paused) renderer.render(scene, camera); return; }
     t += dt; if (spin && inspect) yaw += dt * 0.22;
     car.update(t, dt, drive()); stage.key.intensity = LIGHT.keyPower * (inspect ? 1 : shop.sun(t) / 0.95); if (!inspect) shop.update(t);
+    if (bubble.classList.contains('show')) bubble.style.right = `${Math.max(2, 100 - shop.headX() + 8).toFixed(1)}%`;
+    if (t > nextMutter) { nextMutter = t + 40 + Math.random() * 55; if (!bubble.classList.contains('show') && !inspect) say(chatter.mutter(shop.hasCat())); }
     if (inspect) { const tx = 0, ty = 0.75; camera.position.set(tx + Math.sin(yaw) * Math.cos(pitch) * dist, ty + Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist); camera.lookAt(tx, ty, 0); car.group.position.set(0, 0, 0); car.group.rotation.y = 0; }
     else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.15, 0, 0); car.group.rotation.y = carYaw; }
     stands.position.copy(car.group.position); stands.rotation.y = car.group.rotation.y;

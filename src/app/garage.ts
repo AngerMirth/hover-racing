@@ -7,10 +7,11 @@ import { CHASSIS, CONTROLS, ENGINES, LIVERIES, MOUNTS, PRESETS, clone } from '..
  */
 export interface GarageHooks {
   build(): CarBuild;
-  replace(b: CarBuild, label: string): void;
-  changed(label: string, kind: 'preset' | 'chassis' | 'mount' | 'engine' | 'emitters' | 'control' | 'finish' | 'livery' | 'aero'): void;
+  replace(b: CarBuild, label: string, id: string): void;
+  changed(label: string, kind: ChangeKind, value: string): void;
 }
-type Kind = Parameters<GarageHooks['changed']>[1];
+export type ChangeKind = 'preset' | 'chassis' | 'mount' | 'engine' | 'emitters' | 'control' | 'finish' | 'livery' | 'aero';
+type Kind = ChangeKind;
 interface Field { id: string; label: string; kind: Kind; opts: [string, string][]; get(b: CarBuild): string; set(b: CarBuild, v: string): void }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
@@ -48,14 +49,14 @@ export function buildGarage(root: HTMLElement, h: GarageHooks) {
   const cards = el('div', 'cards'); paneOf.cars.append(el('p', 'hint', 'Start from an example car, then change anything.'), cards);
   for (const p of PRESETS) {
     const b = el('button', 'card'), n = el('b', '', p.name), s = el('span', '', p.note); b.dataset.id = p.id; b.append(n, s);
-    b.onclick = () => h.replace(clone(p.build), p.name); cards.append(b);
+    b.onclick = () => h.replace(clone(p.build), p.name, p.id); cards.append(b);
   }
   syncs.push(() => cards.querySelectorAll<HTMLButtonElement>('button').forEach((x) => x.setAttribute('aria-pressed', String(JSON.stringify(PRESETS.find((p) => p.id === x.dataset.id)!.build) === JSON.stringify(h.build())))));
 
   // ---- option rows
   for (const tab of ['body', 'power'] as const) for (const f of FIELDS[tab]) {
     const row = el('div', 'field'), lab = el('span', 'lab', f.label), chips = el('div', 'chips'); row.append(lab, chips); paneOf[tab].append(row);
-    const buttons = f.opts.map(([v, name]) => { const b = el('button', '', name); b.onclick = () => { f.set(h.build(), v); h.changed(name, f.kind); }; chips.append(b); return [v, b] as const; });
+    const buttons = f.opts.map(([v, name]) => { const b = el('button', '', name); b.onclick = () => { f.set(h.build(), v); h.changed(name, f.kind, v); }; chips.append(b); return [v, b] as const; });
     syncs.push(() => {
       const cur = f.get(h.build()); for (const [v, b] of buttons) b.setAttribute('aria-pressed', String(v === cur));
       if (f.id === 'eng0') lab.textContent = h.build().mount === 'stacked' ? 'Lower engine' : 'Left engine';
@@ -68,7 +69,7 @@ export function buildGarage(root: HTMLElement, h: GarageHooks) {
   const aero = el('div', 'chips'); paneOf.aero.append(aero);
   for (const [k, name] of AERO) {
     const b = el('button', '', name); b.setAttribute('role', 'switch');
-    b.onclick = () => { const a = h.build().aero; a[k] = !a[k]; h.changed(`${name} ${a[k] ? 'fitted' : 'removed'}`, 'aero'); }; aero.append(b);
+    b.onclick = () => { const a = h.build().aero; a[k] = !a[k]; h.changed(`${name} ${a[k] ? 'fitted' : 'removed'}`, 'aero', `${k}:${a[k] ? 'on' : 'off'}`); }; aero.append(b);
     syncs.push(() => b.setAttribute('aria-pressed', String(h.build().aero[k])));
   }
 
@@ -78,7 +79,7 @@ export function buildGarage(root: HTMLElement, h: GarageHooks) {
   for (const [id, L] of Object.entries(LIVERIES)) {
     const b = el('button', 'swatch'), bars = el('span', 'bars');
     for (const c of [L.base, L.second, L.accent]) { const i = el('i'); i.style.background = c; bars.append(i); }
-    b.append(bars, el('span', 'nm', L.name)); b.onclick = () => { h.build().livery = id; h.changed(L.name, 'livery'); }; sw.append(b);
+    b.append(bars, el('span', 'nm', L.name)); b.onclick = () => { h.build().livery = id; h.changed(L.name, 'livery', id); }; sw.append(b);
     syncs.push(() => b.setAttribute('aria-pressed', String(h.build().livery === id)));
   }
 

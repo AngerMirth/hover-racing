@@ -2,8 +2,8 @@
  * Pure animation timelines for the illustrated scenes. Everything is a function of the game clock `t`, so a paused game freezes the scene,
  * nothing needs saving, and it is cheap to test. Randomness is hashed from the slot number (the same "random" pattern every run).
  */
-const hash = (n: number) => { let x = Math.imul(n | 0, 0x9e3779b1) ^ 0x85ebca6b; x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d); x ^= x >>> 12; return ((x >>> 0) % 100000) / 100000; };
-const smooth = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c); };
+export const hash = (n: number) => { let x = Math.imul(n | 0, 0x9e3779b1) ^ 0x85ebca6b; x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d); x ^= x >>> 12; return ((x >>> 0) % 100000) / 100000; };
+export const smooth = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c); };
 
 /** 0 = eyes open, 1 = closed. A blink every ~3 s at an irregular moment, a quarter of them double. */
 export function blink(t: number) {
@@ -36,3 +36,49 @@ export function motes(t: number, n: number, w: number, h: number) {
     return { x: hash(i + 90) * w + Math.sin(t * (0.3 + hash(i + 3) * 0.5) + ph) * 14, y, r: 1.2 + hash(i + 7) * 2.2, a: (0.25 + 0.55 * Math.abs(Math.sin(t * (0.8 + hash(i + 13)) + ph))) * Math.sin((y / h) * Math.PI) };
   });
 }
+
+/**
+ * A scheduled minor event: once per `period` seconds one run of `dur` seconds starts at a hashed moment inside the slot.
+ * Returns progress 0..1 while it runs, else -1. `key` decorrelates event kinds; `first` pins the start of the first slot (the visit's "spotlight").
+ */
+export function evt(u: number, period: number, dur: number, key: number, first?: number) {
+  if (u < 0) return -1;
+  const k = Math.floor(u / period), s = first !== undefined && k === 0 ? Math.min(first, period - dur) : hash(k * 13 + key * 101) * (period - dur), x = u - k * period - s;
+  return x < 0 || x >= dur ? -1 : x / dur;
+}
+/** Which slot an event belongs to (for per-run choices such as direction). */
+export const evtSlot = (u: number, period: number) => Math.max(0, Math.floor(u / period));
+/** Runs completed so far plus the eased fraction of the current run: for effects that leave something changed (clouds blown along). */
+export function evtAccum(u: number, period: number, dur: number, key: number, first?: number) {
+  if (u < 0) return 0;
+  const k = Math.floor(u / period), s = first !== undefined && k === 0 ? Math.min(first, period - dur) : hash(k * 13 + key * 101) * (period - dur);
+  return k + smooth((u - k * period - s) / dur);
+}
+/** A fluorescent tube stuttering: brightness 0.12..1 across an event's progress, settling at 1. */
+export function flicker(p: number) { if (p < 0 || p > 0.88) return 1; return hash(Math.floor(p * 15) + 5) < 0.5 ? 0.12 : 1; }
+
+export const GESTURES = ['nod', 'shrug', 'lean', 'sigh', 'tilt', 'lookUp', 'shake'] as const;
+export type Gesture = (typeof GESTURES)[number];
+/** An idle gesture: one slot in four-fifths of 6.5 s slots holds a 1.8 s gesture chosen by hash. */
+export function idleGesture(u: number): { name: Gesture; p: number } | null {
+  if (u < 3) return null;
+  const SLOT = 6.5, k = Math.floor(u / SLOT), x = u - k * SLOT, at = 0.5 + hash(k + 400) * 3.5;
+  if (hash(k + 450) < 0.25 || x < at || x > at + 1.8) return null;
+  return { name: GESTURES[Math.floor(hash(k + 500) * GESTURES.length)], p: (x - at) / 1.8 };
+}
+/** Body offsets (px in the 1600x900 scene) for a gesture at progress p. */
+export function gesturePose(name: Gesture, p: number) {
+  const env = Math.sin(Math.PI * Math.min(1, Math.max(0, p))), o = { dx: 0, dy: 0, head: 0, headDy: 0, lookY: 0 };
+  switch (name) {
+    case 'nod': o.headDy = 8 * Math.sin(p * Math.PI * 3) * env; o.head = 1.5 * Math.sin(p * Math.PI * 3); break;
+    case 'shrug': o.dy = -10 * env; o.head = -3.5 * env; break;
+    case 'lean': o.dx = -16 * env; o.head = -2.5 * env; break;
+    case 'sigh': o.dy = 7 * env * env; o.headDy = 5 * env; break;
+    case 'tilt': o.head = 5 * env; break;
+    case 'lookUp': o.head = -3 * env; o.lookY = -6 * env; break;
+    case 'shake': o.head = 4.5 * Math.sin(p * Math.PI * 4) * (1 - p); break;
+  }
+  return o;
+}
+/** A hover racer passing the door: slot index and progress (period seconds apart, `dur` seconds long). */
+export function pass(u: number, period: number, dur: number) { const k = Math.floor(u / period), x = u - k * period; return { k, p: x < dur ? x / dur : -1 }; }

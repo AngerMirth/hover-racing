@@ -16,3 +16,35 @@ test('the scene animation timelines stay in range, repeat deterministically and 
   const f = Array.from({ length: 300 }, (_, i) => flyby(i * 0.1)).filter((x) => x >= 0); assert.ok(f.length > 60 && Math.max(...f) < 1);
   for (const m of motes(10, 30, 700, 300)) assert.ok(m.y >= 0 && m.y <= 300 && m.a >= 0 && m.a <= 1);
 });
+
+import { EVENTS, makeVisit } from '../src/art/director.ts';
+import { evt, evtAccum, flicker, gesturePose, GESTURES, idleGesture, pass } from '../src/art/life.ts';
+
+test('scheduled events run once per slot, deterministically, and the spotlight starts early', () => {
+  for (const [kind, E] of Object.entries(EVENTS)) {
+    let runs = 0, was = -1;
+    for (let u = 0; u < E.period * 12; u += 0.05) { const p = evt(u, E.period, E.dur, E.key); assert.ok(p === -1 || (p >= 0 && p < 1), kind); if (p >= 0 && was < 0) runs++; was = p; }
+    assert.ok(runs >= 11 && runs <= 12, `${kind} runs about once per slot (${runs})`);
+  }
+  assert.equal(evt(-1, 20, 5, 1), -1); assert.ok(evt(2.5, 20, 5, 1, 2) > 0.09 && evt(2.5, 20, 5, 1, 2) < 0.11, 'the first run starts when asked');
+  assert.ok(evtAccum(100, 20, 5, 1) >= 4.9 && evtAccum(100, 20, 5, 1) <= 6.1);
+  for (let p = 0; p <= 1; p += 0.01) { const f = flicker(p); assert.ok(f >= 0.1 && f <= 1); } assert.equal(flicker(-1), 1);
+  const ps = Array.from({ length: 400 }, (_, i) => pass(i * 0.1, 12, 4.5).p).filter((x) => x >= 0); assert.ok(ps.length > 100 && Math.max(...ps) < 1);
+});
+
+test('every visit is a valid, different arrangement with its own set of minor events', () => {
+  const doors = new Set<number>(), spots = new Set<string>(), sets = new Set<string>(); let cats = 0, notes = 0;
+  for (let s = 1; s <= 300; s++) {
+    const v = makeVisit(s); assert.deepEqual(v, makeVisit(s));
+    assert.ok(v.door >= -10 && v.door <= 70 && v.active.length >= 3 && v.active.length <= 4 && v.active.includes(v.spotlight) && v.first >= 1.2 && v.first <= 4);
+    assert.ok(v.clouds.length >= 2 && v.emitters >= 1 && v.emitters <= 3 && v.flyEvery >= 9 && v.flyEvery <= 18 && v.teus.length === 5);
+    doors.add(v.door); spots.add(v.spotlight); sets.add(v.active.slice().sort().join()); if (v.cat) cats++; if (v.note) notes++;
+  }
+  assert.ok(doors.size > 40 && spots.size === 7 && sets.size > 15, 'plenty of variety'); assert.ok(cats > 90 && cats < 210 && notes > 120);
+});
+
+test('gestures are bounded and the idle schedule uses them all', () => {
+  const used = new Set<string>();
+  for (let u = 0; u < 400; u += 0.05) { const g = idleGesture(u); if (g) { used.add(g.name); assert.ok(g.p >= 0 && g.p <= 1); const o = gesturePose(g.name, g.p); assert.ok(Math.abs(o.dx) <= 17 && Math.abs(o.dy) <= 11 && Math.abs(o.head) <= 6 && Math.abs(o.headDy) <= 9 && Math.abs(o.lookY) <= 7); } }
+  assert.equal(used.size, GESTURES.length);
+});
