@@ -52,8 +52,12 @@ export const outlineMaterial = new THREE.ShaderMaterial({
   side: THREE.BackSide, uniforms: outlineUniforms,
   vertexShader: `uniform vec2 uRes; uniform float uPx;
     void main() {
-      vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      vec3 n = normalize(normalMatrix * normal);
+      vec4 p4 = vec4(position, 1.0); vec3 nn = normal;
+      #ifdef USE_INSTANCING
+      p4 = instanceMatrix * p4; nn = mat3(instanceMatrix) * nn;
+      #endif
+      vec4 clip = projectionMatrix * modelViewMatrix * p4;
+      vec3 n = normalize(normalMatrix * nn);
       vec2 dir = (projectionMatrix * vec4(n, 0.0)).xy; float l = length(dir); dir = l > 1e-4 ? dir / l : vec2(0.0);
       float w = uPx * clamp(26.0 / max(clip.w, 0.1), 0.55, 1.8);
       clip.xy += dir * (w * 2.0 / uRes) * clip.w;

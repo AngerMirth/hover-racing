@@ -8,7 +8,7 @@ import { type Layout, type Track, createTrack, groundHeight, roughness } from '.
 import { KESTREL } from '../race/kestrel.ts';
 import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
-import { buildTrackScene } from '../race/view.ts';
+import { SUN, buildTrackScene } from '../race/view.ts';
 import { createAudio } from './audio.ts';
 
 const FIELD = 20, GRID_SLOT = 11;
@@ -175,14 +175,14 @@ export function startRace(o: RaceOptions) {
         const back = height / Math.tan(pitch + fov * 0.2 * rad), reach = height / Math.tan(pitch);
         const jig = () => (Math.random() - 0.5) * (shake + 0.04 * frac * frac + car.compression * 0.06);
         const cx = chase.x - Math.sin(camYaw) * back, cz = chase.z - Math.cos(camYaw) * back, cy = Math.max(ground + (mode === 'race' ? 4 : 1.8), camY + height);
-        camera.position.set(cx + jig(), cy + jig(), cz + jig());
+        camera.position.set(cx + jig(), cy + jig(), cz + jig()); view.follow(camera.position);
         camera.lookAt(cx + Math.sin(camYaw) * reach, cy - Math.tan(pitch) * reach, cz + Math.cos(camYaw) * reach);
         camera.fov = fov; camera.updateProjectionMatrix();
         // gantry beams would hang between the camera and the car, so they step aside as it passes
         for (const g of view.gantries) { const d = ((car.s - g.s) % TRACK.length + TRACK.length) % TRACK.length; g.top.visible = !(d < back + 6 || d > TRACK.length - 3); }
         view.streak(x, y, z, car.vx, car.vz, Math.max(0, (speed - 28) / 45), dt, mode === 'follow');
         $('vignette').style.opacity = String(Math.min(1, Math.max(0, (speed - 35) / 45)));
-        view.key.position.set(x + 14, y + 26, z - 10); view.key.target.position.set(x, y - 1, z);
+        view.key.position.set(x + SUN.x * 32, y + SUN.y * 32, z + SUN.z * 32); view.key.target.position.set(x, y - 1, z);
       }
       for (let i = 0; i < N; i++) if (i !== pi) placeCar(i, a, dt, paused, false);
       if (!paused) {

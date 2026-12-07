@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import { canvas, rng } from '../art/kit.ts';
+import { INK, LIGHT, PALETTE } from '../art/tokens.ts';
+import { bake, outlineHull, outlineMaterial, toon, type ToonOptions } from '../art/toon.ts';
 import { type Track, elevAt, groundHeight, halfAt, sampleAt, project } from './track.ts';
 
 const FONT = "'Chakra Petch', 'Arial Narrow', sans-serif";
 const repeat = (t: THREE.Texture) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+
+/** Warm haze: the sky's horizon colour, the fog and the far ground all meet here, so distance reads as golden-hour air. */
+const HAZE = '#f3c48c';
+/** Where the sun is, as a direction from the world (the key light and the painted sun in the sky both use it, so shadows point away from it). */
+export const SUN = new THREE.Vector3(24, 17, -11).normalize();
 
 /** A strip following the track. at(s, i) returns [lateral, height] for across-step i. */
 function ribbon(t: Track, from: number, to: number, across: number, ds: number, at: (s: number, i: number) => [number, number], vScale: number, m: THREE.Material) {
@@ -17,100 +24,176 @@ function ribbon(t: Track, from: number, to: number, across: number, ds: number, 
   const o = new THREE.Mesh(g, m); o.receiveShadow = true; return o;
 }
 
-const board = (text: string, bg: string, fg: string, w = 512, h = 96) => canvas(w, h, (c) => { c.fillStyle = bg; c.fillRect(0, 0, w, h); c.fillStyle = fg; c.font = `italic 700 ${h * 0.62}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, w / 2, h / 2, w - 30); c.fillStyle = '#12151b'; c.fillRect(0, 0, w, 6); c.fillRect(0, h - 6, w, 6); });
+/** Painted sign board with an inked border. */
+const board = (text: string, bg: string, fg: string, w = 512, h = 96) => canvas(w, h, (c) => {
+  c.fillStyle = bg; c.fillRect(0, 0, w, h); c.fillStyle = fg; c.font = `italic 700 ${h * 0.62}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, w / 2, h / 2 + 2, w - 40);
+  c.strokeStyle = INK; c.lineWidth = 10; c.strokeRect(0, 0, w, h);
+});
+
+/** The painted sky: stepped colour bands, a hard-edged sun, flat clouds and three layers of hazy ridges. Wrapped on a dome that follows the camera. */
+function skyTexture() {
+  return canvas(2048, 1024, (c, w, h) => {
+    const hz = h / 2, cuts = [0, 0.2, 0.38, 0.54, 0.68, 0.8, 0.9, 0.96, 1], cols = ['#3b7fe0', '#4f95ee', '#66adf5', '#88c3fa', '#b2d9f8', '#f6e0b4', '#ffd79e', '#ffcb8c'];
+    cols.forEach((col, i) => { c.fillStyle = col; c.fillRect(0, cuts[i] * hz, w, (cuts[i + 1] - cuts[i]) * hz + 1); });
+    c.fillStyle = HAZE; c.fillRect(0, hz, w, hz);
+    // the sun, placed where the key light is
+    let phi = Math.atan2(SUN.z, -SUN.x); if (phi < 0) phi += Math.PI * 2;
+    const sx = (phi / (Math.PI * 2)) * w, sy = h * (0.5 - Math.asin(SUN.y) / Math.PI);
+    for (const [r, col, a] of [[92, '#fff0c0', 0.25], [60, '#ffeaa8', 0.38], [38, '#fff4cc', 1], [26, '#fffdf0', 1]] as const) { c.globalAlpha = a; c.fillStyle = col; c.beginPath(); c.arc(sx, sy, r, 0, 7); c.fill(); }
+    c.globalAlpha = 1;
+    // flat clouds: a shaded body, a lit top, a flat underside, a thin cool ink line
+    const r = rng(31);
+    for (let i = 0; i < 18; i++) {
+      const x = 260 + r() * (w - 520), y = hz - (0.14 + r() * 0.5) * hz * 0.8 - 40, sp = 44 + r() * 26, n = 4 + ((r() * 3) | 0);
+      if (Math.hypot(x - sx, y - sy) < 260) continue;
+      const bumps = Array.from({ length: n }, (_, k) => ({ x: x + k * sp, r: 30 + r() * 34 }));
+      const shape = (dx: number, dy: number, shrink: number) => { c.beginPath(); for (const b of bumps) { c.moveTo(b.x + dx + b.r - shrink, y + dy); c.arc(b.x + dx, y + dy, Math.max(4, b.r - shrink), 0, 7); } };
+      c.save(); c.beginPath(); c.rect(x - 200, y - 260, n * sp + 400, 260 + 14); c.clip();
+      c.fillStyle = '#f2c7ad'; c.strokeStyle = '#6b5a92'; c.lineWidth = 5; shape(0, 0, 0); c.fill(); c.stroke();
+      c.fillStyle = '#fff8e8'; shape(-5, -9, 7); c.fill();
+      c.restore();
+    }
+    // ridges
+    const ridge = (col: string, amp: number, fs: number[], ph: number, lip: string | null) => {
+      c.beginPath(); c.moveTo(0, hz + 30);
+      for (let x = 0; x <= w; x += 4) { const a = x / w * Math.PI * 2; let v = 0; fs.forEach((f, k) => { v += Math.sin(f * a + ph * (k + 1)) * [0.55, 0.3, 0.15][k]; }); c.lineTo(x, hz - amp * (0.5 + 0.5 * v) - 6); }
+      c.lineTo(w, hz + 30); c.closePath(); c.fillStyle = col; c.fill(); if (lip) { c.strokeStyle = lip; c.lineWidth = 3; c.stroke(); }
+    };
+    ridge('#e2adaa', 70, [3, 8, 17], 1.1, null);
+    ridge('#c68ea8', 52, [5, 11, 23], 2.3, null);
+    ridge('#9a739f', 34, [7, 15, 31], 0.4, '#5a4a82');
+    c.fillStyle = HAZE; c.fillRect(0, hz + 6, w, 40); // the ridges stand in the haze
+  });
+}
 
 export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const scene = new THREE.Scene(), r = rng(7);
-  scene.environment = environment; scene.environmentIntensity = 0.55;
-  scene.background = canvas(8, 512, (c) => { const g = c.createLinearGradient(0, 0, 0, 512); g.addColorStop(0, '#0d1330'); g.addColorStop(0.34, '#3a2c5e'); g.addColorStop(0.47, '#b5566b'); g.addColorStop(0.52, '#e08a5a'); g.addColorStop(0.62, '#4a3550'); g.addColorStop(1, '#1a1c28'); c.fillStyle = g; c.fillRect(0, 0, 8, 512); });
-  scene.fog = new THREE.Fog('#5a3a58', 130, 620);
-  const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, ...o });
+  scene.environment = environment; scene.environmentIntensity = 0.3;
+  scene.background = new THREE.Color(HAZE);
+  scene.fog = new THREE.Fog(HAZE, 110, 640);
+  /** Flat, stepped-light surface from the shared toon ramp (one shader program for everything in the world). */
+  const tn = (color: string, o: ToonOptions = {}) => toon({ color, spec: 0, rim: 0, side: THREE.DoubleSide, ...o });
   const lit = (color: string) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
+  /** Add an inked outline to one mesh (a smoothed back-face shell, constant screen width). */
+  const inked = <T extends THREE.Mesh>(m: T) => { const h = outlineHull([m.geometry]); if (h) m.add(h); return m; };
 
-  const key = new THREE.DirectionalLight('#ffd9b0', 2.1); key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
-  Object.assign(key.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, far: 80 }); key.shadow.normalBias = 0.03;
-  scene.add(key, key.target, new THREE.HemisphereLight('#7fa6ff', '#3a2430', 0.9));
+  // sky dome: follows the camera, so it never parallaxes; painted bands, sun, clouds and ridges
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1200, 48, 24), new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
+  dome.renderOrder = -10; dome.frustumCulled = false; scene.add(dome);
 
-  const gridTex = repeat(canvas(256, 256, (c) => { c.fillStyle = '#242a35'; c.fillRect(0, 0, 256, 256); c.strokeStyle = '#3a4354'; c.lineWidth = 4; c.strokeRect(0, 0, 256, 256); for (let i = 0; i < 300; i++) { c.fillStyle = r() > 0.5 ? '#2c3340' : '#1d222c'; c.fillRect(r() * 256, r() * 256, 6, 6); } }));
-  gridTex.repeat.set(220, 220);
+  const key = new THREE.DirectionalLight('#ffd49a', LIGHT.keyPower); key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
+  Object.assign(key.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15, far: 90 }); key.shadow.normalBias = 0.03;
+  scene.add(key, key.target, new THREE.HemisphereLight('#9fcfff', '#e3a56c', 1.15));
+
+  // the land: broad hand-painted patches of two or three greens and ochres, repeated across the whole ground
+  const landTex = repeat(canvas(512, 512, (c) => {
+    c.fillStyle = '#a9b457'; c.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 26; i++) { c.fillStyle = ['#9aaa4e', '#b9c462', '#c6b25c'][i % 3]; c.beginPath(); c.ellipse(r() * 512, r() * 512, 30 + r() * 70, 18 + r() * 40, r() * 3, 0, 7); c.fill(); }
+    c.fillStyle = '#7f9444'; for (let i = 0; i < 70; i++) { const x = r() * 512, y = r() * 512; c.beginPath(); c.moveTo(x, y); c.lineTo(x + 6, y - 15); c.lineTo(x + 12, y); c.closePath(); c.fill(); }
+  }));
+  landTex.repeat.set(26, 26);
   // the lowest road sets the level of the surrounding land; embankments and verges rise from it to the road
   const gy = Math.min(0, ...t.elev) - 0.08, xs = t.samples.map((q) => q.x), zs = t.samples.map((q) => q.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(2600, 2600), std({ map: gridTex, roughness: 1 })); ground.rotation.x = -Math.PI / 2; ground.position.set(cx, gy, cz); scene.add(ground);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(2600, 2600), tn('#ffffff', { map: landTex })); ground.rotation.x = -Math.PI / 2; ground.position.set(cx, gy, cz); ground.receiveShadow = true; scene.add(ground);
 
+  // racing surface: flat slate with painted slabs, an inked edge, yellow edge lines and cream lane dashes
   const asphalt = repeat(canvas(512, 512, (c) => {
-    c.fillStyle = '#30353f'; c.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 5000; i++) { c.fillStyle = r() > 0.5 ? '#3a404b' : '#272b34'; c.fillRect(r() * 512, r() * 512, 3, 3 + r() * 6); }
-    c.fillStyle = '#f2a900'; c.fillRect(8, 0, 10, 512); c.fillRect(494, 0, 10, 512);
-    c.fillStyle = '#e9edf3'; for (let y = 0; y < 512; y += 64) { c.fillRect(168, y + 8, 5, 28); c.fillRect(339, y + 8, 5, 28); } // short lane dashes every 3 m
-    c.fillStyle = 'rgba(233,237,243,.55)'; for (let y = 0; y < 512; y += 32) { c.fillRect(24, y + 4, 14, 5); c.fillRect(474, y + 4, 14, 5); } // edge ticks every 1.5 m
-    c.fillStyle = 'rgba(255,255,255,.1)'; for (let y = 0; y < 512; y += 128) c.fillRect(44, y + 96, 424, 7); // faint cross bands every 6 m
-    c.fillStyle = 'rgba(255,255,255,.13)'; c.fillRect(20, 440, 472, 16);
+    c.fillStyle = '#5a6479'; c.fillRect(0, 0, 512, 512);
+    c.fillStyle = '#515b70'; for (let y = 0; y < 512; y += 128) c.fillRect(30, y, 452, 64); // alternating slabs every 6 m
+    c.fillStyle = INK; c.fillRect(0, 0, 8, 512); c.fillRect(504, 0, 8, 512); c.fillRect(0, 0, 512, 0);
+    c.fillStyle = '#ffc23d'; c.fillRect(8, 0, 12, 512); c.fillRect(492, 0, 12, 512);
+    c.fillStyle = INK; c.fillRect(20, 0, 3, 512); c.fillRect(489, 0, 3, 512);
+    c.fillStyle = '#fff3d6'; for (let y = 0; y < 512; y += 64) { c.fillRect(168, y + 8, 6, 28); c.fillRect(339, y + 8, 6, 28); } // short lane dashes every 3 m
+    c.fillStyle = 'rgba(255,243,214,.55)'; for (let y = 0; y < 512; y += 32) { c.fillRect(28, y + 4, 14, 5); c.fillRect(470, y + 4, 14, 5); } // edge ticks every 1.5 m
+    c.fillStyle = 'rgba(255,255,255,.1)'; c.fillRect(44, 440, 424, 16);
   }));
   const core = (s: number) => Math.min(t.core, halfAt(t, s));
-  scene.add(ribbon(t, 0, t.length, 8, 2, (s, i) => { const h = core(s); return [h - (i / 8) * h * 2, elevAt(t, s)]; }, 24, std({ map: asphalt, roughness: 0.78 })));
+  scene.add(ribbon(t, 0, t.length, 8, 2, (s, i) => { const h = core(s); return [h - (i / 8) * h * 2, elevAt(t, s)]; }, 24, tn('#ffffff', { map: asphalt })));
   // runoff: paved recovery area between the racing surface and the barrier, wide where a mistake is likely
-  const runoffTex = repeat(canvas(256, 256, (c) => { c.fillStyle = '#3a4650'; c.fillRect(0, 0, 256, 256); for (let i = 0; i < 2500; i++) { c.fillStyle = r() > 0.5 ? '#44515c' : '#303a43'; c.fillRect(r() * 256, r() * 256, 3, 3 + r() * 5); } c.strokeStyle = 'rgba(196,72,58,.35)'; c.lineWidth = 9; for (let k = -256; k < 512; k += 64) { c.beginPath(); c.moveTo(k, 256); c.lineTo(k + 256, 0); c.stroke(); } }));
-  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 1, 3, (s, i) => [side * (core(s) + i * (halfAt(t, s) - core(s))), elevAt(t, s) - 0.01], 14, std({ map: runoffTex, roughness: 0.9 })));
+  const runoffTex = repeat(canvas(256, 256, (c) => {
+    c.fillStyle = '#a9b4c8'; c.fillRect(0, 0, 256, 256);
+    c.strokeStyle = '#d9604c'; c.lineWidth = 9; for (let k = -256; k < 512; k += 96) { c.beginPath(); c.moveTo(k, 256); c.lineTo(k + 256, 0); c.stroke(); }
+    c.fillStyle = INK; c.fillRect(0, 0, 4, 256); c.fillRect(252, 0, 4, 256);
+  }));
+  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 1, 3, (s, i) => [side * (core(s) + i * (halfAt(t, s) - core(s))), elevAt(t, s) - 0.01], 14, tn('#ffffff', { map: runoffTex })));
   // raised kerbs at the inside edge of the racing surface through corners (painted for now; they do not yet act on the car)
-  const kerbTex = repeat(canvas(32, 64, (c) => { c.fillStyle = '#d6d2c8'; c.fillRect(0, 0, 32, 64); c.fillStyle = '#c0392b'; c.fillRect(0, 0, 32, 32); }));
+  const kerbTex = repeat(canvas(32, 64, (c) => { c.fillStyle = '#fff3d6'; c.fillRect(0, 0, 32, 64); c.fillStyle = '#e8412f'; c.fillRect(0, 0, 32, 32); c.fillStyle = INK; c.fillRect(0, 0, 32, 3); c.fillRect(0, 32, 32, 3); c.fillRect(0, 0, 3, 64); c.fillRect(29, 0, 3, 64); }));
   for (let i = 0, from = -1; i <= t.samples.length; i++) {
     const q = t.samples[i % t.samples.length], on = i < t.samples.length && Math.abs(q.k) > 1 / 240 && halfAt(t, q.s) > t.core + 1.5;
     if (on && from < 0) from = i; if ((!on || i === t.samples.length) && from >= 0) {
       const a = t.samples[from].s, b = t.samples[i - 1].s, side = Math.sign(t.samples[from + Math.floor((i - from) / 2)].k);
-      if (b - a > 14) scene.add(ribbon(t, a, b, 1, 2, (s, k) => [side * (core(s) + 0.1 + k * 1.5), elevAt(t, s) + 0.05], 6, std({ map: kerbTex, roughness: 0.6 })));
+      if (b - a > 14) scene.add(ribbon(t, a, b, 1, 2, (s, k) => [side * (core(s) + 0.1 + k * 1.5), elevAt(t, s) + 0.05], 6, tn('#ffffff', { map: kerbTex })));
       from = -1;
     }
   }
-  // verges: a level shelf for the lamp posts and boards, then an embankment down to the land
-  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 2, 4, (s, i) => { const h = halfAt(t, s), e = elevAt(t, s), drop = Math.max(10, (e - gy) * 3); return [side * (h + [0, 7, 7 + drop][i]), i === 2 ? gy : e - 0.02]; }, 20, std({ color: '#262c37', roughness: 1 })));
+  // verges: a level shelf of packed earth for the lamp posts and boards, then a grassy embankment down to the land
+  const vergeTex = repeat(canvas(64, 64, (c) => {
+    c.fillStyle = '#d6b078'; c.fillRect(0, 0, 32, 64); c.fillStyle = '#c29a60'; for (let i = 0; i < 9; i++) c.fillRect(r() * 30, r() * 60, 5, 3);
+    c.fillStyle = '#93a24c'; c.fillRect(32, 0, 32, 64); c.fillStyle = '#7f9444'; for (let i = 0; i < 6; i++) c.fillRect(34 + r() * 26, r() * 60, 3, 8);
+    c.fillStyle = INK; c.fillRect(0, 0, 2, 64);
+  }));
+  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 2, 4, (s, i) => { const h = halfAt(t, s), e = elevAt(t, s), drop = Math.max(10, (e - gy) * 3); return [side * (h + [0, 7, 7 + drop][i]), i === 2 ? gy : e - 0.02]; }, 20, tn('#ffffff', { map: vergeTex })));
 
-  const chevrons = repeat(canvas(256, 256, (c) => { c.fillStyle = '#20242c'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#ffb21e'; for (let y = 0; y < 256; y += 85) { c.beginPath(); c.moveTo(0, y); c.lineTo(128, y + 55); c.lineTo(256, y); c.lineTo(256, y + 30); c.lineTo(128, y + 85); c.lineTo(0, y + 30); c.fill(); } }));
+  const chevrons = repeat(canvas(256, 256, (c) => { c.fillStyle = '#2b2540'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#ffc23d'; for (let y = 0; y < 256; y += 85) { c.beginPath(); c.moveTo(0, y); c.lineTo(128, y + 55); c.lineTo(256, y); c.lineTo(256, y + 30); c.lineTo(128, y + 85); c.lineTo(0, y + 30); c.fill(); } }));
   chevrons.repeat.set(4, 1);
   for (const j of t.jumps) {
-    const a = Math.max(-halfAt(t, j.s), j.latMin), b = Math.min(halfAt(t, j.s), j.latMax), ramp = std({ map: chevrons, color: '#d9b48a', roughness: 0.85 });
-    scene.add(ribbon(t, j.s, j.s + j.length, 8, 1, (s, i) => { const lat = b - (i / 8) * (b - a); return [lat, groundHeight(t, Math.min(s, j.s + j.length - 0.001), lat) + 0.03]; }, 9, ramp));
-    scene.add(ribbon(t, j.s + j.length - 0.1, j.s + j.length, 1, 0.1, (s, i) => [i ? a : b, elevAt(t, j.s + j.length) + (s < j.s + j.length - 0.05 ? j.height : 0)], 1, std({ color: '#d94f2a', roughness: 0.5 })));
-    for (const lat of [a, b]) scene.add(ribbon(t, j.s, j.s + j.length, 1, 1, (s, i) => [lat, i ? groundHeight(t, Math.min(s, j.s + j.length - 0.001), lat) + 0.03 : elevAt(t, s)], 9, std({ color: '#2b303a' })));
+    const a = Math.max(-halfAt(t, j.s), j.latMin), b = Math.min(halfAt(t, j.s), j.latMax);
+    scene.add(ribbon(t, j.s, j.s + j.length, 8, 1, (s, i) => { const lat = b - (i / 8) * (b - a); return [lat, groundHeight(t, Math.min(s, j.s + j.length - 0.001), lat) + 0.03]; }, 9, tn('#ffffff', { map: chevrons })));
+    scene.add(ribbon(t, j.s + j.length - 0.1, j.s + j.length, 1, 0.1, (s, i) => [i ? a : b, elevAt(t, j.s + j.length) + (s < j.s + j.length - 0.05 ? j.height : 0)], 1, tn('#e8412f')));
+    for (const lat of [a, b]) scene.add(ribbon(t, j.s, j.s + j.length, 1, 1, (s, i) => [lat, i ? groundHeight(t, Math.min(s, j.s + j.length - 0.001), lat) + 0.03 : elevAt(t, s)], 9, tn(PALETTE.steelDark)));
   }
 
-  // broken surface: dark, pitted and shaped to match the bumps the cars feel
-  const brokenTex = repeat(canvas(256, 256, (c) => { c.fillStyle = '#3b3633'; c.fillRect(0, 0, 256, 256); for (let i = 0; i < 700; i++) { c.fillStyle = r() > 0.5 ? '#2a2623' : '#4c4540'; c.fillRect(r() * 256, r() * 256, 4 + r() * 10, 3 + r() * 6); } c.fillStyle = '#d89a18'; for (let y = 0; y < 256; y += 64) c.fillRect(0, y, 256, 10); }));
+  // broken surface: warm brown, patched and cracked, shaped to match the bumps the cars feel
+  const brokenTex = repeat(canvas(256, 256, (c) => {
+    c.fillStyle = '#7a665c'; c.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 14; i++) { c.fillStyle = i % 2 ? '#665349' : '#8d7a6e'; c.beginPath(); c.ellipse(r() * 256, r() * 256, 14 + r() * 26, 9 + r() * 16, r() * 3, 0, 7); c.fill(); }
+    c.strokeStyle = INK; c.lineWidth = 3; for (let i = 0; i < 10; i++) { let x = r() * 256, y = r() * 256; c.beginPath(); c.moveTo(x, y); for (let k = 0; k < 4; k++) { x += (r() - 0.5) * 44; y += (r() - 0.3) * 30; c.lineTo(x, y); } c.stroke(); }
+    c.fillStyle = '#ffc23d'; for (let y = 0; y < 256; y += 64) { c.fillRect(0, y, 256, 10); c.fillStyle = INK; c.fillRect(0, y, 256, 2); c.fillRect(0, y + 8, 256, 2); c.fillStyle = '#ffc23d'; }
+  }));
   for (const z of t.rough) {
     const a = Math.max(-halfAt(t, z.s + z.length / 2), z.latMin), b = Math.min(halfAt(t, z.s + z.length / 2), z.latMax);
-    scene.add(ribbon(t, z.s, z.s + z.length, 8, 1, (s, i) => { const lat = b - (i / 8) * (b - a); return [lat, groundHeight(t, s, lat) + 0.035]; }, 8, std({ map: brokenTex, roughness: 0.95 })));
+    scene.add(ribbon(t, z.s, z.s + z.length, 8, 1, (s, i) => { const lat = b - (i / 8) * (b - a); return [lat, groundHeight(t, s, lat) + 0.035]; }, 8, tn('#ffffff', { map: brokenTex })));
   }
 
   const ads = ['OKKA', 'HALVERSEN', 'VANTA CELL', 'MERIDIAN', 'NOVA TEU'];
-  const wallTex = repeat(canvas(2048, 64, (c) => { const cols = ['#b8402c', '#e9e6dc', '#244a58', '#d89a18', '#1b1e26']; ads.forEach((a, i) => { c.fillStyle = cols[i]; c.fillRect(i * 410, 0, 410, 64); c.fillStyle = i === 1 || i === 3 ? '#14171d' : '#f4efe2'; c.font = `italic 700 40px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(a, i * 410 + 205, 34, 370); c.fillStyle = '#12151b'; c.fillRect(i * 410, 0, 8, 64); }); }));
+  const wallTex = repeat(canvas(2048, 64, (c) => { const cols = ['#d9482f', '#fff3d6', '#2c5a9a', '#ffc23d', '#2a2540']; ads.forEach((a, i) => { c.fillStyle = cols[i]; c.fillRect(i * 410, 0, 410, 64); c.fillStyle = i === 1 || i === 3 ? INK : '#fff3d6'; c.font = `italic 700 40px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(a, i * 410 + 205, 34, 370); c.fillStyle = INK; c.fillRect(i * 410, 0, 8, 64); }); c.fillRect(0, 0, 2048, 6); c.fillRect(0, 58, 2048, 6); }));
   for (const side of [1, -1]) {
     const tex = wallTex.clone(); tex.needsUpdate = true;
-    const g = ribbon(t, 0, t.length, 1, 3, (s, i) => [side * halfAt(t, s), (side > 0 ? i : 1 - i) * 1.15 + elevAt(t, s)], 1, std({ map: tex, roughness: 0.7 }));
+    const g = ribbon(t, 0, t.length, 1, 3, (s, i) => [side * halfAt(t, s), (side > 0 ? i : 1 - i) * 1.15 + elevAt(t, s)], 1, tn('#ffffff', { map: tex }));
     const uv = g.geometry.getAttribute('uv'); for (let k = 0; k < uv.count; k++) { const across = uv.getX(k), s = uv.getY(k); uv.setXY(k, (side > 0 ? s : -s) / 70, side > 0 ? across : 1 - across); }
-    scene.add(g, ribbon(t, 0, t.length, 1, 3, (s, i) => [side * halfAt(t, s), 1.15 + i * 0.09 + elevAt(t, s)], 1, lit(side > 0 ? '#4fe0e6' : '#ff8a4c')));
+    // the coping: a bright cap (teal on the right-hand wall, ember on the left) with an inked underside
+    scene.add(g, ribbon(t, 0, t.length, 1, 3, (s, i) => [side * halfAt(t, s), 1.15 + i * 0.12 + elevAt(t, s)], 1, lit(side > 0 ? PALETTE.teal : PALETTE.ember)));
   }
 
   // repeated trackside objects give the eye something to measure speed against
-  const dummy = new THREE.Object3D();
-  const scatter = (g: THREE.BufferGeometry, m: THREE.Material, list: { x: number; y: number; z: number; ry?: number; sx?: number; sy?: number; sz?: number }[]) => {
-    const o = new THREE.InstancedMesh(g, m, list.length);
-    list.forEach((p, i) => { dummy.position.set(p.x, p.y, p.z); dummy.rotation.set(0, p.ry ?? 0, 0); dummy.scale.set(p.sx ?? 1, p.sy ?? 1, p.sz ?? 1); dummy.updateMatrix(); o.setMatrixAt(i, dummy.matrix); });
-    scene.add(o); return o;
+  const dummy = new THREE.Object3D(), tmp = new THREE.Color();
+  type Spot = { x: number; y: number; z: number; ry?: number; sx?: number; sy?: number; sz?: number; c?: string };
+  const scatter = (g: THREE.BufferGeometry, m: THREE.Material, list: Spot[], ink = false, shadow = false) => {
+    const o = new THREE.InstancedMesh(g, m, list.length), hullGeo = ink ? outlineHull([g]) : null, h = hullGeo ? new THREE.InstancedMesh(hullGeo.geometry, outlineMaterial, list.length) : null;
+    list.forEach((p, i) => {
+      dummy.position.set(p.x, p.y, p.z); dummy.rotation.set(0, p.ry ?? 0, 0); dummy.scale.set(p.sx ?? 1, p.sy ?? 1, p.sz ?? 1); dummy.updateMatrix(); o.setMatrixAt(i, dummy.matrix); h?.setMatrixAt(i, dummy.matrix);
+      if (p.c) o.setColorAt(i, tmp.set(p.c));
+    });
+    o.castShadow = shadow; o.receiveShadow = true; scene.add(o); if (h) { h.renderOrder = -1; scene.add(h); }
+    return o;
   };
   const posts: { x: number; y: number; z: number }[] = [];
   for (let s = 0; s < t.length; s += 18) for (const side of [1, -1]) { const a = sampleAt(t, s); posts.push({ x: a.x + a.tz * side * (halfAt(t, s) + 2), y: elevAt(t, s), z: a.z - a.tx * side * (halfAt(t, s) + 2) }); }
-  scatter(new THREE.BoxGeometry(0.22, 5, 0.22), std({ color: '#161a22' }), posts.map((p) => ({ ...p, y: p.y + 2.5 })));
-  scatter(new THREE.BoxGeometry(0.42, 0.7, 0.42), lit('#ffe6ad'), posts.map((p) => ({ ...p, y: p.y + 5.2 })));
+  scatter(new THREE.BoxGeometry(0.22, 5, 0.22), tn(PALETTE.steelDark), posts.map((p) => ({ ...p, y: p.y + 2.5 })), true, true);
+  scatter(new THREE.BoxGeometry(0.5, 0.6, 0.5), tn(PALETTE.sun, { emissive: new THREE.Color(PALETTE.sun), emissiveIntensity: 0.25 }), posts.map((p) => ({ ...p, y: p.y + 5.2 })), true);
 
-  // sponsor hoardings: a board every ~35 m, alternating sides, set back behind the lamp posts
-  const sponsors = ['OKKA', 'HALVERSEN', 'VANTA CELL', 'MERIDIAN', 'NOVA TEU', 'CORVID', 'BRASA', 'TALLOW', 'RIDGELINE'], hoardCols = ['#b8402c', '#e9e6dc', '#244a58', '#d89a18', '#1b1e26', '#2f8f4e', '#c04fb2', '#1f4fd8', '#5b6573'];
+  // sponsor hoardings: a board every ~35 m, alternating sides, set back behind the lamp posts, each on two short legs
+  const sponsors = ['OKKA', 'HALVERSEN', 'VANTA CELL', 'MERIDIAN', 'NOVA TEU', 'CORVID', 'BRASA', 'TALLOW', 'RIDGELINE'], hoardCols = ['#d9482f', '#fff3d6', '#2c5a9a', '#ffc23d', '#2a2540', '#2f9a5e', '#b04fb0', '#2f6fe0', '#6b7a90'];
+  const legs = (() => { const a = new THREE.BoxGeometry(0.22, 0.9, 0.22); a.translate(-3, -1.1, -0.14); const b = a.clone().translate(6, 0, 0); return outlineMerge([a, b]); })();
   sponsors.forEach((name, k) => {
     const list: { x: number; y: number; z: number; ry: number }[] = [];
     for (let s = k * 35 + 12, n = 0; s < t.length; s += 9 * 35, n++) { const side = (n + k) % 2 ? 1 : -1, a = sampleAt(t, s), lat = side * (halfAt(t, s) + 4.6); list.push({ x: a.x + a.tz * lat, y: 1.55 + elevAt(t, s), z: a.z - a.tx * lat, ry: Math.atan2(-side * a.tz, side * a.tx) }); }
-    scatter(new THREE.PlaneGeometry(8, 1.7), new THREE.MeshBasicMaterial({ map: board(name, hoardCols[k], k === 1 || k === 3 ? '#14171d' : '#f4efe2', 512, 108), side: THREE.DoubleSide }), list);
+    scatter(new THREE.PlaneGeometry(8, 1.7), new THREE.MeshBasicMaterial({ map: board(name, hoardCols[k], k === 1 || k === 3 ? INK : '#fff3d6', 512, 108), side: THREE.DoubleSide }), list);
+    scatter(legs, tn(PALETTE.steelDark), list);
   });
 
   // bend markers point the way before tight corners
-  const arrow = (dir: number) => canvas(256, 128, (c) => { c.fillStyle = '#ffb21e'; c.fillRect(0, 0, 256, 128); c.fillStyle = '#14171d'; if (dir < 0) { c.translate(256, 0); c.scale(-1, 1); } for (const x of [30, 110]) { c.beginPath(); c.moveTo(x, 14); c.lineTo(x + 70, 64); c.lineTo(x, 114); c.lineTo(x + 38, 114); c.lineTo(x + 108, 64); c.lineTo(x + 38, 14); c.fill(); } });
+  const arrow = (dir: number) => canvas(256, 128, (c) => { c.fillStyle = '#ffc23d'; c.fillRect(0, 0, 256, 128); c.fillStyle = INK; if (dir < 0) { c.translate(256, 0); c.scale(-1, 1); } for (const x of [30, 110]) { c.beginPath(); c.moveTo(x, 14); c.lineTo(x + 70, 64); c.lineTo(x, 114); c.lineTo(x + 38, 114); c.lineTo(x + 108, 64); c.lineTo(x + 38, 14); c.fill(); } c.strokeStyle = INK; c.lineWidth = 12; c.strokeRect(0, 0, 256, 128); });
   const arrows = [new THREE.MeshBasicMaterial({ map: arrow(-1), side: THREE.DoubleSide }), new THREE.MeshBasicMaterial({ map: arrow(1), side: THREE.DoubleSide })];
   let last = -100;
   for (const p of t.samples) if (Math.abs(p.k) > 1 / 85 && p.s - last > 16) {
@@ -119,58 +202,93 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   }
 
   const gantries: { s: number; top: THREE.Group }[] = [];
-  const warn = new THREE.MeshBasicMaterial({ map: board('ROUGH SURFACE', '#d89a18', '#14171d', 512, 96), side: THREE.DoubleSide });
+  const warn = new THREE.MeshBasicMaterial({ map: board('ROUGH SURFACE', '#ffc23d', INK, 512, 96), side: THREE.DoubleSide });
   for (const z of t.rough) for (const side of [1, -1]) {
     const a = sampleAt(t, z.s - 12), lat = side * (halfAt(t, z.s - 12) + 1.1), o = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 0.9), warn);
     o.position.set(a.x + a.tz * lat, 1.5 + elevAt(t, z.s - 12), a.z - a.tx * lat); o.rotation.y = Math.atan2(-a.tx, -a.tz) + side * 0.35; scene.add(o);
   }
   const gantry = (s: number, text: string, start = false) => {
     const half = halfAt(t, s), a = sampleAt(t, s), g = new THREE.Group(); g.position.set(a.x, elevAt(t, s), a.z); g.rotation.y = Math.atan2(a.tx, a.tz);
-    for (const x of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.8, 9, 0.8), std({ color: '#d89a18' })); p.position.set(x * (half + 1.2), 4.5, 0); g.add(p); }
+    for (const x of [-1, 1]) { const p = inked(new THREE.Mesh(new THREE.BoxGeometry(0.8, 9, 0.8), tn(PALETTE.sun))); p.position.set(x * (half + 1.2), 4.5, 0); p.castShadow = true; g.add(p); }
     const top = new THREE.Group(); g.add(top); gantries.push({ s, top });
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 3.4, 2.2, 0.7), std({ color: '#1b1e26' })); beam.position.y = 8; top.add(beam);
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(half * 1.7, 1.8), new THREE.MeshBasicMaterial({ map: board(text, start ? '#b8402c' : '#12303a', '#f4efe2', 1024, 108) })); sign.position.set(0, 8, -0.37); sign.rotation.y = Math.PI; top.add(sign); scene.add(g);
+    const beam = inked(new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 3.4, 2.2, 0.7), tn('#2a2540'))); beam.position.y = 8; top.add(beam);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(half * 1.7, 1.8), new THREE.MeshBasicMaterial({ map: board(text, start ? '#d9482f' : '#1f4d78', '#fff3d6', 1024, 108) })); sign.position.set(0, 8, -0.37); sign.rotation.y = Math.PI; top.add(sign); scene.add(g);
   };
   gantry(2, `${t.name.toUpperCase()}  ·  START`, true);
   [0.24, 0.47, 0.7].forEach((f, i) => gantry(t.length * f, ads[i]));
-  const line = repeat(canvas(128, 32, (c) => { for (let x = 0; x < 8; x++) for (let y = 0; y < 2; y++) { c.fillStyle = (x + y) % 2 ? '#f4efe2' : '#14171d'; c.fillRect(x * 16, y * 16, 16, 16); } }));
-  scene.add(ribbon(t, 0, 3, 1, 1, (s, i) => { const h = halfAt(t, s); return [h - i * h * 2, elevAt(t, s) + 0.02]; }, 3, std({ map: line })));
+  const line = repeat(canvas(128, 32, (c) => { for (let x = 0; x < 8; x++) for (let y = 0; y < 2; y++) { c.fillStyle = (x + y) % 2 ? '#fff3d6' : INK; c.fillRect(x * 16, y * 16, 16, 16); } }));
+  scene.add(ribbon(t, 0, 3, 1, 1, (s, i) => { const h = halfAt(t, s); return [h - i * h * 2, elevAt(t, s) + 0.02]; }, 3, tn('#ffffff', { map: line })));
 
-  // grandstands along the main straight, city beyond
-  const crowd = canvas(512, 128, (c) => { c.fillStyle = '#262b38'; c.fillRect(0, 0, 512, 128); for (let i = 0; i < 1500; i++) { c.fillStyle = ['#e9e6dc', '#d94f2a', '#ffb21e', '#4fe0e6', '#8a63e8'][(r() * 5) | 0]; c.fillRect(r() * 512, 8 + r() * 112, 4, 5); } });
+  // grandstands along the main straight: stepped concrete tiers, crowds in bold colours, a coloured canopy. Baked into a few meshes with one inked shell.
+  const crowdTop = canvas(512, 128, (c) => {
+    c.fillStyle = '#4a5368'; c.fillRect(0, 0, 512, 128);
+    const shirts = ['#fff3d6', '#e8412f', '#ffc23d', '#14c4b8', '#6a3fa0', '#2f6fe0', '#ff6b3d'], skins = ['#f0c29a', '#c68a5e', '#8d5a3c', '#e8b088'];
+    for (let y = 8; y < 124; y += 12) for (let x = 5 + ((y / 12) % 2) * 5; x < 508; x += 10) { c.fillStyle = shirts[(r() * shirts.length) | 0]; c.fillRect(x - 3, y, 7, 6); c.fillStyle = skins[(r() * skins.length) | 0]; c.beginPath(); c.arc(x + 0.5, y - 1.5, 3, 0, 7); c.fill(); }
+  });
+  const stands = new THREE.Group(), concrete = tn('#d8cdbd'), roofMat = tn('#d9482f'), steel = tn(PALETTE.steelDark), crowdMat = tn('#ffffff', { map: crowdTop });
   for (let s = -50; s < 90; s += 34) for (const side of [1, -1]) {
     const a = sampleAt(t, s), g = new THREE.Group(), lat = side * (halfAt(t, s) + 13); g.position.set(a.x + a.tz * lat, elevAt(t, s), a.z - a.tx * lat); g.rotation.y = Math.atan2(a.tx, a.tz) + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
-    for (let row = 0; row < 3; row++) { const b = new THREE.Mesh(new THREE.BoxGeometry(30, 2.2, 3), std({ map: crowd })); b.position.set(0, 1.1 + row * 2, -row * 3); g.add(b); }
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(32, 0.4, 11), std({ color: '#b8402c' })); roof.position.set(0, 10, -3); g.add(roof); scene.add(g);
+    for (let row = 0; row < 5; row++) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(30, 1.5 + row * 1.7, 2.6), concrete); b.position.set(0, (1.5 + row * 1.7) / 2, -row * 2.6); g.add(b);
+      const top = new THREE.Mesh(new THREE.PlaneGeometry(30, 2.4), crowdMat); top.rotation.x = -Math.PI / 2; top.position.set(0, 1.52 + row * 1.7, -row * 2.6 - 0.1); top.userData.noOutline = true; g.add(top);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(30, 0.9), crowdMat); face.position.set(0, 1.0 + row * 1.7, -row * 2.6 + 1.32); face.userData.noOutline = true; g.add(face);
+    }
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(32, 0.5, 11), roofMat); roof.position.set(0, 11.5, -5); roof.rotation.x = -0.08; g.add(roof);
+    for (const x of [-14.5, 14.5]) { const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.6, 11, 0.6), steel); c1.position.set(x, 5.5, 0.6); g.add(c1); const c2 = c1.clone(); c2.position.z = -9.8; c2.scale.y = 1.05; g.add(c2); }
+    stands.add(g);
   }
-  const windows = canvas(64, 128, (c) => { c.fillStyle = '#10132a'; c.fillRect(0, 0, 64, 128); for (let x = 5; x < 60; x += 14) for (let y = 6; y < 124; y += 12) if (r() > 0.5) { c.fillStyle = r() > 0.3 ? '#ffd27a' : '#6fe8f0'; c.fillRect(x, y, 6, 5); } });
-  const towers: { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }[] = [];
+  bake(stands, new Set(), { outline: true }); scene.add(stands);
+
+  // the land beyond the barriers: stylised trees (a trunk and a cone or two) in teal, green and gold, standing on the level of the land
+  const trees: Spot[] = [], canopies: Spot[] = [], palette = ['#2fa39a', '#4cb86a', '#3a9f5a', '#e0a23a', '#2f8f8a'];
+  for (let s = 6; s < t.length; s += 9 + r() * 12) {
+    const a = sampleAt(t, s), side = r() < 0.5 ? 1 : -1, h = halfAt(t, s), drop = Math.max(10, (elevAt(t, s) - gy) * 3), lat = side * (h + 7 + drop + 4 + r() * 38);
+    const x = a.x + a.tz * lat, z = a.z - a.tx * lat, near = project(t, x, z), d = Math.hypot(x - near.sample.x, z - near.sample.z), nh = halfAt(t, near.sample.s), nd = Math.max(10, (elevAt(t, near.sample.s) - gy) * 3);
+    if (d < nh + 7 + nd + 3) continue;
+    const k = 0.8 + r() * 0.8, ry = r() * 6;
+    trees.push({ x, y: gy + 1 * k, z, sx: k, sy: k, sz: k, ry });
+    canopies.push({ x, y: gy + 4.2 * k, z, sx: k, sy: k, sz: k, ry, c: palette[(r() * palette.length) | 0] });
+  }
+  if (trees.length) {
+    scatter(new THREE.CylinderGeometry(0.22, 0.34, 2, 6), tn('#7a4f3a'), trees, true);
+    scatter(new THREE.ConeGeometry(2.1, 5.4, 7), tn('#ffffff'), canopies, true);
+  }
+
+  // the city beyond: pastel towers in warm haze. Inked only where the ink would not look black through the fog.
+  const windows = canvas(64, 128, (c) => { c.fillStyle = '#ffffff'; c.fillRect(0, 0, 64, 128); for (let x = 6; x < 58; x += 14) for (let y = 8; y < 122; y += 14) { c.fillStyle = r() > 0.82 ? '#fff6c8' : '#8a93b8'; c.fillRect(x, y, 7, 8); } });
+  const towers: Spot[] = [], pastel = ['#f6c58a', '#ffd9a0', '#d4b0e0', '#9fd0ea', '#fff3d6', '#eba286', '#b8d8a0'];
   const want = Math.max(260, Math.min(520, Math.round(((x1 - x0 + 600) * (z1 - z0 + 600)) / 3500)));
   for (let tries = 0; towers.length < want && tries < 9000; tries++) {
     const x = x0 - 300 + r() * (x1 - x0 + 600), z = z0 - 300 + r() * (z1 - z0 + 600), near = project(t, x, z), d = Math.hypot(x - near.sample.x, z - near.sample.z);
     if (d < 72) continue;
-    const h = d < 90 ? 6 + r() * 14 : 18 + r() * 60; towers.push({ x, y: gy + h / 2, z, sx: 9 + r() * 16, sy: h, sz: 9 + r() * 16, ry: r() * 3 });
+    const h = d < 90 ? 6 + r() * 14 : 18 + r() * 60; towers.push({ x, y: gy + h / 2, z, sx: 9 + r() * 16, sy: h, sz: 9 + r() * 16, ry: r() * 3, c: pastel[(r() * pastel.length) | 0] });
   }
-  scatter(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ map: windows }), towers);
+  const towerMat = tn('#ffffff', { map: windows });
+  const away = (p: Spot) => { const q = project(t, p.x, p.z).sample; return Math.hypot(p.x - q.x, p.z - q.z); };
+  const nearTowers = towers.filter((p) => away(p) < 170);
+  scatter(new THREE.BoxGeometry(1, 1, 1), towerMat, nearTowers, true);
+  scatter(new THREE.BoxGeometry(1, 1, 1), towerMat, towers.filter((p) => !nearTowers.includes(p)));
 
-  // sparks for impacts
+  // sparks for impacts (opaque orange in daylight: additive light would vanish against a bright world)
   const MAX = 220, p = new Float32Array(MAX * 3).fill(-99), v = Array.from({ length: MAX }, () => ({ x: 0, y: 0, z: 0, life: 0 }));
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(p, 3));
-  const sparks = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#ffc457', size: 0.22, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }));
+  const sparks = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#ff8a2a', size: 0.3, transparent: true, depthWrite: false, toneMapped: false }));
   sparks.frustumCulled = false; scene.add(sparks);
   let next = 0;
   // wind: long, faint streaks that flow past the car along its direction of travel, starting beside and above it (never far ahead)
-  const SN = 56, sp = new Float32Array(SN * 6), sc = new Float32Array(SN * 6), sx = Array.from({ length: SN }, () => ({ lat: 0, h: 0, ahead: -99, len: 1 }));
-  for (let i = 0; i < SN; i++) sc.set([1, 1, 1, 0, 0, 0], i * 6); // bright at the head, fading to nothing
-  const stg = new THREE.BufferGeometry(); stg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); stg.setAttribute('color', new THREE.BufferAttribute(sc, 3));
-  const streakMat = new THREE.LineBasicMaterial({ vertexColors: true, color: '#cfe4ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const SN = 56, sp = new Float32Array(SN * 6), sc = new Float32Array(SN * 8), sx = Array.from({ length: SN }, () => ({ lat: 0, h: 0, ahead: -99, len: 1 }));
+  for (let i = 0; i < SN; i++) sc.set([1, 1, 1, 1, 1, 1, 1, 0], i * 8); // solid at the head, fading to nothing
+  const stg = new THREE.BufferGeometry(); stg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); stg.setAttribute('color', new THREE.BufferAttribute(sc, 4));
+  const streakMat = new THREE.LineBasicMaterial({ vertexColors: true, color: '#fffaf0', transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
   const streaks = new THREE.LineSegments(stg, streakMat); streaks.frustumCulled = false; scene.add(streaks);
   let wdx = 0, wdz = 1;
   return {
     scene, key, gantries,
+    /** Keep the sky centred on the camera. */
+    follow(pos: THREE.Vector3) { dome.position.copy(pos); },
     /** Call each frame with the car's position and velocity; amount is 0..1. */
     streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false) {
-      streakMat.opacity = amount * 0.42; streaks.visible = amount > 0.01; if (!streaks.visible) return;
+      streakMat.opacity = amount * 0.5; streaks.visible = amount > 0.01; if (!streaks.visible) return;
       const sp2 = Math.hypot(vx, vz) || 1, k = 1 - Math.exp(-9 * dt);
       wdx += (vx / sp2 - wdx) * k; wdz += (vz / sp2 - wdz) * k; const wl = Math.hypot(wdx, wdz) || 1, dx = wdx / wl, dz = wdz / wl;
       const len = Math.min(7, 1.2 + 0.07 * sp2) * (0.6 + 0.4 * amount);
@@ -184,6 +302,18 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     },
     burst(x: number, y: number, z: number, vx: number, vz: number, n: number) { for (let i = 0; i < n; i++) { const k = next++ % MAX; p.set([x, y, z], k * 3); v[k] = { x: vx * 0.6 + (Math.random() - 0.5) * 14, y: Math.random() * 7, z: vz * 0.6 + (Math.random() - 0.5) * 14, life: 0.3 + Math.random() * 0.4 }; } },
     tick(dt: number) { for (let k = 0; k < MAX; k++) { const s = v[k]; if (s.life <= 0) continue; s.life -= dt; s.y -= 20 * dt; p[k * 3] += s.x * dt; p[k * 3 + 1] = s.life > 0 ? Math.max(0.05, p[k * 3 + 1] + s.y * dt) : -99; p[k * 3 + 2] += s.z * dt; } sg.attributes.position.needsUpdate = true; },
-    dispose() { scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); (scene.background as THREE.Texture).dispose(); },
+    dispose() { scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { if (m === outlineMaterial) continue; (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); },
   };
+}
+
+/** Merge a few small geometries into one (position, normal and uv only). */
+function outlineMerge(geos: THREE.BufferGeometry[]) {
+  const pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (const g of geos) {
+    const base = pos.length / 3, p = g.getAttribute('position'), n = g.getAttribute('normal'), u = g.getAttribute('uv');
+    for (let i = 0; i < p.count; i++) { pos.push(p.getX(i), p.getY(i), p.getZ(i)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); uv.push(u.getX(i), u.getY(i)); }
+    for (const i of g.index!.array) idx.push(base + i);
+  }
+  const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); m.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); m.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); m.setIndex(idx);
+  return m;
 }
