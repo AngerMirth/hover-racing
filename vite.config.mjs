@@ -1,1 +1,1 @@
-export default { build: { lib: { entry: 'src/app/main.ts', formats: ['es'], fileName: () => 'app.js' }, outDir: 'dist', minify: true }, define: { 'process.env.NODE_ENV': '"production"' } };
+export default { build: { lib: { entry: 'src/app/main.ts', formats: ['es'], fileName: () => 'app.js' }, outDir: 'dist', minify: true }, define: { 'process.env.NODE_ENV': '"production"', __BUILD__: JSON.stringify(`build ${new Date().toISOString().slice(0, 10)}`) } };

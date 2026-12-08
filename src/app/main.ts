@@ -1,3 +1,4 @@
+declare const __BUILD__: string | undefined;
 import * as THREE from 'three';
 import type { CarBuild, SaveGame } from '../core/types.ts';
 import { CHASSIS, CONTROLS, ENGINES, LIVERIES, MOUNTS, PANELS, PRESETS, clone, newSave, nextRide, parseSave } from '../core/build.ts';
@@ -171,6 +172,7 @@ async function start() {
   $('pausebtn').onclick = () => setPause(true); $('resume').onclick = () => setPause(false);
   document.addEventListener('visibilitychange', () => { if (document.hidden) setPause(true); });
   $('full').onclick = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { $('savestate').textContent = 'Fullscreen is not available here'; } };
+  $('buildinfo').textContent = `Hover Racing - ${typeof __BUILD__ === 'string' ? __BUILD__ : 'dev'}`;
   const backup = $<HTMLTextAreaElement>('backup'), note = (m: string) => ($('savemsg').textContent = m);
   async function doSave() { save.savedAt = Date.now(); dirty = false; backup.value = JSON.stringify(save); $('savestate').textContent = 'Saving…'; const m = await write(save); note(m); $('savestate').textContent = m.startsWith('Could not') ? 'Not saved' : 'Saved'; }
   $('savebtn').onclick = doSave;
