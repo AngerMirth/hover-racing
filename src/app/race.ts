@@ -4,7 +4,7 @@ import type { Approach, CarBuild, DriverProfile, RideHeight } from '../core/type
 import { buildCar, type CarModel } from '../art/car.ts';
 import { makeField } from '../core/field.ts';
 import { LIVERIES } from '../core/build.ts';
-import { type Layout, type Track, createTrack, groundHeight, roughness } from '../race/track.ts';
+import { type Layout, type Track, createTrack, groundHeight, halfAt, roughness } from '../race/track.ts';
 import { KESTREL } from '../race/kestrel.ts';
 import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
@@ -46,6 +46,7 @@ export function startRace(o: RaceOptions) {
   const buildMs = Math.round(performance.now() - built0);
   const camera = new THREE.PerspectiveCamera(48, 1, 0.5, 1500), lance = o.build.engines.filter((e) => e === 'lance').length / 2, audio = createAudio(lance);
   let ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z), shake = 0, banner = '', bannerFor = 0, count = -1, startTotal = race.countdown, done = false, t = 0;
+  const wasAir = new Map<string, boolean>();
   let warm = 0, mode: CamMode = 'race', zoom = 1, showFps = false, fpsAcc = 0, fpsN = 0, towerClock = 0, boardClock = 0, boardInfo: { lap: string; rows: string[] } | undefined, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
   let prev = race.cars.map(pose);
   function pose(c: CarState) { return { x: c.x, y: c.y, z: c.z, h: c.heading }; }
@@ -182,11 +183,18 @@ export function startRace(o: RaceOptions) {
         for (const g of view.gantries) { const d = ((car.s - g.s) % TRACK.length + TRACK.length) % TRACK.length; g.top.visible = !(d < back + 6 || d > TRACK.length - 3); }
         view.streak(x, y, z, car.vx, car.vz, Math.max(0, (speed - 28) / 45), dt, mode === 'follow');
         view.lens(o.renderer.domElement.height, fov);
-        // the cars disturb the world: broken ground throws dust, big slides kick up grit, a low hover with the cushion squeezed lifts a little
+        // the cars disturb the world (all from sim state, never written back): broken ground and big slides throw dust, a launch from rest kicks up grit,
+        // landings thump a ring of dust, and a car riding along a barrier throws a stream of sparks
         for (const c of race.cars) {
-          if (c.airborne || Math.hypot(c.x - x, c.z - z) > 75) continue;
-          const sp = Math.hypot(c.vx, c.vz), rough = roughness(TRACK, c.s, c.lat), want = (rough > 0.05 ? 24 * rough : 0) + (c.slide > 0.45 ? 14 * c.slide : 0) + c.compression * 10;
-          if (sp > 12 && Math.random() < want * dt * Math.min(1, sp / 30)) view.dust(c.x - c.vx * 0.05, c.ground + 0.1, c.z - c.vz * 0.05, c.vx, c.vz, 1, rough > 0.05 ? 0 : 1);
+          const was = wasAir.get(c.id) ?? false; wasAir.set(c.id, c.airborne);
+          if (Math.hypot(c.x - x, c.z - z) > 75) continue;
+          const sp = Math.hypot(c.vx, c.vz);
+          if (was && !c.airborne) view.dust(c.x, c.ground + 0.1, c.z, c.vx * 0.3, c.vz * 0.3, 10 + Math.round(sp / 6), c.compression > 0.6 ? 0 : 1);
+          if (c.airborne) continue;
+          const rough = roughness(TRACK, c.s, c.lat), launch = c.throttle > 0.6 && sp < 22 ? 30 * (1 - sp / 22) : 0;
+          const want = (rough > 0.05 ? 24 * rough : 0) + (c.slide > 0.45 ? 14 * c.slide : 0) + c.compression * 10 + launch;
+          if ((sp > 12 || launch > 0) && Math.random() < want * dt * Math.min(1, Math.max(0.5, sp / 30))) view.dust(c.x - c.vx * 0.05, c.ground + 0.1, c.z - c.vz * 0.05, c.vx, c.vz, 1, rough > 0.05 && !launch ? 0 : 1);
+          if (sp > 14 && Math.abs(c.lat) > halfAt(TRACK, c.s) - 1.5 && Math.random() < 14 * dt) view.burst(c.x, c.y + 0.1, c.z, c.vx * 0.5, c.vz * 0.5, 2);
         }
         $('vignette').style.opacity = String(Math.min(1, Math.max(0, (speed - 35) / 45)));
         view.key.position.set(x + SUN.x * 32, y + SUN.y * 32, z + SUN.z * 32); view.key.target.position.set(x, y - 1, z);
