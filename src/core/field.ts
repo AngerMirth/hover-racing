@@ -7,7 +7,7 @@ const FIRST = ['Ines', 'Kofi', 'Mara', 'Teodor', 'Yuki', 'Rafa', 'Delia', 'Oskar
 const LAST = ['Okafor', 'Brandt', 'Valdez', 'Nakamura', 'Ferreira', 'Holm', 'Duarte', 'Sato', 'Lindqvist', 'Mbeki', 'Rosen', 'Quill', 'Arden', 'Voss', 'Kerr', 'Novak', 'Sims', 'Tanaka', 'Wray'];
 const TEAMS = ['Halverson', 'Okka', 'Meridian', 'Vanta', 'Nova', 'Corvid', 'Brasa', 'Tallow', 'Ridgeline', 'Quill'];
 const TEAM_LIVERY = ['crimson', 'ember', 'glacier', 'nightjar', 'verdant', 'cobalt', 'orchid', 'slate', 'saffron', 'marigold'];
-const BASES = [0, 1, 3, 4, 0, 1, 3, 4, 2]; // preset indexes the rivals' cars start from (placeholder: parts catalogue comes with Stage 5)
+const BASES = [0, 1, 4, 0, 1, 4, 0, 1, 4]; // preset indexes the rivals start from: a league-matched pool (solo laps within ~4%), so the field is close before the race controller helps. The dart (2) and bruiser (3) are ~8% faster / ~5% slower and return as guest or higher-league cars once the parts catalogue exists (Stage 5)
 
 export interface FieldCar { entry: CarEntry; driver: DriverProfile; approach: Approach; name: string }
 

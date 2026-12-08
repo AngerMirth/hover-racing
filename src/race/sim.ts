@@ -78,7 +78,9 @@ export function createRace(entry: RaceEntry, track: Track): RaceState {
  * eases it in and out rather than flicking it. It multiplies only what the car can still do (drive, top speed, grip, braking), so it
  * cannot mend damage or supply missing hardware; it is applied to the car's current (later: damaged) stats. Gaps are fractions of a lap.
  */
-export const ASSIST = { cap: 0.25, zone: 0.15, full: 0.5, rise: 0.1, fall: 0.2, grace: 12 };
+// Retuned 2026-12-08 after a playtest: the old zone (0.15 lap, about 9 s) / full (0.5 lap, about 30 s) let the back of a 20-car field fall 15-28 s behind. Now the help starts about 1.5 s
+// behind the leader and reaches the full 125% about 6.5 s back, so the rear of the field settles roughly 6-9 s behind (measured, Kestrel, 3 laps), the front still separates a little.
+export const ASSIST = { cap: 0.25, zone: 0.025, full: 0.11, rise: 0.2, fall: 0.2, grace: 12 };
 function assist(r: RaceState, dt: number) {
   const lead = r.cars.reduce((m, c) => Math.max(m, c.progress), -Infinity), over = r.cars.some((c) => c.progress >= r.laps * r.track.length && c.finished);
   for (const c of r.cars) {

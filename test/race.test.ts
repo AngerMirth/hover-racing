@@ -292,7 +292,7 @@ test('race control assistance: nothing inside the competitive zone, grows smooth
     for (let i = 0; i < seconds * 60; i++) { lead.progress = 2 * kestrel.length; back.progress = lead.progress - gapLaps * kestrel.length; step(r, [{ steer: 0, throttle: 0, ride: 'medium' }, { steer: 0, throttle: 0, ride: 'medium' }]); }
     return { first, boost: back.boost, lead: lead.boost, stats: back.eff, base: back.stats };
   };
-  const b = [0.1, 0.14, 0.25, 0.35, 0.5, 0.8].map((g) => at(g));
+  const b = [0.015, 0.025, 0.05, 0.075, ASSIST.full, 0.2].map((g) => at(g));
   assert.equal(b[0].boost, 0, 'no help inside the competitive zone'); assert.equal(b[0].lead, 0, 'the leader never gets any');
   assert.equal(b[1].boost, 0); assert.ok(b[2].boost > 0 && b[2].boost < b[3].boost && b[3].boost < b[4].boost, 'more help the further behind');
   assert.ok(Math.abs(b[4].boost - ASSIST.cap) < 1e-6 && b[5].boost <= ASSIST.cap + 1e-9, '125% is the ceiling');
@@ -316,6 +316,14 @@ test('race control assistance keeps an objectively slow car in the race instead 
   assert.ok(off.behind > 0.25, `without help the slow car is well adrift (${off.behind.toFixed(2)} laps)`);
   assert.ok(on.behind < off.behind - 0.04 && on.assisted >= 1, `with help it stays closer (${on.behind.toFixed(2)} laps) but is not rescued: a weak car is still a weak car`); assert.ok(on.behind > off.behind * 0.5, 'help is not enough to erase a big deficit');
   assert.equal(on.order, 20, 'everyone still finishes');
+});
+test('the field stays compact: the rear of a 20-car Kestrel race finishes within seconds of the front, and the front still separates', { timeout: 300000 }, () => {
+  const { entry, field } = makeField({ teamId: 'player-team', driverId: 'player', build: PRESETS[0].build }, driver, 3);
+  const r = createRace({ format: { kind: 'sprint', laps: 3, trackId: kestrel.id }, ...entry, seed: 3 }, kestrel), ais = entry.drivers.map((d) => createAi(d));
+  while (r.cars.some((c) => !c.finished) && r.time < 400) step(r, r.cars.map((c, i) => ais[i](r, c, field[i].approach, STEP)));
+  const t = r.events.filter((e) => e.kind === 'finish').map((e) => e.time).sort((a, b) => a - b), gap = (n: number) => t[n - 1] - t[0];
+  console.log('finish gaps to the winner: P2', gap(2).toFixed(1), 'P10', gap(10).toFixed(1), 'P15', gap(15).toFixed(1), 'last', gap(20).toFixed(1));
+  assert.equal(t.length, 20); assert.ok(gap(10) < 9, `10th was ${gap(10).toFixed(1)} s back`); assert.ok(gap(20) < 13, `last was ${gap(20).toFixed(1)} s back`); assert.ok(gap(20) > 3, 'the field is not squashed into a single clump');
 });
 
 // ---- track limits: controller malus ----
