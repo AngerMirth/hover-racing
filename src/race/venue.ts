@@ -207,7 +207,9 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
   // ---- light masts and flag poles ----
   const mast = mergeGeometries([new THREE.BoxGeometry(0.55, 26, 0.55).translate(0, 13, 0), new THREE.BoxGeometry(7, 2.6, 0.9).translate(0, 26.6, 0)], false)!;
   const masts: Spot[] = [];
-  for (let z = -230; z <= 630; z += 76) for (const s of [-1, 1]) masts.push({ x: s * (W + 6), y: 0, z });
+  // the venue is laid out along a straight; a circuit with a short start straight (the Proving Loop) must not get masts out in its bends
+  const clear = (x: number, z: number, margin: number) => { const wp = root.localToWorld(new THREE.Vector3(x, 0, z)), q = project(t, wp.x, wp.z).sample; return Math.hypot(wp.x - q.x, wp.z - q.z) >= halfAt(t, q.s) + margin; };
+  for (let z = -230; z <= 630; z += 76) for (const s of [-1, 1]) if (clear(s * (W + 6), z, 6)) masts.push({ x: s * (W + 6), y: 0, z });
   const mastRoot = new THREE.Group(); root.add(mastRoot);
   { const m2 = new THREE.InstancedMesh(mast, tn(PALETTE.steelDark), masts.length), dm = new THREE.Object3D(); const hg = outlineHull([mast]); const h2 = hg ? new THREE.InstancedMesh(hg.geometry, outlineMaterial, masts.length) : null; masts.forEach((p, i) => { dm.position.set(p.x, p.y, p.z); dm.updateMatrix(); m2.setMatrixAt(i, dm.matrix); h2?.setMatrixAt(i, dm.matrix); }); m2.castShadow = false; mastRoot.add(m2); if (h2) { h2.renderOrder = -1; mastRoot.add(h2); }
     const lampMat = lit('#fff6d8'), lampGeo = new THREE.PlaneGeometry(6.2, 1.7), lamps = new THREE.InstancedMesh(lampGeo, lampMat, masts.length); masts.forEach((p, i) => { dm.position.set(p.x - Math.sign(p.x) * 0.55, 26.6, p.z); dm.rotation.y = -Math.sign(p.x) * Math.PI / 2; dm.updateMatrix(); lamps.setMatrixAt(i, dm.matrix); }); mastRoot.add(lamps); }

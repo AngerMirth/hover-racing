@@ -15,7 +15,9 @@ import { startRace } from './race.ts';
 import { fieldEdge, paceIndex, updateIndex } from '../core/adaptive.ts';
 import { parLap } from '../race/par.ts';
 import { KESTREL } from '../race/kestrel.ts';
-import { PROVING } from '../race/track.ts';
+import { PROVING, createTrack } from '../race/track.ts';
+import { STEP, createRace, setRide, step } from '../race/sim.ts';
+import { createAi } from '../race/ai.ts';
 const CIRCUITS = [KESTREL, PROVING];
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
@@ -88,7 +90,7 @@ async function start() {
   }
   const tap = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
   tap('hot-configure', () => openPanel('configure')); tap('dk-configure', () => openPanel('configure')); tap('hot-report', () => openPanel('report')); tap('dk-report', () => openPanel('report')); tap('drawer-x', () => openPanel(panel));
-  tap('hot-track', () => { openPanel(null); route('track'); });
+  tap('hot-track', () => { openPanel(null); route('season'); });
 
   // ---- camera: the workshop pose (drag to turn the car on its cradles) or the free Inspect camera (drag to orbit, wheel to zoom, car hovers)
   const el = renderer.domElement;
@@ -157,18 +159,37 @@ async function start() {
     if (nr) {
       const circuit = CIRCUITS.find((x) => x.id === nr.round.circuit)?.name ?? nr.round.circuit;
       $('s-next').textContent = `${nr.round.name} of ${c.calendar.length}: ${circuit}, ${formatDay(c, nr.day)}.${s.phase === 'between' ? ' The calendar is set by the championship; you choose when to travel.' : ' You are at the circuit.'}`;
-      if (s.phase === 'between') add(`Travel to ${nr.round.name}`, () => { save.world = advance(save.world!, { type: 'travelToNext' }).world; markDirty(); renderSeason(); }, true);
-      else { add('Race: you drive', () => go(false, true), true); add('Race: the AI drives', () => go(true, true)); }
+      if (s.phase === 'between') {
+        // the workshop is the only place the car changes, so between rounds it is the natural next stop
+        add('Back to the workshop', () => route('workshop'), Object.keys(s.results).length > 0);
+        add(`Travel to ${nr.round.name}`, () => { save.world = advance(save.world!, { type: 'travelToNext' }).world; markDirty(); renderSeason(); }, Object.keys(s.results).length === 0);
+      } else { add('Race: you drive', () => go(false, true), true); add('Race: the AI drives (watch)', () => go(true, true)); add('Race: simulate instantly', () => simulateRound(), false); }
       $('s-note').textContent = s.phase === 'atEvent' ? 'Garage approval and single-lap qualifying arrive with the race-weekend stage; for now the grid is set by pace with some luck, and you start 12th. A race result is final and cannot be re-run (quitting mid-race changes nothing).' : '';
     } else {
       $('s-next').textContent = s.status === 'complete' ? 'The season is complete: every league has finished its calendar.' : 'Your championship is complete. The other leagues have not been simulated yet (the next stage).';
       $('s-note').textContent = 'Promotion, relegation and the next season arrive in a later stage.';
+      add('Back to the workshop', () => route('workshop'), true);
       add('Restart the season (testing only)', () => { const x = structuredClone(save.world!); startSeason(x); save.world = x; markDirty(); renderSeason(); });
     }
     const rows = leagueStandings(w, s, lid), me = rows.findIndex((r) => r.driverId === save.career.driver.id), tbl = $<HTMLTableElement>('s-table'); tbl.textContent = '';
     const head = tbl.insertRow(); ['Pos', 'Driver', 'Team', 'Pts', 'Wins'].forEach((t) => { const th = document.createElement('th'); th.textContent = t; head.append(th); });
     const shown = rows.slice(0, 12); if (me >= 12) shown.push(rows[me]);
     for (const r of shown) { const i = rows.indexOf(r), tr = tbl.insertRow(); if (i === me) tr.className = 'me'; [String(i + 1), i === me ? 'You' : w.drivers[r.driverId].name, w.teams[r.teamId].name, String(r.points), String(r.wins)].forEach((t) => { tr.insertCell().textContent = t; }); }
+  }
+
+  /** Runs the whole round off-screen with the AI in every seat, the player's included, in slices so the page stays responsive. The result is final, like any other season race. */
+  function simulateRound() {
+    const rd = seasonRound(), laps = rd.laps ?? rd.layout.laps ?? 4, track = createTrack(rd.layout), entry = rd.field.entry, ais = entry.drivers.map((d) => createAi(d)), r = createRace({ format: { kind: 'sprint', laps, trackId: track.id }, ...entry, seed: rd.seed }, track);
+    const me = r.cars.find((c) => c.id === save.career.driver.id); if (me) setRide(me, save.settings.rideHeight);
+    const cap = laps * 150 + 150, note = $('s-note'), acts = $('s-actions'); acts.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    const pump = () => {
+      const t0 = performance.now();
+      while (r.cars.some((c) => !c.finished) && r.time < cap && performance.now() - t0 < 14) step(r, r.cars.map((c, i) => ais[i](r, c, c.finished ? 'defensive' : rd.field.field[i].approach, STEP)));
+      if (r.cars.some((c) => !c.finished) && r.time < cap) { note.textContent = `Simulating: ${Math.round(r.time)} s of race time`; setTimeout(pump, 0); return; }
+      const line = rd.season.onRace({ order: [...r.finishOrder], dnf: r.cars.filter((c) => !c.finished).map((c) => c.id) }), pos = r.finishOrder.indexOf(save.career.driver.id) + 1;
+      renderSeason(); $('s-note').textContent = `Simulated: the AI drove your car to ${pos ? `${pos}${['st', 'nd', 'rd'][pos - 1] ?? 'th'} place` : 'a non-finish'}. ${line}`;
+    };
+    pump();
   }
 
   // ---- test track
