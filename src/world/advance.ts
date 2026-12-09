@@ -27,7 +27,7 @@ export function gridProblems(w: World): string[] {
   return out;
 }
 
-function emit(w: World, out: WorldEvent[], kind: EventKind, extra: Partial<WorldEvent> = {}) {
+export function emit(w: World, out: WorldEvent[], kind: EventKind, extra: Partial<WorldEvent> = {}) {
   const e: WorldEvent = { id: w.nextEventId++, day: w.day, season: currentSeason(w).year, kind, ...extra };
   w.log.push(e); out.push(e);
 }

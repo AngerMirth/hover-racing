@@ -16,7 +16,7 @@ export interface LeagueConfig {
   /** range of rival driver pace in this league (0..1; placeholder until parts differentiate the cars) */
   pace: [number, number];
   /** null = this league does not promote / relegate (top / bottom tier). Rules are per league and not final. */
-  promotion: { eligible: number; offers: number } | null;
+  promotion: { eligible: number; offers: number; /** selection pathways in priority order (see PATHWAYS in transition.ts); default sprints, crowd, wildcard */ pathways?: string[] } | null;
   relegation: { places: number } | null;
 }
 export interface RoundConfig { id: string; name: string; circuit: string; kind: 'sprint' | 'endurance'; laps?: number; durationDays: number; travelDays: number }

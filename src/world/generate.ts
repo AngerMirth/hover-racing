@@ -7,11 +7,11 @@ import type { DriverRec, EntryRec, Rating, TeamRec, World } from './types.ts';
 import { startSeason } from './advance.ts';
 
 /** Placeholder car designs rivals start from (indexes into PRESETS): a matched pool until the parts catalogue differentiates teams. */
-const BASES = [0, 1, 4];
-const LIVERY_IDS = Object.keys(LIVERIES);
+export const BASES = [0, 1, 4];
+export const LIVERY_IDS = Object.keys(LIVERIES);
 export interface PlayerSeat { team: Team; driver: DriverProfile; leagueId: string }
 
-function makeRating(r: () => number, strength: number): Rating {
+export function makeRating(r: () => number, strength: number): Rating {
   return { oneLap: clamp01(strength + (r() - 0.5) * 0.5), racePace: clamp01(strength + (r() - 0.5) * 0.5), reliability: 0.5 + 0.5 * r(), consistency: 0.4 + 0.6 * r(), risk: r() };
 }
 

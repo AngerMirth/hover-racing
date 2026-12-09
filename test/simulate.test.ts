@@ -35,3 +35,30 @@ test('stronger teams win more, but not every time, and cars do drop out', () => 
 });
 
 test('every world seed makes a valid grid (no shared car numbers)', () => { for (let s = 1; s <= 80; s++) make(s); });
+
+import { completeTransition, playerOffer, prepareTransition } from '../src/world/transition.ts';
+import { gridProblems, playerLeague } from '../src/world/advance.ts';
+const season = (w: World) => { for (let i = 0; i < 12; i++) { const lid = playerLeague(w), s = currentSeason(w); w = advance(w, { type: 'travelToNext' }).world; w = playRound(w, { [lid]: simulateLeagueRound(w, lid, nextRound(w)!.round.id) }).world; void s; } return w; };
+
+test('promotion and relegation over several seasons keep every grid valid and only move main teams', () => {
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    let w = make(seed); const everMoved = new Set<string>();
+    for (let y = 0; y < 6; y++) {
+      w = season(w); const before = Object.fromEntries(Object.values(w.teams).map((t) => [t.id, t.leagueId]));
+      w = prepareTransition(w).world; const tr = currentSeason(w).transition!;
+      assert.ok(tr.offers.length > 0 && tr.offers.length <= 5 * 4, 'offers exist');
+      for (const o of tr.offers) assert.equal(w.teams[o.teamId].cls, 'main', 'only main teams are offered promotion');
+      const o = playerOffer(w); w = completeTransition(w, o ? y % 2 === 0 : undefined).world;
+      assert.deepEqual(gridProblems(w), [], `seed ${seed} year ${y + 1}`);
+      for (const t of Object.values(w.teams)) if (before[t.id] !== undefined && before[t.id] !== t.leagueId && t.cls === 'background' && t.leagueId !== null && before[t.id] !== null) everMoved.add(t.id);
+      assert.equal(currentSeason(w).year, y + 2); assert.equal(currentSeason(w).status, 'active');
+    }
+    assert.equal(everMoved.size, 0, 'a background team never changes league (it can only be displaced into a reserve pool and back)');
+  }
+});
+
+test('the player chooses promotion and a relegated player keeps their team', () => {
+  let w = season(make(7)); w = prepareTransition(w).world; const o = playerOffer(w), before = playerLeague(w);
+  if (o) { assert.throws(() => completeTransition(w), /accept or decline/); const d = completeTransition(w, false).world; assert.equal(playerLeague(d), before, 'declining keeps you in place'); const a = completeTransition(w, true).world; assert.notEqual(playerLeague(a), before); }
+  else assert.ok(completeTransition(w).world.teams[Object.values(w.teams).find((t) => t.player)!.id]);
+});

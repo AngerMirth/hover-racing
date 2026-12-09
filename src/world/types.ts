@@ -15,7 +15,7 @@ export interface TeamRec {
 }
 export interface DriverRec extends DriverProfile { teamId: string | null; reserveFor?: string }
 
-export type EventKind = 'SeasonStarted' | 'RoundStarted' | 'RaceCompleted' | 'RoundCompleted' | 'TermCompleted' | 'ChampionshipCompleted' | 'SeasonCompleted';
+export type EventKind = 'SeasonStarted' | 'RoundStarted' | 'RaceCompleted' | 'RoundCompleted' | 'TermCompleted' | 'ChampionshipCompleted' | 'SeasonCompleted' | 'PromotionOffered' | 'PromotionDeclined' | 'TeamPromoted' | 'TeamRelegated';
 /** The world event log: what actually happened, with a simulated timestamp. News, finance and (later) relationships read it; none of them change it. */
 export interface WorldEvent { id: number; day: number; season: number; kind: EventKind; league?: string; round?: string; term?: string; data?: Record<string, unknown> }
 
@@ -33,6 +33,18 @@ export interface SeasonRec {
   phase: 'between' | 'atEvent';
   status: 'active' | 'complete';
   emitted: { terms: string[]; champs: string[] };
+  /** the end-of-season process: promotion sprints and offers (set once the season is complete), then the moves when the next season begins */
+  transition?: Transition;
+}
+/** Where an offer came from: the promotion pathways are modular (see `PATHWAYS` in transition.ts). */
+export interface PromotionOffer { leagueId: string; teamId: string; pathway: string; rank: number }
+export interface Transition {
+  /** abstract promotion sprint orders per league (driver ids); the player's own sprints become real races with the race-weekend stage */
+  sprints: Record<string, string[][]>;
+  offers: PromotionOffer[];
+  /** main teams relegated per league, decided from the final table */
+  relegations: Record<string, string[]>;
+  done?: true;
 }
 export interface World {
   version: 1; seed: number;

@@ -22,6 +22,7 @@ const CIRCUITS = [KESTREL, PROVING];
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
 import { playRound } from '../world/simulate.ts';
+import { completeTransition, playerOffer, prepareTransition } from '../world/transition.ts';
 import { advance, configOf, currentSeason, nextRound, playerLeague, startSeason } from '../world/advance.ts';
 import { formatDay, leagueOf } from '../world/config.ts';
 import { leagueStandings } from '../world/standings.ts';
@@ -168,13 +169,21 @@ async function start() {
       } else { add('Race: you drive', () => go(false, true), true); add('Race: the AI drives (watch)', () => go(true, true)); add('Race: simulate instantly', () => simulateRound(), false); }
       $('s-note').textContent = s.phase === 'atEvent' ? 'Garage approval and single-lap qualifying arrive with the race-weekend stage; for now the grid is set by pace with some luck, and you start 12th. A race result is final and cannot be re-run (quitting mid-race changes nothing).' : '';
     } else {
-      $('s-next').textContent = s.status === 'complete' ? 'The season is complete: every league has finished its calendar.' : 'Your championship is complete.';
-      $('s-note').textContent = 'Promotion, relegation and the next season arrive in a later stage.';
-      add('Back to the workshop', () => route('workshop'), true);
-      add('Restart the season (testing only)', () => { const x = structuredClone(save.world!); startSeason(x); save.world = x; markDirty(); renderSeason(); });
+      const tr = s.transition, nm = (id: string) => w.teams[id].name, nextLg = c.leagues.find((l) => l.tier === lg.tier + 1), upLg = c.leagues.find((l) => l.tier === lg.tier - 1), meId = w.drivers[save.career.driver.id].teamId!;
+      const go2 = (accept?: boolean) => { save.world = completeTransition(save.world!, accept).world; save.career.league = playerLeague(save.world); markDirty(); viewLeague = ''; renderSeason(); };
+      add('Back to the workshop', () => route('workshop'), false);
+      if (s.status !== 'complete') { $('s-next').textContent = 'Your championship is complete. Waiting on the other leagues.'; $('s-note').textContent = ''; }
+      else if (!tr) {
+        $('s-next').textContent = `Season ${s.year} is complete: every league has finished its calendar.`; $('s-note').textContent = 'Next the best of each league race promotion sprints, and promotion offers and relegations are decided. The sprints are simulated for now; your own sprints become real races with the race-weekend stage.';
+        add('Run the promotion sprints', () => { save.world = prepareTransition(save.world!).world; markDirty(); renderSeason(); }, true);
+      } else {
+        const offer = playerOffer(w), relegated = (tr.relegations[mine] ?? []).includes(meId), list = tr.offers.filter((o) => o.leagueId === mine).map((o) => `${o.rank}. ${nm(o.teamId)} (${o.pathway})`).join('; ');
+        $('s-next').textContent = `Promotion sprints are done. ${offer ? `Your team has a promotion offer to ${upLg?.name ?? 'the next league'} (${offer.pathway}).` : relegated ? `Your team finished in the relegation places and drops to ${nextLg?.name ?? 'the next league'}. Your team and car stay with you.` : 'No promotion offer for your team this year, and no relegation: you stay.'}`;
+        $('s-note').textContent = `Offers in ${lg.name}: ${list || 'none'}. Main teams accept promotion; background teams never move.`;
+        if (offer) { add(`Accept promotion to ${upLg?.name}`, () => go2(true), true); add(`Stay in ${lg.name}`, () => go2(false)); }
+        else add('Begin the next season', () => go2(), true);
+      }
     }
-    const lb = $('s-leagues'); lb.textContent = '';
-    for (const l of c.leagues) { const b = document.createElement('button'); b.textContent = l.name + (l.id === mine ? ' (you)' : ''); b.setAttribute('aria-pressed', String(l.id === lid)); b.onclick = () => { viewLeague = l.id; renderSeason(); }; lb.append(b); }
     const rows = leagueStandings(w, s, lid), me = rows.findIndex((r) => r.driverId === save.career.driver.id), tbl = $<HTMLTableElement>('s-table'); tbl.textContent = '';
     const head = tbl.insertRow(); ['Pos', 'Driver', 'Team', 'Pts', 'Wins'].forEach((t) => { const th = document.createElement('th'); th.textContent = t; head.append(th); });
     const shown = rows.slice(0, 12); if (me >= 12) shown.push(rows[me]);
