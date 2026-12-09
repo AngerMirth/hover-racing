@@ -274,4 +274,13 @@ body { background:#0c0f14; }
   <div id="results" hidden><strong>Run complete</strong><ul id="laps"></ul><p id="total"></p><div class="row"><button id="again" class="primary">Run again</button><button id="leave">Leave the track</button></div></div>
 </div>
 <div id="pause" hidden><strong>PAUSED</strong><button id="resume" class="primary">Resume (P)</button><button id="quit" hidden>Leave the track</button></div>
+<script>
+// If startup stalls, say why on the page instead of leaving a dead "Building the car" line (script load failures, errors, slow starts).
+(function () {
+  var say = function (m) { var l = document.getElementById('loading'); if (l && !l.hidden) l.textContent = m; };
+  window.addEventListener('error', function (e) { say('Startup problem: ' + ((e.target && e.target.src) ? 'could not load ' + e.target.src + ' (reload the page)' : e.message)); }, true);
+  window.addEventListener('unhandledrejection', function (e) { say('Startup problem: ' + (e.reason && e.reason.message || e.reason)); });
+  setTimeout(function () { say('Still building the car. If this does not change soon, reload the page; if it persists, tell me which browser you use.'); }, 25000);
+})();
+</script>
 <script type="module" src="app.js"></script>
