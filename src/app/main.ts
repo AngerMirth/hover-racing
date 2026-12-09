@@ -21,6 +21,7 @@ import { createAi } from '../race/ai.ts';
 const CIRCUITS = [KESTREL, PROVING];
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
+import { playRound } from '../world/simulate.ts';
 import { advance, configOf, currentSeason, nextRound, playerLeague, startSeason } from '../world/advance.ts';
 import { formatDay, leagueOf } from '../world/config.ts';
 import { leagueStandings } from '../world/standings.ts';
@@ -147,13 +148,14 @@ async function start() {
     const w = save.world!, nr = nextRound(w)!, lid = playerLeague(w), layout = CIRCUITS.find((c) => c.id === nr.round.circuit) ?? KESTREL, seed = hash(w.seed, currentSeason(w).year, nr.round.id) & 0x7fffffff || 1;
     const edge = fieldEdge(save.career.adapt?.index ?? 0, lid), field = fieldFromWorld(w, lid, seed, clone(build()), edge);
     return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, edge, field, season: { onRace: ({ order, dnf }: { order: string[]; dnf: string[] }) => {
-      const r = advance(save.world!, { type: 'recordRound', roundId: nr.round.id, results: { [lid]: { order, dnf } } }); save.world = r.world; markDirty();
+      const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; markDirty();
       const rows = leagueStandings(r.world, currentSeason(r.world), lid), me = rows.findIndex((x) => x.driverId === save.career.driver.id);
       return `Championship: ${rows[me].points} points, ${me + 1}${['st', 'nd', 'rd'][me] ?? 'th'} of ${rows.length}.${currentSeason(r.world).status === 'complete' ? ' That was the last round of the season.' : ''}`;
     } } };
   }
+  let viewLeague = '';
   function renderSeason() {
-    const w = save.world!, s = currentSeason(w), c = configOf(w, s), lid = playerLeague(w), lg = leagueOf(c, lid), nr = nextRound(w), acts = $('s-actions');
+    const w = save.world!, s = currentSeason(w), c = configOf(w, s), mine = playerLeague(w), lid = c.leagues.some((l) => l.id === viewLeague) ? viewLeague : mine, lg = leagueOf(c, mine), nr = nextRound(w), acts = $('s-actions');
     $('s-head').textContent = `${lg.name} · Season ${s.year} · ${formatDay(c, w.day)}`; acts.textContent = '';
     const add = (label: string, f: () => void, primary = false) => { const b = document.createElement('button'); b.textContent = label; if (primary) b.className = 'primary'; b.onclick = () => { f(); b.blur(); }; acts.append(b); };
     if (nr) {
@@ -166,11 +168,13 @@ async function start() {
       } else { add('Race: you drive', () => go(false, true), true); add('Race: the AI drives (watch)', () => go(true, true)); add('Race: simulate instantly', () => simulateRound(), false); }
       $('s-note').textContent = s.phase === 'atEvent' ? 'Garage approval and single-lap qualifying arrive with the race-weekend stage; for now the grid is set by pace with some luck, and you start 12th. A race result is final and cannot be re-run (quitting mid-race changes nothing).' : '';
     } else {
-      $('s-next').textContent = s.status === 'complete' ? 'The season is complete: every league has finished its calendar.' : 'Your championship is complete. The other leagues have not been simulated yet (the next stage).';
+      $('s-next').textContent = s.status === 'complete' ? 'The season is complete: every league has finished its calendar.' : 'Your championship is complete.';
       $('s-note').textContent = 'Promotion, relegation and the next season arrive in a later stage.';
       add('Back to the workshop', () => route('workshop'), true);
       add('Restart the season (testing only)', () => { const x = structuredClone(save.world!); startSeason(x); save.world = x; markDirty(); renderSeason(); });
     }
+    const lb = $('s-leagues'); lb.textContent = '';
+    for (const l of c.leagues) { const b = document.createElement('button'); b.textContent = l.name + (l.id === mine ? ' (you)' : ''); b.setAttribute('aria-pressed', String(l.id === lid)); b.onclick = () => { viewLeague = l.id; renderSeason(); }; lb.append(b); }
     const rows = leagueStandings(w, s, lid), me = rows.findIndex((r) => r.driverId === save.career.driver.id), tbl = $<HTMLTableElement>('s-table'); tbl.textContent = '';
     const head = tbl.insertRow(); ['Pos', 'Driver', 'Team', 'Pts', 'Wins'].forEach((t) => { const th = document.createElement('th'); th.textContent = t; head.append(th); });
     const shown = rows.slice(0, 12); if (me >= 12) shown.push(rows[me]);

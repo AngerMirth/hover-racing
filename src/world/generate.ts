@@ -31,7 +31,8 @@ function populate(w: World, lg: LeagueConfig, names: ReturnType<typeof namer>, s
   const plan = [...Array(lg.twoCarTeams).fill(2), ...Array(singles).fill(1)] as number[];
   if (player) { const i = plan.lastIndexOf(1); if (i < 0) throw new Error(`${lg.id} has no one-car slot for the player`); plan.splice(i, 1); }
   const total = plan.length + (player ? 1 : 0), mainCount = Math.min(total, Math.round(lg.mainShare * total)) - (player ? 1 : 0);
-  const numbers = shuffle(Array.from({ length: 97 }, (_, i) => i + 3), r);
+  const taken = player ? player.team.entries[0].build.number : -1; // the player's number is theirs: no rival may share it (a duplicate-number grid was found by seed 3)
+  const numbers = shuffle(Array.from({ length: 97 }, (_, i) => i + 3).filter((n) => n !== taken), r);
   const driver = (teamId: string | null, n: number, strength: number, reserveFor?: string): DriverRec => {
     const persona = { aggression: 0.15 + 0.8 * r(), discipline: 0.2 + 0.7 * r() };
     const d: DriverRec = { id: `d-${lg.id}-${n}`, name: names.driver(), pace: lg.pace[0] + (lg.pace[1] - lg.pace[0]) * (0.6 * r() + 0.4 * strength), consistency: 0.35 + 0.55 * r(), racecraft: 0.3 + 0.65 * r(), persona, teamId, ...(reserveFor ? { reserveFor } : {}) };
