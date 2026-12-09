@@ -19,7 +19,7 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
-export interface RaceOptions { layout?: Layout; edge?: number; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
+export interface RaceOptions { layout?: Layout; edge?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[] }): string }; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
 
 /** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
 const CAMS = {
@@ -30,9 +30,9 @@ type CamMode = keyof typeof CAMS;
 
 /** One race. Nothing about a race in progress is ever saved. */
 export function startRace(o: RaceOptions) {
-  const layout = o.layout ?? KESTREL, TRACK: Track = createTrack(layout), LAPS = layout.laps ?? 4;
-  const seed = (Date.now() & 0x7fffffff) || 1;
-  const { entry, field } = makeField({ teamId: 'player-team', driverId: o.driver.id, build: o.build }, o.driver, seed, FIELD, GRID_SLOT, o.edge ?? 0);
+  const layout = o.layout ?? KESTREL, TRACK: Track = createTrack(layout), LAPS = o.laps ?? layout.laps ?? 4;
+  const seed = o.seed ?? ((Date.now() & 0x7fffffff) || 1);
+  const { entry, field } = o.field ?? makeField({ teamId: 'player-team', driverId: o.driver.id, build: o.build }, o.driver, seed, FIELD, GRID_SLOT, o.edge ?? 0);
   const race = createRace({ format: { kind: 'sprint', laps: LAPS, trackId: TRACK.id }, ...entry, seed }, TRACK);
   const N = race.cars.length, pi = race.cars.findIndex((c) => c.id === o.driver.id), car = race.cars[pi];
   setRide(car, o.ride); // rivals are already on the height they committed to; only the player's team can change during the race
@@ -116,12 +116,15 @@ export function startRace(o: RaceOptions) {
       if (e.kind === 'finish' && mine) { finish(); o.onResult?.({ bestClean: car.bestClean, build: o.build, track: TRACK }); }
     }
   }
+  /** A championship round is final: once the player is home the rest of the field is run to the flag at once so the championship gets the full order. */
+  function settle() { const cap = race.time + 150; while (race.cars.some((c) => !c.finished) && race.time < cap) step(race, race.cars.map((c, i): Commands => pilots[i](race, c, c.finished ? 'defensive' : approaches[i], STEP))); seen = race.events.length - 1; }
   function finish() {
     done = true; say('');
+    let note = ''; if (o.season) { settle(); note = o.season.onRace({ order: [...race.finishOrder], dnf: race.cars.filter((c) => !c.finished).map((c) => c.id) }); }
     const order = standings(), pos = order.indexOf(car) + 1, best = Math.min(...car.lapTimes), list = $('laps'); list.textContent = '';
     order.slice(0, 10).concat(pos > 10 ? [car] : []).forEach((c) => { const li = document.createElement('li'), p = order.indexOf(c) + 1; li.textContent = `${p}. ${c === car ? 'You' : names.get(c.id)}${c === car ? '' : c.finished ? '' : ' (still racing)'}`; if (c === car) li.style.color = 'var(--accent)'; list.append(li); });
     const own = car.lapTimes.map((x, i) => `L${i + 1} ${clock(x)}${x === best ? '*' : ''}`).join('  ');
-    $('total').textContent = `You finished ${ordinal(pos)} of ${N}. Total ${clock(race.time)}, best lap ${clock(best)}. ${own}. Contacts: ${race.events.filter((e) => e.kind === 'contact' && e.cars.includes(car.id)).length}. Barrier hits: ${race.events.filter((e) => e.kind === 'wall' && e.cars[0] === car.id).length}.`;
+    $('total').textContent = `You finished ${ordinal(pos)} of ${N}. Total ${clock(race.time)}, best lap ${clock(best)}. ${own}. Contacts: ${race.events.filter((e) => e.kind === 'contact' && e.cars.includes(car.id)).length}. Barrier hits: ${race.events.filter((e) => e.kind === 'wall' && e.cars[0] === car.id).length}.${note ? ' ' + note : ''}`;
     $('results').hidden = false;
   }
 

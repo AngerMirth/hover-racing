@@ -18,10 +18,16 @@ import { KESTREL } from '../race/kestrel.ts';
 import { PROVING } from '../race/track.ts';
 const CIRCUITS = [KESTREL, PROVING];
 import { readCloud, readLocal, write } from './store.ts';
+import { ensureWorld } from '../world/save.ts';
+import { advance, configOf, currentSeason, nextRound, playerLeague, startSeason } from '../world/advance.ts';
+import { formatDay, leagueOf } from '../world/config.ts';
+import { leagueStandings } from '../world/standings.ts';
+import { fieldFromWorld } from '../world/field.ts';
+import { hash } from '../world/rng.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-let save: SaveGame = readLocal() ?? newSave();
-let dirty = false, paused = false, damaged = false, inspect = false, view: 'workshop' | 'track' | 'saves' = 'workshop';
+let save: SaveGame = ensureWorld(readLocal() ?? newSave());
+let dirty = false, paused = false, damaged = false, inspect = false, view: 'workshop' | 'season' | 'track' | 'saves' = 'workshop';
 const build = () => save.career.team.entries[0].build;
 
 async function start() {
@@ -115,9 +121,10 @@ async function start() {
   // ---- views
   function show(v: typeof view) {
     const entering = v === 'workshop' && view !== 'workshop'; view = v;
-    for (const id of ['workshop', 'track', 'saves'] as const) { $(id).hidden = id !== v; $(`tab-${id}`).setAttribute('aria-selected', String(id === v)); }
+    for (const id of ['workshop', 'season', 'track', 'saves'] as const) { $(id).hidden = id !== v; $(`tab-${id}`).setAttribute('aria-selected', String(id === v)); }
     if (v === 'workshop') $('shopcar').prepend(el);
     if (entering) { shop.newVisit((Math.random() * 1e9) | 0, t); nextMutter = t + 30 + Math.random() * 30; if (Math.random() < 0.7) setTimeout(() => { if (view === 'workshop') say(chatter.greet(), { look: 'viewer' }); }, 1100); }
+    if (v === 'season') renderSeason();
     if (v === 'track') { const b = build(); $('carline').textContent = `Your car: #${b.number}, ${CHASSIS[b.chassis]}, ${MOUNTS[b.mount]}, ${b.emitters} emitters.`; }
     resize();
   }
@@ -131,17 +138,50 @@ async function start() {
     setTimeout(() => { show(id); ink.animate([{ transform: at('0%') }, { transform: at('120%') }], { duration: 270, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' }); }, 240);
     setTimeout(() => { ink.getAnimations().forEach((a) => a.cancel()); routing = false; }, 540);
   }
-  for (const id of ['workshop', 'track', 'saves'] as const) $(`tab-${id}`).onclick = () => route(id);
+  for (const id of ['workshop', 'season', 'track', 'saves'] as const) $(`tab-${id}`).onclick = () => route(id);
+
+  // ---- season: the championship decides the order of events; the player decides when to move on
+  function seasonRound() {
+    const w = save.world!, nr = nextRound(w)!, lid = playerLeague(w), layout = CIRCUITS.find((c) => c.id === nr.round.circuit) ?? KESTREL, seed = hash(w.seed, currentSeason(w).year, nr.round.id) & 0x7fffffff || 1;
+    const edge = fieldEdge(save.career.adapt?.index ?? 0, lid), field = fieldFromWorld(w, lid, seed, clone(build()), edge);
+    return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, edge, field, season: { onRace: ({ order, dnf }: { order: string[]; dnf: string[] }) => {
+      const r = advance(save.world!, { type: 'recordRound', roundId: nr.round.id, results: { [lid]: { order, dnf } } }); save.world = r.world; markDirty();
+      const rows = leagueStandings(r.world, currentSeason(r.world), lid), me = rows.findIndex((x) => x.driverId === save.career.driver.id);
+      return `Championship: ${rows[me].points} points, ${me + 1}${['st', 'nd', 'rd'][me] ?? 'th'} of ${rows.length}.${currentSeason(r.world).status === 'complete' ? ' That was the last round of the season.' : ''}`;
+    } } };
+  }
+  function renderSeason() {
+    const w = save.world!, s = currentSeason(w), c = configOf(w, s), lid = playerLeague(w), lg = leagueOf(c, lid), nr = nextRound(w), acts = $('s-actions');
+    $('s-head').textContent = `${lg.name} · Season ${s.year} · ${formatDay(c, w.day)}`; acts.textContent = '';
+    const add = (label: string, f: () => void, primary = false) => { const b = document.createElement('button'); b.textContent = label; if (primary) b.className = 'primary'; b.onclick = () => { f(); b.blur(); }; acts.append(b); };
+    if (nr) {
+      const circuit = CIRCUITS.find((x) => x.id === nr.round.circuit)?.name ?? nr.round.circuit;
+      $('s-next').textContent = `${nr.round.name} of ${c.calendar.length}: ${circuit}, ${formatDay(c, nr.day)}.${s.phase === 'between' ? ' The calendar is set by the championship; you choose when to travel.' : ' You are at the circuit.'}`;
+      if (s.phase === 'between') add(`Travel to ${nr.round.name}`, () => { save.world = advance(save.world!, { type: 'travelToNext' }).world; markDirty(); renderSeason(); }, true);
+      else { add('Race: you drive', () => go(false, true), true); add('Race: the AI drives', () => go(true, true)); }
+      $('s-note').textContent = s.phase === 'atEvent' ? 'Garage approval and single-lap qualifying arrive with the race-weekend stage; for now the grid is set by pace with some luck, and you start 12th. A race result is final and cannot be re-run (quitting mid-race changes nothing).' : '';
+    } else {
+      $('s-next').textContent = s.status === 'complete' ? 'The season is complete: every league has finished its calendar.' : 'Your championship is complete. The other leagues have not been simulated yet (the next stage).';
+      $('s-note').textContent = 'Promotion, relegation and the next season arrive in a later stage.';
+      add('Restart the season (testing only)', () => { const x = structuredClone(save.world!); startSeason(x); save.world = x; markDirty(); renderSeason(); });
+    }
+    const rows = leagueStandings(w, s, lid), me = rows.findIndex((r) => r.driverId === save.career.driver.id), tbl = $<HTMLTableElement>('s-table'); tbl.textContent = '';
+    const head = tbl.insertRow(); ['Pos', 'Driver', 'Team', 'Pts', 'Wins'].forEach((t) => { const th = document.createElement('th'); th.textContent = t; head.append(th); });
+    const shown = rows.slice(0, 12); if (me >= 12) shown.push(rows[me]);
+    for (const r of shown) { const i = rows.indexOf(r), tr = tbl.insertRow(); if (i === me) tr.className = 'me'; [String(i + 1), i === me ? 'You' : w.drivers[r.driverId].name, w.teams[r.teamId].name, String(r.points), String(r.wins)].forEach((t) => { tr.insertCell().textContent = t; }); }
+  }
 
   // ---- test track
   let lastAi = false;
-  function go(ai: boolean) {
-    race?.dispose(); lastAi = ai; setPause(false);
+  let seasonRace = false;
+  function go(ai: boolean, round = false) {
+    race?.dispose(); lastAi = ai; setPause(false); seasonRace = round; $('again').hidden = round; $('leave').textContent = round ? 'Back to the season' : 'Leave the track';
+    const rd = round ? seasonRound() : null;
     $('race').hidden = false; $('racecanvas').append(el);
-    race = startRace({ edge: fieldEdge(save.career.adapt?.index ?? 0, save.career.league), onResult: ({ bestClean, build, track }) => { const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: CIRCUITS[Number(($('circuit') as HTMLSelectElement).value) || 0], renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
+    race = startRace({ edge: rd ? rd.edge : fieldEdge(save.career.adapt?.index ?? 0, save.career.league), onResult: ({ bestClean, build, track }) => { const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: rd ? rd.layout : CIRCUITS[Number(($('circuit') as HTMLSelectElement).value) || 0], ...(rd ? { laps: rd.laps, seed: rd.seed, field: rd.field, season: rd.season } : {}), renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
     sizeRace();
   }
-  function leave() { race?.dispose(); race = null; $('race').hidden = true; setPause(false); show('track'); }
+  function leave() { race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(was ? 'season' : 'track'); }
   function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
@@ -177,11 +217,11 @@ async function start() {
   async function doSave() { save.savedAt = Date.now(); dirty = false; backup.value = JSON.stringify(save); $('savestate').textContent = 'Saving…'; const m = await write(save); note(m); $('savestate').textContent = m.startsWith('Could not') ? 'Not saved' : 'Saved'; }
   $('savebtn').onclick = doSave;
   $('copy').onclick = async () => { backup.value = JSON.stringify(save); try { await navigator.clipboard.writeText(backup.value); note('Backup copied. Paste it into a text file to keep it.'); } catch { backup.select(); note('Copy is blocked here. The text is selected: press Ctrl+C or Cmd+C.'); } };
-  $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = s; markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); };
+  $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = ensureWorld(s); markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); };
 
   $('loading').hidden = true; show('workshop'); modeUi(); refresh(); setTimeout(() => say(chatter.greet(), { look: 'viewer' }), 1200); backup.value = JSON.stringify(save);
   $('savestate').textContent = save.savedAt ? 'Save loaded' : 'New game';
-  readCloud().then((s) => { if (s && s.savedAt > save.savedAt && !dirty) { save = s; refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); } });
+  readCloud().then((s) => { if (s && s.savedAt > save.savedAt && !dirty) { save = ensureWorld(s); refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); } });
 
   let last = performance.now();
   renderer.setAnimationLoop((now) => {

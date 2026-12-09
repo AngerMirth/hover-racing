@@ -73,7 +73,7 @@ export function parseSave(text: string): SaveGame | null {
   try {
     const s = JSON.parse(text) as SaveGame;
     const b = s.career.team.entries[0].build;
-    const ok = s.version === 1 && Number.isFinite(s.savedAt) && b.chassis in CHASSIS && b.mount in MOUNTS &&
+    const ok = (s.version === 1 || s.version === 2) && Number.isFinite(s.savedAt) && b.chassis in CHASSIS && b.mount in MOUNTS &&
       b.engines.length === 2 && b.engines.every((e) => e in ENGINES) && [4, 5, 6, 7, 8].includes(b.emitters) &&
       b.control in CONTROLS && b.livery in LIVERIES && ['feeder', 'league1'].includes(b.finish) &&
       typeof b.aero.frontWing === 'boolean' && Number.isInteger(b.number) && s.settings.rideHeight in RIDE;

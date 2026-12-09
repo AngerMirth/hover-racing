@@ -9,6 +9,7 @@ Active branch: `development`.
 
 ## Layout
 - `src/core` career data, builds, stats, saves, adaptive difficulty
+- `src/world` the persistent sporting world: config (all leagues, calendar, terms and points are data), teams and drivers, seasons, standings, world events and the one `advance` function that moves the player's season forward (pure, no clock)
 - `src/race` deterministic 60 Hz sim, AI, track, circuits, and the race scene (`view.ts`, `venue.ts`, `scatter.ts`)
 - `src/art` toon/outline pipeline, car, workshop, mechanic, brand system (`brands.ts`), shared tokens
 - `src/app` page wiring, race screen, audio, input, saves; `src/page.html` is the UI

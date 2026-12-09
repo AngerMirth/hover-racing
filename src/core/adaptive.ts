@@ -1,5 +1,3 @@
-import type { CareerState } from './types.ts';
-
 /**
  * Adaptive difficulty (invisible; user design 2026-12-05). The field gets sharper as the human gets faster but always stays slightly
  * behind them, so the challenge never exceeds the player's current ability, and it never drops below baseline.
@@ -14,7 +12,7 @@ export const ADAPT = {
   /** lap-time gain the AI gets at full edge (measured on Kestrel Ridge: 3.5-4.2%); the gain curve is 1-(1-e)^2 */
   maxGain: 0.038,
   /** share of the player's margin over par that the best rivals will match, by league */
-  k: { feeder: 0.5, league3: 0.65, league2: 0.8, league1: 0.9 } as Record<CareerState['league'], number>,
+  k: { feeder: 0.5, league4: 0.58, league3: 0.65, league2: 0.8, league1: 0.9 } as Record<string, number>,
   rise: 0.6, fall: 0.15, cap: 0.15,
 };
 /** Fraction by which a clean lap beats the par lap (positive = faster than par). */
@@ -26,7 +24,7 @@ export function updateIndex(prev: number, measured: number | null) {
   return Math.max(0, next);
 }
 /** The edge the rivals race with for a player at `index` (0 = baseline field). */
-export function fieldEdge(index: number, league: CareerState['league'] = 'feeder') {
-  const gain = Math.max(0, index) * ADAPT.k[league];
+export function fieldEdge(index: number, league = 'feeder') {
+  const gain = Math.max(0, index) * (ADAPT.k[league] ?? ADAPT.k.feeder);
   return Math.max(0, Math.min(1, 1 - Math.sqrt(Math.max(0, 1 - gain / ADAPT.maxGain))));
 }

@@ -61,7 +61,8 @@ export interface RaceEvent { time: number; kind: string; cars: string[]; detail?
 export interface RaceReport { order: string[]; events: RaceEvent[] }
 
 export interface CareerState {
-  league: 'feeder' | 'league3' | 'league2' | 'league1';
+  /** id of a league in the world configuration (src/world/config.ts); the world is the source of truth, this mirrors it */
+  league: string;
   season: number;
   team: Team;
   driver: DriverProfile;
@@ -72,8 +73,10 @@ export interface CareerState {
 
 /** Saved only outside races. There is deliberately no race state in here. */
 export interface SaveGame {
-  version: 1;
+  version: 1 | 2;
   savedAt: number;
   career: CareerState;
   settings: { rideHeight: RideHeight };
+  /** the persistent sporting world (added in version 2; older saves get one on load, see world/save.ts) */
+  world?: import('../world/types.ts').World;
 }
