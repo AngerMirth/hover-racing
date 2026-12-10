@@ -26,14 +26,31 @@ export interface ToonOptions extends THREE.MeshToonMaterialParameters {
   rim?: number;
 }
 
+/**
+ * Distance fade for the car's detail swap: a screen-door dither, so the full model and its distant stand-in cross-fade instead of popping.
+ * `uFade` is the visibility of whatever is being drawn (1 = solid, no cost) and `uFadeDir` flips the dither pattern so the two models are exact complements.
+ * One shared pair of uniforms, set per object by `attachFade` just before it draws.
+ */
+export const fadeUniforms = { uFade: { value: 1 }, uFadeDir: { value: 1 } };
+const FADE_GLSL = 'if (uFade < 0.999) { float th = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); if (uFadeDir < 0.0) th = 1.0 - th; if (uFade <= th) discard; }';
+export interface FadeState { v: number; dir: number }
+/** Makes every mesh under `root` draw with the fade in `state` (and nothing else in the scene is affected). */
+export function attachFade(root: THREE.Object3D, state: FadeState) {
+  root.traverse((o) => {
+    const m = o as THREE.Mesh; if (!m.isMesh) return;
+    m.onBeforeRender = () => { fadeUniforms.uFade.value = state.v; fadeUniforms.uFadeDir.value = state.dir; (m.material as unknown as { uniformsNeedUpdate: boolean }).uniformsNeedUpdate = true; };
+    m.onAfterRender = () => { fadeUniforms.uFade.value = 1; };
+  });
+}
 export function toon({ spec = 0.3, size = 0.955, rim = 0.22, ...p }: ToonOptions = {}) {
   const m = new THREE.MeshToonMaterial({ gradientMap: gradient(), ...p });
-  m.customProgramCacheKey = () => 'toon-v1';
+  m.customProgramCacheKey = () => 'toon-v2';
   m.onBeforeCompile = (s) => {
-    s.uniforms.uSpec = { value: spec }; s.uniforms.uSize = { value: size }; s.uniforms.uRim = { value: rim };
+    s.uniforms.uSpec = { value: spec }; s.uniforms.uSize = { value: size }; s.uniforms.uRim = { value: rim }; s.uniforms.uFade = fadeUniforms.uFade; s.uniforms.uFadeDir = fadeUniforms.uFadeDir;
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uSpec; uniform float uSize; uniform float uRim;')
+      .replace('#include <common>', '#include <common>\nuniform float uSpec; uniform float uSize; uniform float uRim; uniform float uFade; uniform float uFadeDir;')
       .replace('#include <opaque_fragment>', `{
+        ${FADE_GLSL}
         vec3 vd = normalize(vViewPosition);
         outgoingLight += vec3(0.62, 0.86, 1.0) * step(0.74, 1.0 - saturate(dot(normal, vd))) * uRim;
         #if NUM_DIR_LIGHTS > 0
@@ -47,7 +64,7 @@ export function toon({ spec = 0.3, size = 0.955, rim = 0.22, ...p }: ToonOptions
 }
 
 // ---- outlines: a back-face shell pushed outward by a constant number of screen pixels (reads as ink at any distance) ----
-export const outlineUniforms = { uRes: { value: new THREE.Vector2(1280, 720) }, uPx: { value: OUTLINE_PX }, uInk: { value: new THREE.Color(INK) } };
+export const outlineUniforms = { uFade: fadeUniforms.uFade, uFadeDir: fadeUniforms.uFadeDir, uRes: { value: new THREE.Vector2(1280, 720) }, uPx: { value: OUTLINE_PX }, uInk: { value: new THREE.Color(INK) } };
 export const outlineMaterial = new THREE.ShaderMaterial({
   side: THREE.BackSide, uniforms: outlineUniforms,
   vertexShader: `uniform vec2 uRes; uniform float uPx;
@@ -63,7 +80,7 @@ export const outlineMaterial = new THREE.ShaderMaterial({
       clip.xy += dir * (w * 2.0 / uRes) * clip.w;
       gl_Position = clip;
     }`,
-  fragmentShader: `uniform vec3 uInk; void main() { gl_FragColor = vec4(uInk, 1.0); }`,
+  fragmentShader: `uniform vec3 uInk; uniform float uFade; uniform float uFadeDir; void main() { ${FADE_GLSL} gl_FragColor = vec4(uInk, 1.0); }`,
 });
 /** Tell the outline shader the drawing-buffer size so its width stays constant in real pixels. Call after every renderer.setSize / setPixelRatio. */
 export function syncOutline(renderer: THREE.WebGLRenderer) {

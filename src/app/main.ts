@@ -11,7 +11,7 @@ import { LIGHT, applyTokens } from '../art/tokens.ts';
 import { syncOutline } from '../art/toon.ts';
 import { type LookTarget, workshopArt } from '../art/workshop.ts';
 import { createInput } from './input.ts';
-import { startRace } from './race.ts';
+import { renderScale, startRace } from './race.ts';
 import { fieldEdge, paceIndex, updateIndex } from '../core/adaptive.ts';
 import { parLap } from '../race/par.ts';
 import { KESTREL } from '../race/kestrel.ts';
@@ -212,11 +212,11 @@ async function start() {
     race?.dispose(); lastAi = ai; setPause(false); seasonRace = round; $('again').hidden = round; $('leave').textContent = round ? 'Back to the season' : 'Leave the track';
     const rd = round ? seasonRound() : null;
     $('race').hidden = false; $('racecanvas').append(el);
-    race = startRace({ edge: rd ? rd.edge : fieldEdge(save.career.adapt?.index ?? 0, save.career.league), onResult: ({ bestClean, build, track }) => { const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: rd ? rd.layout : CIRCUITS[Number(($('circuit') as HTMLSelectElement).value) || 0], ...(rd ? { laps: rd.laps, seed: rd.seed, field: rd.field, season: rd.season } : {}), renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
+    race = startRace({ onQuality: () => sizeRace(), edge: rd ? rd.edge : fieldEdge(save.career.adapt?.index ?? 0, save.career.league), onResult: ({ bestClean, build, track }) => { const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: rd ? rd.layout : CIRCUITS[Number(($('circuit') as HTMLSelectElement).value) || 0], ...(rd ? { laps: rd.laps, seed: rd.seed, field: rd.field, season: rd.season } : {}), renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
     sizeRace();
   }
   function leave() { race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(was ? 'season' : 'track'); }
-  function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
+  function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(renderScale()); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
   press('go-you', () => go(false)); press('go-ai', () => go(true)); press('again', () => go(lastAi)); press('leave', leave); press('quit', leave);

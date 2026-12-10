@@ -143,11 +143,12 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 1, 3, (s, i) => [side * (core(s) + i * (halfAt(t, s) - core(s))), elevAt(t, s) - 0.01], 14, tn('#ffffff', { map: runoffTex })));
   // raised kerbs at the inside edge of the racing surface through corners (painted for now; they do not yet act on the car)
   const kerbTex = repeat(canvas(32, 64, (c) => { c.fillStyle = '#fff3d6'; c.fillRect(0, 0, 32, 64); c.fillStyle = '#e8412f'; c.fillRect(0, 0, 32, 32); c.fillStyle = INK; c.fillRect(0, 0, 32, 3); c.fillRect(0, 32, 32, 3); c.fillRect(0, 0, 3, 64); c.fillRect(29, 0, 3, 64); }));
+  const kerbMat = tn('#ffffff', { map: kerbTex }); for (const k of [kerbMat]) { k.polygonOffset = true; k.polygonOffsetFactor = -2; k.polygonOffsetUnits = -4; }
   for (let i = 0, from = -1; i <= t.samples.length; i++) {
     const q = t.samples[i % t.samples.length], on = i < t.samples.length && Math.abs(q.k) > 1 / 240 && halfAt(t, q.s) > t.core + 1.5;
     if (on && from < 0) from = i; if ((!on || i === t.samples.length) && from >= 0) {
       const a = t.samples[from].s, b = t.samples[i - 1].s, side = Math.sign(t.samples[from + Math.floor((i - from) / 2)].k);
-      if (b - a > 14) scene.add(ribbon(t, a, b, 1, 2, (s, k) => [side * (core(s) + 0.1 + k * 1.5), elevAt(t, s) + 0.05], 6, tn('#ffffff', { map: kerbTex })));
+      if (b - a > 14) scene.add(ribbon(t, a, b, 1, 2, (s, k) => { const lat = side * (core(s) + 0.1 + k * 1.5); return [lat, groundHeight(t, s, lat) + 0.07]; }, 6, kerbMat)); // follows the ground so rough patches cannot rise through it
       from = -1;
     }
   }
@@ -239,7 +240,8 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   gantry(2, [BRANDS.aurelia, BRANDS.hover, BRANDS.aurelia], true);
   [[BRANDS.ferro, BRANDS.skyline, BRANDS.ferro], [BRANDS.prism, BRANDS.cyclone, BRANDS.prism], [BRANDS.lance, BRANDS.skyline, BRANDS.lance]].forEach((b, i) => gantry(t.length * [0.24, 0.47, 0.7][i], b));
   const line = repeat(canvas(128, 32, (c) => { for (let x = 0; x < 8; x++) for (let y = 0; y < 2; y++) { c.fillStyle = (x + y) % 2 ? '#fff3d6' : INK; c.fillRect(x * 16, y * 16, 16, 16); } }));
-  scene.add(ribbon(t, 0, 3, 1, 1, (s, i) => { const h = halfAt(t, s); return [h - i * h * 2, elevAt(t, s) + 0.02]; }, 3, tn('#ffffff', { map: line })));
+  const lineMat = tn('#ffffff', { map: line }); lineMat.polygonOffset = true; lineMat.polygonOffsetFactor = -4; lineMat.polygonOffsetUnits = -8; // the start line sits 2 cm above the road: without an offset it z-fights away at distance
+  scene.add(ribbon(t, 0, 3, 1, 1, (s, i) => { const h = halfAt(t, s); return [h - i * h * 2, elevAt(t, s) + 0.03]; }, 3, lineMat));
 
   // the venue: grandstands, pit complex, paddock, bridge, masts, flags, screens, crew and background traffic (race/venue.ts)
   const venue = buildVenue({ scene, t, bounds: { x0, x1, z0, z1 }, full: identity === 'prestige', landY });
