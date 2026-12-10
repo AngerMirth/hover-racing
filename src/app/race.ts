@@ -9,7 +9,8 @@ import { type Layout, type Track, createTrack, groundHeight, halfAt, roughness }
 import { KESTREL } from '../race/kestrel.ts';
 import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
-import { SUN, buildTrackScene } from '../race/view.ts';
+import { createSpeedBlur } from '../art/speedblur.ts';
+import { SUN, SHADOW_DIST, SHADOW_HALF, SHADOW_MAP, buildTrackScene } from '../race/view.ts';
 import { createAudio } from './audio.ts';
 
 const FIELD = 20, GRID_SLOT = 11;
@@ -17,6 +18,8 @@ const FIELD = 20, GRID_SLOT = 11;
  *  0 = ink everywhere, 1 = ink within 45 m, 2 = no ink, 3+ = also a shorter full-model range. */
 const quality = { near: 60, step: 0, slow: 0 }, inkRange = () => (quality.step === 0 ? Infinity : quality.step === 1 ? 45 : 0);
 /** Render resolution: supersampled while the machine is coping (clean ink lines), native-or-1.5 once the quality tier has stepped down. */
+/** Speed blur on or off (kept for the session). */
+let blurOn = true;
 export const renderScale = () => (quality.step === 0 ? Math.min(2, Math.max(devicePixelRatio, 1.5)) : Math.min(devicePixelRatio, 1.5));
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
@@ -50,7 +53,7 @@ export function startRace(o: RaceOptions) {
   const camera = new THREE.PerspectiveCamera(48, 1, 0.5, 1500), lance = o.build.engines.filter((e) => e === 'lance').length / 2, audio = createAudio(lance);
   let ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z), shake = 0, banner = '', bannerFor = 0, count = -1, startTotal = race.countdown, done = false, t = 0;
   const wasAir = new Map<string, boolean>();
-  let warm = 0, mode: CamMode = 'race', zoom = 1, showFps = false, fpsAcc = 0, fpsN = 0, towerClock = 0, boardClock = 0, boardInfo: { lap: string; rows: string[] } | undefined, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
+  let warm = 0, mode: CamMode = o.ai ? 'follow' : 'race', zoom = 1, showFps = false, fpsAcc = 0, fpsN = 0, towerClock = 0, boardClock = 0, boardInfo: { lap: string; rows: string[] } | undefined, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
   let prev = race.cars.map(pose);
   function pose(c: CarState) { return { x: c.x, y: c.y, z: c.z, h: c.heading }; }
   const say = (text: string, secs = 1.1) => { banner = text; bannerFor = secs; };
@@ -84,7 +87,7 @@ export function startRace(o: RaceOptions) {
     document.querySelectorAll<HTMLElement>('#approaches button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.a === approach)));
   }
   controls(); $('results').hidden = true; $('mute').textContent = 'Sound on';
-  const viewBtn = () => { $('view').textContent = CAMS[mode].label; $('fps').setAttribute('aria-pressed', String(showFps)); $('fpsline').hidden = !showFps; };
+  const viewBtn = () => { $('view').textContent = CAMS[mode].label; $('fps').setAttribute('aria-pressed', String(showFps)); $('blur').setAttribute('aria-pressed', String(blurOn)); $('fpsline').hidden = !showFps; };
   viewBtn();
   const wheel = (e: WheelEvent) => { e.preventDefault(); zoom = Math.max(0.7, Math.min(1.6, zoom * Math.exp(e.deltaY * 0.001))); };
   $('racecanvas').addEventListener('wheel', wheel, { passive: false });
@@ -153,6 +156,8 @@ export function startRace(o: RaceOptions) {
   }
 
   const FX_FULL = 95, FX_END = 230;
+  const blur = createSpeedBlur(o.renderer); let paused0 = false, blurS = 0, blurAcc = 0, blurPrev = 0, blurAmt = 0, blurX = 0.5, blurY = 0.4;
+  let shMap = SHADOW_MAP; // halves (to 1024) on a machine that is struggling
   function placeCar(i: number, a: number, dt: number, paused: boolean, isPlayer: boolean) {
     const c = race.cars[i], m = models[i], p = prev[i];
     const x = p.x + (c.x - p.x) * a, y = p.y + (c.y - p.y) * a, z = p.z + (c.z - p.z) * a, h = p.h + wrapAngle(c.heading - p.h) * a, ground = groundHeight(TRACK, c.s, c.lat);
@@ -175,13 +180,17 @@ export function startRace(o: RaceOptions) {
     pause(v: boolean) { audio?.pause(v); },
     cycleView() { mode = mode === 'race' ? 'follow' : 'race'; viewBtn(); },
     toggleFps() { showFps = !showFps; viewBtn(); },
+    toggleBlur() { blurOn = !blurOn; if (!blurOn) blurS = 0; viewBtn(); },
+    /** Draw the race (with the speed blur when it is on). */
+    render() { const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 ? 0 : blurAmt), blurX, blurY); }, // forceBlur: test hook
     mute() { if (audio) $('mute').textContent = audio.toggleMute() ? 'Sound off' : 'Sound on'; },
     frame(dt: number, paused: boolean) {
+      paused0 = paused;
       fpsAcc += dt; fpsN++;
       if (fpsAcc > 0.5) { if (showFps) $('fpsline').textContent = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms  ·  ${N} cars  ·  tier ${quality.step}/${quality.near} m  ·  built in ${buildMs} ms  ·  rival edge ${(o.edge ?? 0).toFixed(2)}`; const fps = fpsN / fpsAcc;
         warm++;
         if (warm > 8) quality.slow = fps < 30 ? quality.slow + 1 : Math.max(0, quality.slow - 1);
-        if (warm > 8 && quality.slow >= 3) { quality.slow = 0; quality.step++; if (quality.step > 2) quality.near = Math.max(35, quality.near - 12); o.onQuality?.(); }
+        if (warm > 8 && quality.slow >= 3) { quality.slow = 0; quality.step++; if (quality.step >= 2 && shMap > 1024) { shMap = 1024; view.key.shadow.mapSize.set(1024, 1024); view.key.shadow.map?.dispose(); view.key.shadow.map = null; } if (quality.step > 2) quality.near = Math.max(35, quality.near - 12); o.onQuality?.(); }
         fpsAcc = fpsN = 0; }
       const w = $('racecanvas'); camera.aspect = w.clientWidth / Math.max(1, w.clientHeight);
       if (!paused) {
@@ -209,14 +218,25 @@ export function startRace(o: RaceOptions) {
         let px = cx + jig(), py = cy + jig(), pz = cz + jig(), lx = cx + Math.sin(camYaw) * reach, ly = cy - Math.tan(pitch) * reach, lz = cz + Math.cos(camYaw) * reach;
         { const k = 1 - Math.exp(-(orbDrag ? 24 : 6) * dt); orbYaw += (tYaw - orbYaw) * k; orbPitch += (tPitch - orbPitch) * k; } // ease toward the mouse, or back to the chosen camera on release
         const orb = Math.abs(orbYaw) + Math.abs(orbPitch);
-        if (orb > 0.002) { // orbit about the car, looking at it more the further we are from the default view
+        if (orb > 0.0005) { // the whole camera rig swings about the car (camera and what it looks at together), so passing through the default view has no step in height or aim
           const fx = x, fy = y + 1.2, fz = z, dx = px - fx, dy = py - fy, dz = pz - fz, r = Math.hypot(dx, dy, dz);
-          const az = Math.atan2(dx, dz) + orbYaw, el = Math.max(0.05, Math.min(1.45, Math.asin(Math.max(-1, Math.min(1, dy / r))) + orbPitch));
+          const el0 = Math.asin(Math.max(-1, Math.min(1, dy / r))), el = Math.max(0.05, Math.min(1.45, el0 + orbPitch)), c = Math.cos(orbYaw), sn = Math.sin(orbYaw);
+          const az = Math.atan2(dx, dz) + orbYaw;
+          const turn = (ax: number, az0: number) => [ax * c + az0 * sn, az0 * c - ax * sn] as const; // rotate a horizontal offset about the car's vertical axis
+          const [lx2, lz2] = turn(lx - fx, lz - fz);
           px = fx + r * Math.cos(el) * Math.sin(az); py = Math.max(ground + 1, fy + r * Math.sin(el)); pz = fz + r * Math.cos(el) * Math.cos(az);
-          const w = Math.min(1, orb * 3); lx += (fx - lx) * w; ly += (fy - ly) * w; lz += (fz - lz) * w;
+          const w = Math.min(1, Math.abs(orbPitch) * 2.5); // only a raised or lowered view turns to look at the car itself
+          lx = fx + lx2; lz = fz + lz2; lx += (fx - lx) * w; ly += (fy - ly) * w; lz += (fz - lz) * w;
         }
         camera.position.set(px, py, pz); view.follow(camera.position);
         camera.lookAt(lx, ly, lz);
+        { // speed blur strength: from speed, and from acceleration (a launch or a hard pull away smears a little more)
+          const k = 1 - Math.exp(-6 * Math.min(dt, 0.05)); blurAcc += (Math.max(0, (speed - blurPrev) / Math.max(dt, 1e-3)) - blurAcc) * k; blurPrev = speed;
+          const want = Math.min(1, Math.max(0, (speed - 22) / 65) * 0.7 + Math.min(1, blurAcc / 14) * 0.4 * Math.min(1, speed / 10));
+          blurS += (want - blurS) * (1 - Math.exp(-5 * Math.min(dt, 0.05)));
+          blurAmt = blurOn && quality.step < 2 ? blurS * 0.055 : 0;
+          if (blurAmt > 0.004) { camera.updateMatrixWorld(); const v = new THREE.Vector3(x, y + 0.6, z).project(camera); blurX = v.x * 0.5 + 0.5; blurY = v.y * 0.5 + 0.5; }
+        }
         camera.fov = fov; camera.updateProjectionMatrix();
         // gantry beams would hang between the camera and the car, so they step aside as it passes
         for (const g of view.gantries) { const d = ((car.s - g.s) % TRACK.length + TRACK.length) % TRACK.length; g.top.visible = !(d < back + 6 || d > TRACK.length - 3); }
@@ -236,7 +256,11 @@ export function startRace(o: RaceOptions) {
           if (sp > 14 && Math.abs(c.lat) > halfAt(TRACK, c.s) - 1.5 && Math.random() < 14 * dt) view.burst(c.x, c.y + 0.1, c.z, c.vx * 0.5, c.vz * 0.5, 2);
         }
         $('vignette').style.opacity = String(Math.min(1, Math.max(0, (speed - 35) / 45)));
-        view.key.position.set(x + SUN.x * 32, y + SUN.y * 32, z + SUN.z * 32); view.key.target.position.set(x, y - 1, z);
+        { // the shadow box follows the car in whole shadow-map texels, so static shadows never crawl as it moves
+          const sl = Math.hypot(SUN.x, SUN.y, SUN.z), lx = SUN.x / sl, ly = SUN.y / sl, lz = SUN.z / sl, rl = Math.hypot(lz, lx) || 1, rx = lz / rl, rz = -lx / rl, ux = ly * rz, uy = lz * rx - lx * rz, uz = -ly * rx, texel = (2 * SHADOW_HALF) / shMap;
+          let tx = x, ty = y - 1, tz = z; const a1 = tx * rx + tz * rz, a2 = tx * ux + ty * uy + tz * uz;
+          const d1 = Math.round(a1 / texel) * texel - a1, d2 = Math.round(a2 / texel) * texel - a2; tx += rx * d1 + ux * d2; ty += uy * d2; tz += rz * d1 + uz * d2;
+          view.key.position.set(tx + lx * SHADOW_DIST, ty + ly * SHADOW_DIST, tz + lz * SHADOW_DIST); view.key.target.position.set(tx, ty, tz); }
       }
       for (let i = 0; i < N; i++) if (i !== pi) placeCar(i, a, dt, paused, false);
       if (!paused) {
@@ -265,6 +289,6 @@ export function startRace(o: RaceOptions) {
         drawMap();
       }
     },
-    dispose() { $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); audio?.close(); },
+    dispose() { blur.dispose(); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); audio?.close(); },
   };
 }

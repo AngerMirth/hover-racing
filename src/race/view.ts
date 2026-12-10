@@ -15,6 +15,8 @@ const repeat = (t: THREE.Texture) => { t.wrapS = t.wrapT = THREE.RepeatWrapping;
 const HAZE = '#f3c48c';
 /** Where the sun is, as a direction from the world (the key light and the painted sun in the sky both use it, so shadows point away from it). */
 export type Identity = 'prestige' | 'urban' | 'remote';
+/** The key light's shadow box (metres across = 2 x SHADOW_HALF) follows the player; shadows fade out toward its edge. */
+export const SHADOW_HALF = 36, SHADOW_MAP = 2048, SHADOW_DIST = 90;
 export const SUN = new THREE.Vector3(24, 17, -11).normalize();
 
 /** A strip following the track. at(s, i) returns [lateral, height] for across-step i. */
@@ -86,8 +88,8 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1200, 48, 24), new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
   dome.renderOrder = -10; dome.frustumCulled = false; scene.add(dome);
 
-  const key = new THREE.DirectionalLight('#ffd49a', LIGHT.keyPower); key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
-  Object.assign(key.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, far: 90 }); key.shadow.normalBias = 0.03;
+  const key = new THREE.DirectionalLight('#ffd49a', LIGHT.keyPower); key.castShadow = true; key.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
+  Object.assign(key.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, far: 220 }); key.shadow.normalBias = 0.03; key.shadow.intensity = 0.82;
   scene.add(key, key.target, new THREE.HemisphereLight('#9fcfff', '#e3a56c', 1.15));
 
   // the land: broad hand-painted patches of two or three greens and ochres, repeated across the whole ground
@@ -374,8 +376,6 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const chips = new THREE.Points(cg, new THREE.PointsMaterial({ color: '#2a2540', size: 0.55, toneMapped: false })); chips.frustumCulled = false; scene.add(chips);
   let cnext = 0;
   let wdx = 0, wdz = 1;
-  // only the cars cast shadows: a venue shadow is sliced by the moving shadow box, which showed as shapes sliding across the road near the start line
-  scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = false; });
   return {
     scene, key, gantries,
     /** Keep the sky centred on the camera. */
