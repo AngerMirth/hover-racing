@@ -5,7 +5,7 @@ import type { Approach, CarBuild, DriverProfile, RideHeight } from '../core/type
 import { buildCar, type CarModel } from '../art/car.ts';
 import { makeField } from '../core/field.ts';
 import { LIVERIES } from '../core/build.ts';
-import { type Layout, type Track, createTrack, groundHeight, halfAt, roughness } from '../race/track.ts';
+import { type Layout, type Track, createTrack, groundHeight, halfAt, roughness, sampleAt } from '../race/track.ts';
 import { KESTREL } from '../race/kestrel.ts';
 import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
@@ -86,7 +86,7 @@ export function startRace(o: RaceOptions) {
     $('approaches').hidden = !ai;
     document.querySelectorAll<HTMLElement>('#approaches button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.a === approach)));
   }
-  controls(); $('results').hidden = true; $('mute').textContent = 'Sound on';
+  controls(); $('results').hidden = true; $('finishbox').hidden = true; $('finishing').hidden = true; $('mute').textContent = 'Sound on';
   const viewBtn = () => { $('view').textContent = CAMS[mode].label; $('fps').setAttribute('aria-pressed', String(showFps)); $('blur').setAttribute('aria-pressed', String(blurOn)); $('fpsline').hidden = !showFps; };
   viewBtn();
   const wheel = (e: WheelEvent) => { e.preventDefault(); zoom = Math.max(0.7, Math.min(1.6, zoom * Math.exp(e.deltaY * 0.001))); };
@@ -99,12 +99,20 @@ export function startRace(o: RaceOptions) {
   const pup = (e: PointerEvent) => { if (orbDrag) { const w = wrapAngle(tYaw); orbYaw -= tYaw - w; tYaw = 0; tPitch = 0; } orbDrag = false; try { rc.releasePointerCapture(e.pointerId); } catch { /* ignore */ } };
   rc.addEventListener('pointerdown', pdown); rc.addEventListener('pointermove', pmove); rc.addEventListener('pointerup', pup); rc.addEventListener('pointercancel', pup);
 
+  /** A car that has taken the flag eases off and drifts to the nearer side of the racing surface, out of the way of those still racing. */
+  function cooldown(c: CarState): Commands {
+    const speed = Math.hypot(c.vx, c.vz), side = c.lat >= 0 ? 1 : -1, goal = side * Math.max(0, TRACK.core - 3.5);
+    const off = c.lat + Math.max(-2.5, Math.min(2.5, goal - c.lat)), aim = sampleAt(TRACK, c.s + 14 + speed * 0.5);
+    const err = wrapAngle(Math.atan2(aim.x + aim.tz * off - c.x, aim.z - aim.tx * off - c.z) - c.heading);
+    return { steer: Math.max(-1, Math.min(1, err * 1.4 - c.yawRate * 0.25)), throttle: -0.3, ride: c.ride };
+  }
+  const aiCmd = (i: number, mine: boolean): Commands => { const c = race.cars[i]; return c.finished ? cooldown(c) : pilots[i](race, c, mine ? approach : approaches[i], STEP); };
   function tick() {
     const player: Commands = { ...o.read(), ride };
     const cmds = race.cars.map((c, i): Commands => {
-      if (i !== pi) return pilots[i](race, c, c.finished ? 'defensive' : approaches[i], STEP);
+      if (i !== pi) return aiCmd(i, false);
       if (ai) c.tainted = true; // a lap the AI drove (or helped drive) says nothing about the player's own pace
-      return ai || c.finished ? pilots[i](race, c, c.finished ? 'defensive' : approach, STEP) : player;
+      return ai || c.finished ? aiCmd(i, true) : player;
     });
     if (ai) ride = cmds[pi].ride; // taking back control keeps the height the AI was using
     prev = race.cars.map(pose); step(race, cmds);
@@ -129,35 +137,51 @@ export function startRace(o: RaceOptions) {
       if (e.kind === 'finish' && mine) { finish(); o.onResult?.({ bestClean: car.bestClean, build: o.build, track: TRACK }); }
     }
   }
-  /** A championship round is final: once the player is home the rest of the field is run to the flag at once so the championship gets the full order. */
-  /** The simulation is paused while it runs. It is done in slices of about 5 ms between frames (it used to run in one go and freeze the game for about a second). */
-  let settling = false;
+  /** The race runs on in real time after the player takes the flag. A box offers Leave (the rest of the race is run behind a cover, however long that takes) or Continue (watch it out; the final results come when the last car is home, and only then). */
+  let phase: 'racing' | 'asked' | 'waiting' | 'closing' | 'over' = 'racing', finishedAt = 0, settling = false;
+  const everyoneHome = () => race.cars.every((c) => c.finished);
   function finish() {
-    done = true; say('');
-    if (o.season && race.cars.some((c) => !c.finished)) {
-      settling = true; const cap = race.time + 150;
-      const slice = () => {
-        const t0 = performance.now();
-        while (race.cars.some((c) => !c.finished) && race.time < cap && performance.now() - t0 < 5) step(race, race.cars.map((c, i): Commands => pilots[i](race, c, c.finished ? 'defensive' : approaches[i], STEP)));
-        if (race.cars.some((c) => !c.finished) && race.time < cap) { setTimeout(slice, 0); return; }
-        seen = race.events.length - 1; settling = false; report();
-      };
-      slice(); return;
-    }
-    report();
+    done = true; say(''); finishedAt = race.time;
+    if (everyoneHome()) { phase = 'over'; report(); return; }
+    phase = 'asked'; $('finishtitle').textContent = `Race finished: ${ordinal(race.finishOrder.indexOf(car.id) + 1)}!`; $('finishbox').hidden = false;
   }
+  const onContinue = () => { if (phase !== 'asked') return; phase = 'waiting'; $('finishbox').hidden = true; };
+  /** Runs the rest of the race to the flag without drawing it, behind the cover (about 30 ms at a time so the cover stays alive). */
+  function closeOut() {
+    if (phase === 'closing' || phase === 'over') return;
+    phase = 'closing'; $('finishbox').hidden = true; $('finishing').hidden = false; settling = true; const cap = race.time + 150;
+    const slice = () => {
+      if (gone) return;
+      const t0 = performance.now();
+      while (!everyoneHome() && race.time < cap && performance.now() - t0 < 30) step(race, race.cars.map((_, i): Commands => aiCmd(i, i === pi)));
+      if (!everyoneHome() && race.time < cap) { setTimeout(slice, 0); return; }
+      seen = race.events.length - 1; settling = false; phase = 'over'; $('finishing').hidden = true; report();
+    };
+    setTimeout(slice, 60);
+  }
+  let gone = false;
+  /** Each frame: when the last car is home (or a stuck one has had two minutes) the race is over. */
+  function checkEnd() {
+    if (phase !== 'asked' && phase !== 'waiting') return;
+    if (everyoneHome()) { phase = 'over'; $('finishbox').hidden = true; report(); } else if (phase === 'waiting' && race.time > finishedAt + 120) closeOut();
+  }
+  $('finish-continue').addEventListener('click', onContinue); $('finish-leave').addEventListener('click', closeOut);
   function report() {
     let note = ''; if (o.season) { note = o.season.onRace({ order: [...race.finishOrder], dnf: race.cars.filter((c) => !c.finished).map((c) => c.id) }); }
     const order = standings(), pos = order.indexOf(car) + 1, best = Math.min(...car.lapTimes), list = $('laps'); list.textContent = '';
     order.slice(0, 10).concat(pos > 10 ? [car] : []).forEach((c) => { const li = document.createElement('li'), p = order.indexOf(c) + 1; li.textContent = `${p}. ${c === car ? 'You' : names.get(c.id)}${c === car ? '' : c.finished ? '' : ' (still racing)'}`; if (c === car) li.style.color = 'var(--accent)'; list.append(li); });
     const own = car.lapTimes.map((x, i) => `L${i + 1} ${clock(x)}${x === best ? '*' : ''}`).join('  ');
     $('total').textContent = `You finished ${ordinal(pos)} of ${N}. Total ${clock(race.time)}, best lap ${clock(best)}. ${own}. Contacts: ${race.events.filter((e) => e.kind === 'contact' && e.cars.includes(car.id)).length}. Barrier hits: ${race.events.filter((e) => e.kind === 'wall' && e.cars[0] === car.id).length}.${note ? ' ' + note : ''}`;
+    $('again').hidden = true; // the only way on from the final results is to leave
     $('results').hidden = false;
   }
 
   const FX_FULL = 95, FX_END = 230;
   const blur = createSpeedBlur(o.renderer); let paused0 = false, blurS = 0, blurAcc = 0, blurPrev = 0, blurAmt = 0, blurX = 0.5, blurY = 0.4;
-  let shMap = SHADOW_MAP; // halves (to 1024) on a machine that is struggling
+  let shMap = Math.min(SHADOW_MAP, o.renderer.capabilities.maxTextureSize); view.key.shadow.mapSize.set(shMap, shMap); // steps down (2048, then 1024) on a machine that is struggling
+  const setShadowMap = (n: number) => { if (n >= shMap) return; shMap = n; view.key.shadow.mapSize.set(n, n); view.key.shadow.map?.dispose(); view.key.shadow.map = null; };
+  // the first frames also draw the scene looking every way, so nothing (textures, buffers) is uploaded for the first time when the camera is turned round
+  const warmCam = camera.clone(); let warmN = 12;
   function placeCar(i: number, a: number, dt: number, paused: boolean, isPlayer: boolean) {
     const c = race.cars[i], m = models[i], p = prev[i];
     const x = p.x + (c.x - p.x) * a, y = p.y + (c.y - p.y) * a, z = p.z + (c.z - p.z) * a, h = p.h + wrapAngle(c.heading - p.h) * a, ground = groundHeight(TRACK, c.s, c.lat);
@@ -182,7 +206,8 @@ export function startRace(o: RaceOptions) {
     toggleFps() { showFps = !showFps; viewBtn(); },
     toggleBlur() { blurOn = !blurOn; if (!blurOn) blurS = 0; viewBtn(); },
     /** Draw the race (with the speed blur when it is on). */
-    render() { const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 ? 0 : blurAmt), blurX, blurY); }, // forceBlur: test hook
+    render() { if (settling) return;
+      if (warmN > 0) { if (warmN % 2 === 0) { warmCam.copy(camera); warmCam.rotateY(((12 - warmN) / 2 + 1) * Math.PI / 3); warmCam.updateMatrixWorld(true); o.renderer.render(view.scene, warmCam); } warmN--; } const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 ? 0 : blurAmt), blurX, blurY); }, // forceBlur: test hook
     mute() { if (audio) $('mute').textContent = audio.toggleMute() ? 'Sound off' : 'Sound on'; },
     frame(dt: number, paused: boolean) {
       paused0 = paused;
@@ -190,11 +215,11 @@ export function startRace(o: RaceOptions) {
       if (fpsAcc > 0.5) { if (showFps) $('fpsline').textContent = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms  ·  ${N} cars  ·  tier ${quality.step}/${quality.near} m  ·  built in ${buildMs} ms  ·  rival edge ${(o.edge ?? 0).toFixed(2)}`; const fps = fpsN / fpsAcc;
         warm++;
         if (warm > 8) quality.slow = fps < 30 ? quality.slow + 1 : Math.max(0, quality.slow - 1);
-        if (warm > 8 && quality.slow >= 3) { quality.slow = 0; quality.step++; if (quality.step >= 2 && shMap > 1024) { shMap = 1024; view.key.shadow.mapSize.set(1024, 1024); view.key.shadow.map?.dispose(); view.key.shadow.map = null; } if (quality.step > 2) quality.near = Math.max(35, quality.near - 12); o.onQuality?.(); }
+        if (warm > 8 && quality.slow >= 3) { quality.slow = 0; quality.step++; setShadowMap(quality.step >= 2 ? 1024 : 2048); if (quality.step > 2) quality.near = Math.max(35, quality.near - 12); o.onQuality?.(); }
         fpsAcc = fpsN = 0; }
       const w = $('racecanvas'); camera.aspect = w.clientWidth / Math.max(1, w.clientHeight);
       if (!paused) {
-        t += dt; acc += dt; while (acc >= STEP) { if (!settling) tick(); acc -= STEP; }
+        t += dt; acc += dt; while (acc >= STEP) { if (!settling) tick(); acc -= STEP; } checkEnd();
         bannerFor -= dt; shake *= Math.exp(-7 * dt); view.tick(dt); view.update(t, boardInfo);
       }
       // draw between the last two simulation steps so motion stays smooth on any screen
@@ -289,6 +314,6 @@ export function startRace(o: RaceOptions) {
         drawMap();
       }
     },
-    dispose() { blur.dispose(); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); audio?.close(); },
+    dispose() { gone = true; blur.dispose(); $('finish-continue').removeEventListener('click', onContinue); $('finish-leave').removeEventListener('click', closeOut); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); audio?.close(); },
   };
 }

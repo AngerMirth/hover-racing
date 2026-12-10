@@ -16,7 +16,7 @@ const HAZE = '#f3c48c';
 /** Where the sun is, as a direction from the world (the key light and the painted sun in the sky both use it, so shadows point away from it). */
 export type Identity = 'prestige' | 'urban' | 'remote';
 /** The key light's shadow box (metres across = 2 x SHADOW_HALF) follows the player; shadows fade out toward its edge. */
-export const SHADOW_HALF = 36, SHADOW_MAP = 2048, SHADOW_DIST = 90;
+export const SHADOW_HALF = 80, SHADOW_MAP = 4096, SHADOW_DIST = 130;
 export const SUN = new THREE.Vector3(24, 17, -11).normalize();
 
 /** A strip following the track. at(s, i) returns [lateral, height] for across-step i. */
@@ -89,7 +89,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   dome.renderOrder = -10; dome.frustumCulled = false; scene.add(dome);
 
   const key = new THREE.DirectionalLight('#ffd49a', LIGHT.keyPower); key.castShadow = true; key.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
-  Object.assign(key.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, far: 220 }); key.shadow.normalBias = 0.03; key.shadow.intensity = 0.82;
+  Object.assign(key.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, far: 320 }); key.shadow.normalBias = 0.03; key.shadow.intensity = 0.82;
   scene.add(key, key.target, new THREE.HemisphereLight('#9fcfff', '#e3a56c', 1.15));
 
   // the land: broad hand-painted patches of two or three greens and ochres, repeated across the whole ground
