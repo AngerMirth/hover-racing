@@ -15,6 +15,8 @@ const repeat = (t: THREE.Texture) => { t.wrapS = t.wrapT = THREE.RepeatWrapping;
 const HAZE = '#f3c48c';
 /** Where the sun is, as a direction from the world (the key light and the painted sun in the sky both use it, so shadows point away from it). */
 export type Identity = 'prestige' | 'urban' | 'remote';
+/** The key light's shadow box (metres across = 2 x SHADOW_HALF) follows the player; shadows fade out toward its edge. */
+export const SHADOW_HALF = 36, SHADOW_MAP = 2048, SHADOW_DIST = 90;
 export const SUN = new THREE.Vector3(24, 17, -11).normalize();
 
 /** A strip following the track. at(s, i) returns [lateral, height] for across-step i. */
@@ -86,8 +88,8 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1200, 48, 24), new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
   dome.renderOrder = -10; dome.frustumCulled = false; scene.add(dome);
 
-  const key = new THREE.DirectionalLight('#ffd49a', LIGHT.keyPower); key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
-  Object.assign(key.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15, far: 90 }); key.shadow.normalBias = 0.03;
+  const key = new THREE.DirectionalLight('#ffd49a', LIGHT.keyPower); key.castShadow = true; key.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
+  Object.assign(key.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, far: 220 }); key.shadow.normalBias = 0.03; key.shadow.intensity = 0.82;
   scene.add(key, key.target, new THREE.HemisphereLight('#9fcfff', '#e3a56c', 1.15));
 
   // the land: broad hand-painted patches of two or three greens and ochres, repeated across the whole ground
@@ -148,7 +150,17 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     const q = t.samples[i % t.samples.length], on = i < t.samples.length && Math.abs(q.k) > 1 / 240 && halfAt(t, q.s) > t.core + 1.5;
     if (on && from < 0) from = i; if ((!on || i === t.samples.length) && from >= 0) {
       const a = t.samples[from].s, b = t.samples[i - 1].s, side = Math.sign(t.samples[from + Math.floor((i - from) / 2)].k);
-      if (b - a > 14) scene.add(ribbon(t, a, b, 1, 2, (s, k) => { const lat = side * (core(s) + 0.1 + k * 1.5); return [lat, groundHeight(t, s, lat) + 0.07]; }, 6, kerbMat)); // follows the ground so rough patches cannot rise through it
+      // kerbs stop short of broken surface and jumps that reach the same part of the road (the ground there changes faster than a kerb can follow)
+      let spans: [number, number][] = [[a, b]];
+      const blockers = [...t.rough.map((z) => ({ s: z.s, len: z.length, lo: z.latMin, hi: z.latMax })), ...t.jumps.map((j) => ({ s: j.s, len: j.length, lo: j.latMin, hi: j.latMax }))];
+      for (const z of blockers) {
+        const mid = (a + b) / 2, e0 = side * core(mid), e1 = side * (core(mid) + 1.7);
+        if (Math.max(e0, e1) < z.lo - 1.5 || Math.min(e0, e1) > z.hi + 1.5) continue; // a different part of the road
+        const z0 = z.s - 10, z1 = z.s + z.len + 10, next: [number, number][] = [];
+        for (const [x, y] of spans) { if (z1 <= x || z0 >= y) next.push([x, y]); else { if (z0 > x) next.push([x, z0]); if (z1 < y) next.push([z1, y]); } }
+        spans = next;
+      }
+      for (const [x, y] of spans) if (y - x > 14) scene.add(ribbon(t, x, y, 1, 2, (s, k) => { const lat = side * (core(s) + 0.1 + k * 1.5); return [lat, groundHeight(t, s, lat) + 0.07]; }, 6, kerbMat));
       from = -1;
     }
   }

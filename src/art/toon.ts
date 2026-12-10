@@ -6,6 +6,18 @@ import { INK, OUTLINE_PX } from './tokens.ts';
  * The shared 3D look: stepped ("cel") lighting from a small gradient ramp, a hard-edged highlight and a thin cool rim, plus inked outlines.
  * All toon materials share ONE shader program (the highlight and rim are uniforms), so the 20-car field costs no extra programs.
  */
+/**
+ * Shadows end softly: the key light's shadow box follows the player, so without this a shadow is sliced off (and pops) at the box edge.
+ * Fade the shadow out over the outer part of the box instead.
+ */
+{
+  const chunk = THREE.ShaderChunk.shadowmap_pars_fragment, cut = chunk.indexOf('getPointShadow');
+  if (cut > 0 && !chunk.includes('shadowEdge')) {
+    const head = chunk.slice(0, cut).split('return mix( 1.0, shadow, shadowIntensity );').join('float shadowEdge = max( abs( shadowCoord.x - 0.5 ), abs( shadowCoord.y - 0.5 ) ) * 2.0;\n\t\t\tshadowIntensity *= 1.0 - smoothstep( 0.55, 0.98, shadowEdge );\n\t\t\treturn mix( 1.0, shadow, shadowIntensity );');
+    THREE.ShaderChunk.shadowmap_pars_fragment = head + chunk.slice(cut);
+  }
+}
+
 let ramp: THREE.DataTexture | null = null;
 function gradient() {
   if (ramp) return ramp;
