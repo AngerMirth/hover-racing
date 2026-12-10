@@ -87,7 +87,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   dome.renderOrder = -10; dome.frustumCulled = false; scene.add(dome);
 
   const key = new THREE.DirectionalLight('#ffd49a', LIGHT.keyPower); key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
-  Object.assign(key.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15, far: 90 }); key.shadow.normalBias = 0.03;
+  Object.assign(key.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, far: 90 }); key.shadow.normalBias = 0.03;
   scene.add(key, key.target, new THREE.HemisphereLight('#9fcfff', '#e3a56c', 1.15));
 
   // the land: broad hand-painted patches of two or three greens and ochres, repeated across the whole ground
@@ -148,7 +148,17 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     const q = t.samples[i % t.samples.length], on = i < t.samples.length && Math.abs(q.k) > 1 / 240 && halfAt(t, q.s) > t.core + 1.5;
     if (on && from < 0) from = i; if ((!on || i === t.samples.length) && from >= 0) {
       const a = t.samples[from].s, b = t.samples[i - 1].s, side = Math.sign(t.samples[from + Math.floor((i - from) / 2)].k);
-      if (b - a > 14) scene.add(ribbon(t, a, b, 1, 2, (s, k) => { const lat = side * (core(s) + 0.1 + k * 1.5); return [lat, groundHeight(t, s, lat) + 0.07]; }, 6, kerbMat)); // follows the ground so rough patches cannot rise through it
+      // kerbs stop short of broken surface and jumps that reach the same part of the road (the ground there changes faster than a kerb can follow)
+      let spans: [number, number][] = [[a, b]];
+      const blockers = [...t.rough.map((z) => ({ s: z.s, len: z.length, lo: z.latMin, hi: z.latMax })), ...t.jumps.map((j) => ({ s: j.s, len: j.length, lo: j.latMin, hi: j.latMax }))];
+      for (const z of blockers) {
+        const mid = (a + b) / 2, e0 = side * core(mid), e1 = side * (core(mid) + 1.7);
+        if (Math.max(e0, e1) < z.lo - 1.5 || Math.min(e0, e1) > z.hi + 1.5) continue; // a different part of the road
+        const z0 = z.s - 10, z1 = z.s + z.len + 10, next: [number, number][] = [];
+        for (const [x, y] of spans) { if (z1 <= x || z0 >= y) next.push([x, y]); else { if (z0 > x) next.push([x, z0]); if (z1 < y) next.push([z1, y]); } }
+        spans = next;
+      }
+      for (const [x, y] of spans) if (y - x > 14) scene.add(ribbon(t, x, y, 1, 2, (s, k) => { const lat = side * (core(s) + 0.1 + k * 1.5); return [lat, groundHeight(t, s, lat) + 0.07]; }, 6, kerbMat));
       from = -1;
     }
   }
@@ -364,6 +374,8 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const chips = new THREE.Points(cg, new THREE.PointsMaterial({ color: '#2a2540', size: 0.55, toneMapped: false })); chips.frustumCulled = false; scene.add(chips);
   let cnext = 0;
   let wdx = 0, wdz = 1;
+  // only the cars cast shadows: a venue shadow is sliced by the moving shadow box, which showed as shapes sliding across the road near the start line
+  scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = false; });
   return {
     scene, key, gantries,
     /** Keep the sky centred on the camera. */

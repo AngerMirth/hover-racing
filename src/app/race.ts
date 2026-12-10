@@ -89,11 +89,11 @@ export function startRace(o: RaceOptions) {
   const wheel = (e: WheelEvent) => { e.preventDefault(); zoom = Math.max(0.7, Math.min(1.6, zoom * Math.exp(e.deltaY * 0.001))); };
   $('racecanvas').addEventListener('wheel', wheel, { passive: false });
   // Hold the left mouse button to orbit the camera around the car; let go and it eases back to the normal chase view.
-  let orbYaw = 0, orbPitch = 0, orbDrag = false, ox = 0, oy = 0;
+  let orbYaw = 0, orbPitch = 0, tYaw = 0, tPitch = 0, orbDrag = false, ox = 0, oy = 0; // the mouse sets the targets; the camera eases to them every frame, so a slower or uneven mouse rate never shows as stepping
   const rc = $('racecanvas'); rc.style.touchAction = 'none';
   const pdown = (e: PointerEvent) => { if (e.button !== 0) return; orbDrag = true; ox = e.clientX; oy = e.clientY; try { rc.setPointerCapture(e.pointerId); } catch { /* ignore */ } };
-  const pmove = (e: PointerEvent) => { if (!orbDrag) return; orbYaw -= (e.clientX - ox) * 0.006; orbPitch = Math.max(-0.3, Math.min(1.1, orbPitch + (e.clientY - oy) * 0.005)); ox = e.clientX; oy = e.clientY; };
-  const pup = (e: PointerEvent) => { orbDrag = false; try { rc.releasePointerCapture(e.pointerId); } catch { /* ignore */ } };
+  const pmove = (e: PointerEvent) => { if (!orbDrag) return; tYaw -= (e.clientX - ox) * 0.006; tPitch = Math.max(-0.3, Math.min(1.1, tPitch + (e.clientY - oy) * 0.005)); ox = e.clientX; oy = e.clientY; };
+  const pup = (e: PointerEvent) => { if (orbDrag) { const w = wrapAngle(tYaw); orbYaw -= tYaw - w; tYaw = 0; tPitch = 0; } orbDrag = false; try { rc.releasePointerCapture(e.pointerId); } catch { /* ignore */ } };
   rc.addEventListener('pointerdown', pdown); rc.addEventListener('pointermove', pmove); rc.addEventListener('pointerup', pup); rc.addEventListener('pointercancel', pup);
 
   function tick() {
@@ -127,7 +127,7 @@ export function startRace(o: RaceOptions) {
     }
   }
   /** A championship round is final: once the player is home the rest of the field is run to the flag at once so the championship gets the full order. */
-  /** The simulation is paused while it runs. It is done in slices between frames (it used to run in one go and freeze the game for about a second). */
+  /** The simulation is paused while it runs. It is done in slices of about 5 ms between frames (it used to run in one go and freeze the game for about a second). */
   let settling = false;
   function finish() {
     done = true; say('');
@@ -135,7 +135,7 @@ export function startRace(o: RaceOptions) {
       settling = true; const cap = race.time + 150;
       const slice = () => {
         const t0 = performance.now();
-        while (race.cars.some((c) => !c.finished) && race.time < cap && performance.now() - t0 < 12) step(race, race.cars.map((c, i): Commands => pilots[i](race, c, c.finished ? 'defensive' : approaches[i], STEP)));
+        while (race.cars.some((c) => !c.finished) && race.time < cap && performance.now() - t0 < 5) step(race, race.cars.map((c, i): Commands => pilots[i](race, c, c.finished ? 'defensive' : approaches[i], STEP)));
         if (race.cars.some((c) => !c.finished) && race.time < cap) { setTimeout(slice, 0); return; }
         seen = race.events.length - 1; settling = false; report();
       };
@@ -152,14 +152,17 @@ export function startRace(o: RaceOptions) {
     $('results').hidden = false;
   }
 
+  const FX_FULL = 95, FX_END = 230;
   function placeCar(i: number, a: number, dt: number, paused: boolean, isPlayer: boolean) {
     const c = race.cars[i], m = models[i], p = prev[i];
     const x = p.x + (c.x - p.x) * a, y = p.y + (c.y - p.y) * a, z = p.z + (c.z - p.z) * a, h = p.h + wrapAngle(c.heading - p.h) * a, ground = groundHeight(TRACK, c.s, c.lat);
-    const dist = Math.hypot(x - camera.position.x, z - camera.position.z), band = 14, fFull = isPlayer ? 1 : Math.max(0, Math.min(1, (quality.near + band - dist) / (2 * band))), showFull = fFull > 0, showProxy = fFull < 1; // the two models cross-fade over a band of distance instead of swapping
-    m.fs.v = fFull; m.ps.v = 1 - fFull; m.full.group.visible = showFull; m.proxy.group.visible = showProxy; const ink = isPlayer ? quality.step < 2 : dist < inkRange(); m.full.setOutline(ink); m.proxy.setOutline(ink);
+    const dist = Math.hypot(x - camera.position.x, z - camera.position.z), band = 14, fFull = isPlayer ? 1 : Math.max(0, Math.min(1, (quality.near + band - dist) / (2 * band))), showFull = fFull > 0, showProxy = fFull < 1;
+    // the glow of the engines and the hover cushion outlasts the body: full strength to FX_FULL, gone by FX_END
+    const fx = isPlayer ? 1 : Math.max(0, Math.min(1, (FX_END - dist) / (FX_END - FX_FULL))), showFx = showFull || fx > 0; // the two models cross-fade over a band of distance instead of swapping
+    m.fs.v = fFull; m.ps.v = 1 - fFull; m.full.group.visible = showFx; m.full.setBody(showFull); m.proxy.group.visible = showProxy; const ink = isPlayer ? quality.step < 2 : dist < inkRange(); m.full.setOutline(ink); m.proxy.setOutline(ink);
     const speed = Math.hypot(c.vx, c.vz), slope = c.airborne ? Math.atan2(c.vy, Math.max(speed, 12)) : Math.atan2(groundHeight(TRACK, c.s + 2, c.lat) - groundHeight(TRACK, c.s - 2, c.lat), 4) * (Math.cos(c.heading - Math.atan2(c.vx, c.vz)) || 1);
     const pitch = -Math.max(-0.2, Math.min(0.2, slope));
-    if (showFull) { m.full.group.position.set(x, ground, z); m.full.group.rotation.y = h; m.full.update(t, paused ? 0 : dt, { ride: c.ride, steer: c.steer, throttle: c.throttle, altitude: y - ground, pitch }); }
+    if (showFx) { m.full.group.position.set(x, ground, z); m.full.group.rotation.y = h; m.full.update(t, paused ? 0 : dt, { ride: c.ride, steer: c.steer, throttle: c.throttle, altitude: y - ground, pitch, fx }); }
     if (showProxy) { const g = m.proxy.group; g.position.set(x, y, z); g.rotation.set(pitch, h, -c.steer * 0.09, 'YXZ'); }
     return { x, y, z, h, ground, speed };
   }
@@ -204,7 +207,7 @@ export function startRace(o: RaceOptions) {
         const jig = () => (Math.random() - 0.5) * (shake + 0.04 * frac * frac + car.compression * 0.06);
         const cx = chase.x - Math.sin(camYaw) * back, cz = chase.z - Math.cos(camYaw) * back, cy = Math.max(ground + (mode === 'race' ? 4 : 1.8), camY + height);
         let px = cx + jig(), py = cy + jig(), pz = cz + jig(), lx = cx + Math.sin(camYaw) * reach, ly = cy - Math.tan(pitch) * reach, lz = cz + Math.cos(camYaw) * reach;
-        if (!orbDrag) { const k = Math.exp(-5.5 * dt); orbYaw = wrapAngle(orbYaw) * k; orbPitch *= k; } // quick but smooth return to the chosen camera
+        { const k = 1 - Math.exp(-(orbDrag ? 24 : 6) * dt); orbYaw += (tYaw - orbYaw) * k; orbPitch += (tPitch - orbPitch) * k; } // ease toward the mouse, or back to the chosen camera on release
         const orb = Math.abs(orbYaw) + Math.abs(orbPitch);
         if (orb > 0.002) { // orbit about the car, looking at it more the further we are from the default view
           const fx = x, fy = y + 1.2, fz = z, dx = px - fx, dy = py - fy, dz = pz - fz, r = Math.hypot(dx, dy, dz);

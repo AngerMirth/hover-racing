@@ -15,8 +15,8 @@ let glowTex: THREE.Texture | null = null;
 const radial = () => (glowTex ??= canvas(128, 128, (c) => { const g = c.createRadialGradient(64, 64, 4, 64, 64, 64); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,.45)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 128, 128); }));
 
 /** altitude/pitch come from the race simulation; without them the car idles on display. */
-export interface Drive { ride: RideHeight; steer: number; throttle: number; parked?: boolean; altitude?: number; pitch?: number }
-export interface CarModel { group: THREE.Group; /** low-detail stand-in for distant cars (a few thousand triangles) */ proxy: { group: THREE.Group; setOutline(on: boolean): void; dispose(): void }; update(t: number, dt: number, d: Drive): void; /** inked outline on/off (it is switched off for distant cars and on slow machines) */ setOutline(on: boolean): void; dispose(): void }
+export interface Drive { ride: RideHeight; steer: number; throttle: number; parked?: boolean; altitude?: number; pitch?: number; /** strength of the glow effects, 0..1 (they fade out with distance, long after the body has been swapped for its stand-in) */ fx?: number }
+export interface CarModel { group: THREE.Group; /** low-detail stand-in for distant cars (a few thousand triangles) */ proxy: { group: THREE.Group; setOutline(on: boolean): void; dispose(): void }; update(t: number, dt: number, d: Drive): void; /** inked outline on/off (it is switched off for distant cars and on slow machines) */ setOutline(on: boolean): void; /** show or hide everything except the flames and ground glow, which stay visible further out than the body */ setBody(on: boolean): void; dispose(): void }
 
 export function buildCar(b: CarBuild, damaged = false): CarModel {
   const L = LIVERIES[b.livery], feeder = b.finish === 'feeder', r = rng(b.number * 13 + 1), H = HULLS[b.chassis], P = PANELS[b.mount];
@@ -227,10 +227,17 @@ export function buildCar(b: CarBuild, damaged = false): CarModel {
   // ---- bake: static parts merge into one mesh per material; the deflecting controls and the flames stay live
   const proxy = lowDetail(body);
   const hulls = [bake(body, new Set<THREE.Object3D>([...controls, ...flames])), ...controls.map((c) => bake(c, new Set()))].filter(Boolean) as THREE.Object3D[];
-  let ride = 0, steer = 0, power = 0.3;
+  let ride = 0, steer = 0, power = 0.3, outlineOn = true, bodyOn = true, parts: [THREE.Object3D, boolean][] | null = null;
+  const fxMeshes = new Set<THREE.Object3D>([...flames, ...halos]);
+  const syncHulls = () => { for (const h of hulls) h.visible = outlineOn && bodyOn; };
   return {
     group, proxy,
-    setOutline(on) { for (const h of hulls) h.visible = on; },
+    setOutline(on) { outlineOn = on; syncHulls(); },
+    setBody(on) {
+      if (on === bodyOn) return;
+      if (!parts) { parts = []; group.traverse((o) => { if ((o as THREE.Mesh).isMesh && !fxMeshes.has(o) && !hulls.includes(o)) parts!.push([o, o.visible]); }); }
+      bodyOn = on; for (const [o, v] of parts) o.visible = on && v; syncHulls();
+    },
     update(t, dt, d) {
       const k = 1 - Math.exp(-dt * 6), target = d.parked ? 0.95 : RIDE[d.ride];
       ride = ride ? ride + (target - ride) * k : target; steer += (d.steer - steer) * k; power += ((d.parked ? 0 : 0.3 + Math.max(0, d.throttle) * 0.7 + Math.min(0, d.throttle) * 0.25) - power) * k;
@@ -238,9 +245,10 @@ export function buildCar(b: CarBuild, damaged = false): CarModel {
       if (live) ride = d.altitude!;
       body.position.y = ride + bob; body.rotation.z = -steer * 0.09 + (d.parked || live ? 0 : Math.sin(t * 1.4) * 0.006); body.rotation.x = (d.pitch ?? 0) - d.throttle * 0.015 + (damaged && !d.parked ? 0.02 : 0);
       for (const c of controls) c.rotation.y = steer * 0.38;
-      for (const f of flames) { f.visible = !d.parked; f.scale.set(1, 1, power * (1.5 + Math.sin(t * 47 + f.id) * 0.12)); }
+      const fx = d.fx ?? 1; M.flame.opacity = 0.55 * fx;
+      for (const f of flames) { f.visible = !d.parked && fx > 0.01; f.scale.set(1, 1, power * (1.5 + Math.sin(t * 47 + f.id) * 0.12)); }
       M.hot.color.set(d.parked ? '#2a1d16' : '#ffb066'); M.glow.color.set(d.parked ? '#1d3a40' : '#7ff4ff');
-      ground.visible = !d.parked && ride < 2.2; M.halo.opacity = Math.max(0.2, 1.25 - ride) * 0.85 + Math.sin(t * 9) * 0.03;
+      ground.visible = !d.parked && ride < 2.2 && fx > 0.01; M.halo.opacity = (Math.max(0.2, 1.25 - ride) * 0.85 + Math.sin(t * 9) * 0.03) * fx;
     },
     dispose() {
       group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });

@@ -12,7 +12,9 @@ export const SWITCH_DELAY = 0.5;
 export const SWITCH_RATE = 0.95; // metres of ride height per second once moving
 const CUSHION_FREE = 0.1, CUSHION_DRAG = 110; // share of travel that costs nothing, and the speed lost beyond it (m/s²)
 /** Rear slide levels: where it can be felt, and where the control system starts bleeding speed to save it. */
-export const SLIDE_FELT = 0.3, SLIDE_CATCH = 0.7;
+export const SLIDE_FELT = 0.3, SLIDE_CATCH = 0.8;
+/** 0 until the slide reaches SLIDE_CATCH, then 1 at a full slide: speed is only lost in this last stretch. */
+const slideBleed = (slide: number) => clamp((slide - SLIDE_CATCH) / (1 - SLIDE_CATCH), 0, 1);
 
 /** The only way to control a car, whether it comes from keys, touch or an AI driver. */
 export interface Commands { steer: number; throttle: number; ride: RideHeight }
@@ -236,7 +238,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
     const swing = c.slide > SLIDE_FELT && !countering ? Math.max(0, Math.abs(Math.atan2(vl, Math.abs(vf))) - 0.1) * 1.25 * esc : 0;
     if (excess > 0 || swing > 0.05) { if (c.slide < 0.05) c.slideDir = turnDir || c.slideDir; c.slide += (Math.max(0, excess) * 1.35 + swing) * dt; }
     else c.slide -= (0.8 - excess * 1.4 + (countering ? 1.4 : 0)) * dt;
-    if (c.slide > SLIDE_CATCH) { c.slide -= (0.08 + 0.16 * c.assist.stability) * dt; vf *= 1 - 0.3 * dt; } // control system saves it at the cost of speed
+    if (c.slide > SLIDE_CATCH) { c.slide -= (0.08 + 0.16 * c.assist.stability) * dt; vf *= 1 - 0.5 * slideBleed(c.slide) * dt; } // control system saves it, but only in the last stretch does it cost speed
     c.slide = clamp(c.slide, 0, 1);
     if (c.slide >= 1) startSpin(r, c); // pushed past saving
   }
@@ -247,7 +249,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   let af = 0;
   // thrust always pushes along the nose; the control system trims it in hard cornering, but never to nothing
   const trim = 1 - 0.3 * clamp(load - 0.55, 0, 1);
-  if (th > 0) af = vf < -0.5 ? k.brake * h.brake * th : k.thrust * h.accel * th * trim * (1 - clamp(vf / (k.topSpeed * h.top), 0, 1) ** 3) * (air ? 0.35 : 1) * (1 - 0.4 * c.slide);
+  if (th > 0) af = vf < -0.5 ? k.brake * h.brake * th : k.thrust * h.accel * th * trim * (1 - clamp(vf / (k.topSpeed * h.top), 0, 1) ** 3) * (air ? 0.35 : 1) * (1 - 0.4 * slideBleed(c.slide));
   else if (th < 0) af = vf > 0.5 ? k.brake * h.brake * th * (air ? 0.15 : 1) : 9 * th * (1 - clamp(-vf / 16, 0, 1));
   af -= vf * Math.abs(vf) * 0.0006 * k.drag + (Math.abs(c.throttle) < 0.05 ? clamp(vf, -1, 1) * 2.2 : 0);
   vf += af * dt;
@@ -256,7 +258,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   if (grounded) {
     const maxLat = k.grip * h.grip * grip * (1 - 0.34 * c.slide) * (1 - 0.3 * sk) * (c.spinning ? 0.4 : 1);
     vl += clamp(-vl * h.hold * (1 - 0.8 * sk), -maxLat, maxLat) * dt; // after a knock the momentum carries on
-    vf *= 1 - Math.min(1, Math.abs(vl) / 40) * 0.25 * dt;
+    vf *= 1 - Math.min(1, Math.abs(vl) / 40) * 0.25 * slideBleed(c.slide) * dt;
   }
 
   // heading: control surfaces steer; stability pulls the nose toward the direction of travel
