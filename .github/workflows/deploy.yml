@@ -21,7 +21,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: cp dist/hover.html dist/index.html
+      - run: |
+          cp dist/test.html dist/index.html
+          echo '<script type="module" src="./app.js"></script>' >> dist/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
