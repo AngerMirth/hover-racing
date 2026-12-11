@@ -371,18 +371,18 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const streaks = new THREE.LineSegments(stg, streakMat); streaks.frustumCulled = false; scene.add(streaks);
   // camera rush (anime look): lines fixed in the world in front of the camera, which flies past them. Drawn as screen-space ribbons a few pixels wide (a plain line is one pixel, too thin to see),
   // thick near the camera and fading to a point; white and ink alternately so they read on both the dark road and the bright sky.
-  const RN = 130, rA = new Float32Array(RN * 12), rB = new Float32Array(RN * 12), rCol = new Float32Array(RN * 12), rC = new Float32Array(RN * 8), rIdx: number[] = [], rx = Array.from({ length: RN }, () => ({ x: 0, y: 0, z: 0, ok: false }));
+  const RN = 130, rA = new Float32Array(RN * 12), rB = new Float32Array(RN * 12), rCol = new Float32Array(RN * 12), rC = new Float32Array(RN * 8), rIdx: number[] = [], rx = Array.from({ length: RN }, () => ({ d: 0, ang: 0, rad: 0, len: 1, ok: false }));
   for (let i = 0; i < RN; i++) { rC.set([0, -1, 0, 1, 1, -1, 1, 1], i * 8); rIdx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 1, i * 4 + 3, i * 4 + 2); const c = i % 2 ? [0.08, 0.07, 0.12] : [1, 0.98, 0.94]; for (let k = 0; k < 4; k++) rCol.set(c, (i * 4 + k) * 3); }
   const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.BufferAttribute(rA, 3)); rg.setAttribute('aB', new THREE.BufferAttribute(rB, 3)); rg.setAttribute('aC', new THREE.BufferAttribute(rC, 2)); rg.setAttribute('aCol', new THREE.BufferAttribute(rCol, 3)); rg.setIndex(rIdx);
-  const rushMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uRes: { value: new THREE.Vector2(1280, 720) }, uPx: { value: 2.4 }, uOp: { value: 0 } },
-    vertexShader: `attribute vec3 aB; attribute vec2 aC; attribute vec3 aCol; uniform vec2 uRes; uniform float uPx; varying vec3 vCol; varying float vA;
+  const rushMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uRes: { value: new THREE.Vector2(1280, 720) }, uPx: { value: 2.4 }, uOp: { value: 0 }, uRev: { value: 0 } },
+    vertexShader: `attribute vec3 aB; attribute vec2 aC; attribute vec3 aCol; uniform vec2 uRes; uniform float uPx; uniform float uRev; varying vec3 vCol; varying float vA;
       void main() {
         mat4 vp = projectionMatrix * viewMatrix; vec4 ca = vp * vec4(position, 1.0), cb = vp * vec4(aB, 1.0);
         vCol = aCol; vA = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         if (ca.w < 0.5 || cb.w < 0.5) return;
         vec2 sa = ca.xy / ca.w, sb = cb.xy / cb.w, dr = (sb - sa) * uRes; float l = length(dr); dr = l > 1e-3 ? dr / l : vec2(1.0, 0.0);
-        vec2 nr = vec2(-dr.y, dr.x); vec4 c = aC.x < 0.5 ? ca : cb; float w = aC.x < 0.5 ? uPx : uPx * 0.15;
-        c.xy += nr * aC.y * w * 2.0 / uRes * c.w; gl_Position = c; vA = (aC.x < 0.5 ? 1.0 : 0.0) * (1.0 - smoothstep(35.0, 110.0, ca.w));
+        vec2 nr = vec2(-dr.y, dr.x); vec4 c = aC.x < 0.5 ? ca : cb; float t = aC.x, w = uPx * mix(mix(1.0, 0.15, t), mix(0.15, 1.0, t), uRev); // pointed at the far end while the wind comes at the camera, at the near end when it comes from behind it
+        c.xy += nr * aC.y * w * 2.0 / uRes * c.w; gl_Position = c; vA = mix(1.0 - t, t, uRev) * (1.0 - smoothstep(35.0, 110.0, c.w));
       }`,
     fragmentShader: 'uniform float uOp; varying vec3 vCol; varying float vA; void main() { gl_FragColor = vec4(vCol, vA * uOp); }' });
   const rush = new THREE.Mesh(rg, rushMat); rush.frustumCulled = false; rush.visible = false; rush.renderOrder = 3; scene.add(rush);
@@ -412,25 +412,27 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     /** Switch the anime look for impacts (glint sparks, cartoon puffs); the wind lines are replaced by the screen overlay. */
     setAnime(on: boolean, impacts = false) { anime = on; if (!on) rush.visible = false; sparks.material = on && impacts ? glintMat : sparkMat; dustMat.uniforms.uAnime.value = on && impacts ? 1 : 0; },
     /** Wind streaks, flowing past the car. With the anime look on (and the camera given) they are instead lines in the world that the CAMERA flies past: you feel the rush, not the car. */
-    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false, cam?: THREE.Camera) {
+    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false, cam?: THREE.Camera, back = false) {
       const camRush = anime && !!cam;
       streaks.visible = !camRush && amount > 0.01; rush.visible = camRush && amount > 0.01;
       if (camRush) {
-        rushMat.uniforms.uOp.value = Math.min(1, amount * 1.3);
-        const sp2 = Math.hypot(vx, vz) || 1, k = 1 - Math.exp(-9 * dt);
-        wdx += (vx / sp2 - wdx) * k; wdz += (vz / sp2 - wdz) * k; const wl = Math.hypot(wdx, wdz) || 1, dx = wdx / wl, dz = wdz / wl;
-        const e = cam!.matrixWorld.elements, cx = e[12], cy = e[13], cz = e[14], fx = -e[8], fy = -e[9], fz = -e[10];
-        const L = 6 + 0.17 * sp2; let dirty = false;
+        // A pure camera effect: the lines stream along the line from the camera to the car (the same point the screen-edge lines radiate from), at a speed from the car's speed,
+        // whichever way the car or the camera happens to be facing. `back` (looking behind) reverses the flow, so the wind arrives from behind the camera.
+        rushMat.uniforms.uOp.value = Math.min(1, amount * 1.3); rushMat.uniforms.uRev.value = back ? 1 : 0;
+        const e = cam!.matrixWorld.elements, cx = e[12], cy = e[13], cz = e[14], sp2 = Math.hypot(vx, vz);
+        let fx = x - cx, fy = y + 0.6 - cy, fz = z - cz; const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+        let rx0 = -fz, rz0 = fx; const rl = Math.hypot(rx0, rz0); if (rl < 1e-3) { rx0 = 1; rz0 = 0; } else { rx0 /= rl; rz0 /= rl; }
+        const ux = -rz0 * fy, uy = rz0 * fx - rx0 * fz, uz = rx0 * fy; // up = right x forward
+        const L = 4 + 0.12 * sp2, step = sp2 * 0.95 * dt * (back ? 1 : -1);
         for (let i = 0; i < RN; i++) {
-          const q = rx[i], rel = q.ok ? (q.x - cx) * fx + (q.y - cy) * fy + (q.z - cz) * fz : -1;
-          if (rel > 2 && rel < 95) continue;
-          const r1 = Math.random(), d = 9 + r1 * r1 * 70, side = Math.random() < 0.5 ? -1 : 1, lat = side * (0.2 + Math.random() * 0.4) * d, up = (Math.random() - 0.5) * 0.7 * d;
-          q.x = cx + fx * d + e[0] * lat + e[4] * up; q.y = cy + fy * d + e[1] * lat + e[5] * up; if (q.y < 0.8) q.y = 0.8 + Math.random() * 4; q.z = cz + fz * d + e[2] * lat + e[6] * up; q.ok = true;
-          const l = L * (0.6 + Math.random() * 0.9);
-          for (let c = 0; c < 4; c++) { rA.set([q.x, q.y, q.z], (i * 4 + c) * 3); rB.set([q.x + dx * l, q.y, q.z + dz * l], (i * 4 + c) * 3); }
-          dirty = true;
+          const q = rx[i];
+          if (!q.ok) { q.d = 6 + Math.random() * 80; q.ok = true; q.ang = Math.random() * 6.2832; q.rad = 3 + Math.random() * Math.random() * 16; q.len = 0.6 + Math.random() * 0.9; }
+          else { q.d += step; if (q.d < 2 || q.d > 90) { q.d = back ? 2 + Math.random() * 5 : 78 + Math.random() * 12; q.ang = Math.random() * 6.2832; q.rad = 3 + Math.random() * Math.random() * 16; q.len = 0.6 + Math.random() * 0.9; } }
+          const lat = Math.cos(q.ang) * q.rad, up = Math.sin(q.ang) * q.rad, l = L * q.len;
+          const ax = cx + fx * q.d + rx0 * lat + ux * up, ay = cy + fy * q.d + uy * up, az = cz + fz * q.d + rz0 * lat + uz * up;
+          for (let c = 0; c < 4; c++) { rA.set([ax, ay, az], (i * 4 + c) * 3); rB.set([ax + fx * l, ay + fy * l, az + fz * l], (i * 4 + c) * 3); }
         }
-        if (dirty) { rg.attributes.position.needsUpdate = true; rg.attributes.aB.needsUpdate = true; }
+        rg.attributes.position.needsUpdate = true; rg.attributes.aB.needsUpdate = true;
         return;
       }
       streakMat.opacity = amount * 0.5; if (!streaks.visible) return;

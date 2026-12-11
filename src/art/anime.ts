@@ -14,10 +14,10 @@ export function createAnimeFx(renderer: THREE.WebGLRenderer) {
   let lastVar = -1;
   const ink = new THREE.Color(INK);
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uAmt: { value: 0 }, uC: { value: new THREE.Vector2(0.5, 0.4) }, uAsp: { value: 1 }, uPx: { value: 1 / 720 }, uT: { value: 0 }, uHit: { value: hits }, uHitSeed: { value: seeds }, uHitVar: { value: vars }, uInk: { value: ink } },
+    uniforms: { uAmt: { value: 0 }, uC: { value: new THREE.Vector2(0.5, 0.4) }, uAsp: { value: 1 }, uPx: { value: 1 / 720 }, uT: { value: 0 }, uHit: { value: hits }, uHitSeed: { value: seeds }, uHitVar: { value: vars }, uRev: { value: 0 }, uInk: { value: ink } },
     vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: `
-      uniform float uAmt; uniform vec2 uC; uniform float uAsp; uniform float uPx; uniform float uT; uniform vec4 uHit[3]; uniform float uHitSeed[3]; uniform float uHitVar[3]; uniform vec3 uInk;
+      uniform float uAmt; uniform vec2 uC; uniform float uAsp; uniform float uPx; uniform float uT; uniform vec4 uHit[3]; uniform float uHitSeed[3]; uniform float uHitVar[3]; uniform vec3 uInk; uniform float uRev;
       varying vec2 vUv;
       float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       vec4 over(vec4 d, vec3 c, float a) { float oa = a + d.a * (1.0 - a); vec3 oc = oa > 0.0 ? (c * a + d.rgb * d.a * (1.0 - a)) / oa : vec3(0.0); return vec4(oc, oa); }
@@ -31,7 +31,8 @@ export function createAnimeFx(renderer: THREE.WebGLRenderer) {
         if (k1 > dens) return vec2(0.0);
         float r0 = rClear + k2 * reach;
         if (r < r0) return vec2(0.0);
-        float taper = rEnd < 5.0 ? (1.0 - smoothstep(r0, rEnd, r)) * smoothstep(r0, r0 + 0.004, r) : smoothstep(r0, r0 + 0.5, r); // bursts are thick at the root and pointed outward, speed lines the other way round
+        bool back = uRev > 0.5 && rEnd > 5.0; if (back) { rEnd = r0 + 0.22 + k4 * 0.3; if (r > rEnd) return vec2(0.0); } // looking behind: the lines are thick at the root and pointed outward
+        float taper = (rEnd < 5.0 || back) ? (1.0 - smoothstep(r0, rEnd, r)) * smoothstep(r0, r0 + 0.004, r) : smoothstep(r0, r0 + 0.5, r); // bursts are thick at the root and pointed outward, speed lines the other way round
         float hw = mix(wLo, wHi, k3) * taper / (6.2831853 * r / N); // wLo..wHi are half-widths in screen heights, so lines never swell with distance from the centre
         float aa = N * 0.15915494 * uPx / max(r, 0.05);
         float vis = smoothstep(0.0, aa * 2.0, hw);
@@ -104,10 +105,10 @@ export function createAnimeFx(renderer: THREE.WebGLRenderer) {
        h.set(sx, sy, age, Math.min(1, Math.max(0.15, sz))); slot = (slot + 1) % 3; },
     active() { return hits.some((h) => h.z >= 0); },
     /** Draw the overlay. amount: speed-line strength 0..1; (cx, cy): the car's place on screen, 0..1. */
-    render(amount: number, cx: number, cy: number) {
+    render(amount: number, cx: number, cy: number, back = false) {
       if (amount < 0.03 && !hits.some((h) => h.z >= 0)) return;
       renderer.getDrawingBufferSize(size);
-      const u = mat.uniforms; u.uAmt.value = amount; u.uC.value.set(cx, cy); u.uAsp.value = size.x / size.y; u.uPx.value = 1 / size.y; u.uT.value = Math.floor(clockT * 12);
+      const u = mat.uniforms; u.uRev.value = back ? 1 : 0; u.uAmt.value = amount; u.uC.value.set(cx, cy); u.uAsp.value = size.x / size.y; u.uPx.value = 1 / size.y; u.uT.value = Math.floor(clockT * 12);
       const ac = renderer.autoClear; renderer.autoClear = false; renderer.render(pass, cam); renderer.autoClear = ac;
     },
     dispose() { mat.dispose(); quad.geometry.dispose(); },
