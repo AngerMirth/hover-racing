@@ -393,17 +393,22 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     /** Call each frame with the car's position and velocity; amount is 0..1. */
     /** Switch the anime look for impacts (glint sparks, cartoon puffs); the wind lines are replaced by the screen overlay. */
     setAnime(on: boolean) { anime = on; sparks.material = on ? glintMat : sparkMat; dustMat.uniforms.uAnime.value = on ? 1 : 0; },
-    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false) {
-      if (anime) { streaks.visible = false; return; }
-      streakMat.opacity = amount * 0.5; streaks.visible = amount > 0.01; if (!streaks.visible) return;
+    /** Wind streaks. Normally they flow past the car; with the anime look on they flow past the CAMERA instead (cam), longer and wider apart, so the viewer feels the rush. */
+    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false, cam?: { x: number; y: number; z: number }) {
+      const rush = anime && !!cam;
+      streakMat.opacity = amount * (rush ? 0.6 : 0.5); streaks.visible = amount > 0.01; if (!streaks.visible) return;
+      const ox = rush ? cam!.x : x, oy = rush ? cam!.y : y, oz = rush ? cam!.z : z;
       const sp2 = Math.hypot(vx, vz) || 1, k = 1 - Math.exp(-9 * dt);
       wdx += (vx / sp2 - wdx) * k; wdz += (vz / sp2 - wdz) * k; const wl = Math.hypot(wdx, wdz) || 1, dx = wdx / wl, dz = wdz / wl;
-      const len = Math.min(7, 1.2 + 0.07 * sp2) * (0.6 + 0.4 * amount);
+      const len = Math.min(7, 1.2 + 0.07 * sp2) * (0.6 + 0.4 * amount) * (rush ? 1.6 : 1);
       for (let i = 0; i < SN; i++) {
         const q = sx[i]; q.ahead -= sp2 * 0.8 * dt;
-        if (q.ahead < -18) { q.ahead = 2 + Math.random() * 8; q.lat = (Math.random() < 0.5 ? -1 : 1) * (1.7 + Math.random() * 4.6); q.h = (low ? 0.4 : 0.3) + Math.random() * (low ? 1.6 : 3.4); q.len = 0.6 + Math.random() * 0.8; }
-        const px = x + dx * q.ahead + dz * q.lat, pz = z + dz * q.ahead - dx * q.lat, L = len * q.len;
-        sp.set([px, y + q.h, pz, px + dx * L, y + q.h, pz + dz * L], i * 6);
+        if (q.ahead < (rush ? -30 : -18)) {
+          if (rush) { q.ahead = 4 + Math.random() * 40; q.lat = (Math.random() < 0.5 ? -1 : 1) * (1.0 + Math.random() * 6); q.h = -1.4 + Math.random() * 4.2; q.len = 0.6 + Math.random() * 0.9; }
+          else { q.ahead = 2 + Math.random() * 8; q.lat = (Math.random() < 0.5 ? -1 : 1) * (1.7 + Math.random() * 4.6); q.h = (low ? 0.4 : 0.3) + Math.random() * (low ? 1.6 : 3.4); q.len = 0.6 + Math.random() * 0.8; }
+        }
+        const px = ox + dx * q.ahead + dz * q.lat, pz = oz + dz * q.ahead - dx * q.lat, L = len * q.len;
+        sp.set([px, oy + q.h, pz, px + dx * L, oy + q.h, pz + dz * L], i * 6);
       }
       stg.attributes.position.needsUpdate = true;
     },
