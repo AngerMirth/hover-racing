@@ -24,6 +24,8 @@ const quality = { near: 60, step: 0, slow: 0 }, inkRange = () => (quality.step =
 let blurOn = true;
 /** Anime effects (radial speed lines, comic impacts) on or off (kept for the session). */
 let animeOn = false;
+/** The comic impact graphics (starbursts, glint sparks, cartoon puffs) are built but switched off: the user found them too much (2026-12-11). Anime mode keeps the normal collision effects. */
+const ANIME_IMPACTS = false;
 export const renderScale = () => (quality.step === 0 ? Math.min(2, Math.max(devicePixelRatio, 1.5)) : Math.min(devicePixelRatio, 1.5));
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
@@ -191,7 +193,7 @@ export function startRace(o: RaceOptions) {
   const blur = createSpeedBlur(o.renderer); let paused0 = false, blurS = 0, blurAcc = 0, blurPrev = 0, blurAmt = 0, blurX = 0.5, blurY = 0.4;
   const anime = createAnimeFx(o.renderer), hv = new THREE.Vector3(); let animeAmt = 0; view.setAnime(animeOn);
   /** A comic-style impact starburst where something hit (only while the anime effects are on). size 0..1. */
-  let lastHit = -9; const animeHit = (wx: number, wy: number, wz: number, size: number) => { if (!animeOn || quality.step >= 3) return; const nowT = performance.now() / 1000; if (nowT - lastHit < 0.25 && size < 0.8) return; lastHit = nowT; hv.set(wx, wy, wz).project(camera); if (hv.z > 1 || Math.abs(hv.x) > 1.15 || Math.abs(hv.y) > 1.15) return; anime.hit(hv.x * 0.5 + 0.5, hv.y * 0.5 + 0.5, size * Math.min(1, Math.max(0.3, 22 / Math.hypot(wx - camera.position.x, wy - camera.position.y, wz - camera.position.z)))); };
+  let lastHit = -9; const animeHit = (wx: number, wy: number, wz: number, size: number) => { if (!ANIME_IMPACTS || !animeOn || quality.step >= 3) return; const nowT = performance.now() / 1000; if (nowT - lastHit < 0.25 && size < 0.8) return; lastHit = nowT; hv.set(wx, wy, wz).project(camera); if (hv.z > 1 || Math.abs(hv.x) > 1.15 || Math.abs(hv.y) > 1.15) return; anime.hit(hv.x * 0.5 + 0.5, hv.y * 0.5 + 0.5, size * Math.min(1, Math.max(0.3, 22 / Math.hypot(wx - camera.position.x, wy - camera.position.y, wz - camera.position.z)))); };
   let shMap = Math.min(SHADOW_MAP, o.renderer.capabilities.maxTextureSize); view.key.shadow.mapSize.set(shMap, shMap); // steps down (2048, then 1024) on a machine that is struggling
   const setShadowMap = (n: number) => { if (n >= shMap) return; shMap = n; view.key.shadow.mapSize.set(n, n); view.key.shadow.map?.dispose(); view.key.shadow.map = null; };
   // the first frames also draw the scene looking every way, so nothing (textures, buffers) is uploaded for the first time when the camera is turned round
@@ -288,8 +290,8 @@ export function startRace(o: RaceOptions) {
         camera.fov = fov; camera.updateProjectionMatrix();
         // gantry beams would hang between the camera and the car, so they step aside as it passes
         for (const g of view.gantries) { const d = ((car.s - g.s) % TRACK.length + TRACK.length) % TRACK.length; g.top.visible = !(d < back + 6 || d > TRACK.length - 3); }
-        view.streak(x, y, z, car.vx, car.vz, Math.max(0, (speed - 28) / 45), dt, mode === 'follow', camera.position);
-        view.lens(o.renderer.domElement.height, fov);
+        view.streak(x, y, z, car.vx, car.vz, Math.max(0, (speed - 28) / 45), dt, mode === 'follow', camera);
+        view.lens(o.renderer.domElement.height, fov, o.renderer.domElement.width);
         // the cars disturb the world (all from sim state, never written back): broken ground and big slides throw dust, a launch from rest kicks up grit,
         // landings thump a ring of dust, and a car riding along a barrier throws a stream of sparks
         for (const c of race.cars) {

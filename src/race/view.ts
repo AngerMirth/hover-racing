@@ -369,6 +369,24 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const stg = new THREE.BufferGeometry(); stg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); stg.setAttribute('color', new THREE.BufferAttribute(sc, 4));
   const streakMat = new THREE.LineBasicMaterial({ vertexColors: true, color: '#fffaf0', transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
   const streaks = new THREE.LineSegments(stg, streakMat); streaks.frustumCulled = false; scene.add(streaks);
+  // camera rush (anime look): lines fixed in the world in front of the camera, which flies past them. Drawn as screen-space ribbons a few pixels wide (a plain line is one pixel, too thin to see),
+  // thick near the camera and fading to a point; white and ink alternately so they read on both the dark road and the bright sky.
+  const RN = 130, rA = new Float32Array(RN * 12), rB = new Float32Array(RN * 12), rCol = new Float32Array(RN * 12), rC = new Float32Array(RN * 8), rIdx: number[] = [], rx = Array.from({ length: RN }, () => ({ x: 0, y: 0, z: 0, ok: false }));
+  for (let i = 0; i < RN; i++) { rC.set([0, -1, 0, 1, 1, -1, 1, 1], i * 8); rIdx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 1, i * 4 + 3, i * 4 + 2); const c = i % 2 ? [0.08, 0.07, 0.12] : [1, 0.98, 0.94]; for (let k = 0; k < 4; k++) rCol.set(c, (i * 4 + k) * 3); }
+  const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.BufferAttribute(rA, 3)); rg.setAttribute('aB', new THREE.BufferAttribute(rB, 3)); rg.setAttribute('aC', new THREE.BufferAttribute(rC, 2)); rg.setAttribute('aCol', new THREE.BufferAttribute(rCol, 3)); rg.setIndex(rIdx);
+  const rushMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uRes: { value: new THREE.Vector2(1280, 720) }, uPx: { value: 2.4 }, uOp: { value: 0 } },
+    vertexShader: `attribute vec3 aB; attribute vec2 aC; attribute vec3 aCol; uniform vec2 uRes; uniform float uPx; varying vec3 vCol; varying float vA;
+      void main() {
+        mat4 vp = projectionMatrix * viewMatrix; vec4 ca = vp * vec4(position, 1.0), cb = vp * vec4(aB, 1.0);
+        vCol = aCol; vA = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        if (ca.w < 0.5 || cb.w < 0.5) return;
+        vec2 sa = ca.xy / ca.w, sb = cb.xy / cb.w, dr = (sb - sa) * uRes; float l = length(dr); dr = l > 1e-3 ? dr / l : vec2(1.0, 0.0);
+        vec2 nr = vec2(-dr.y, dr.x); vec4 c = aC.x < 0.5 ? ca : cb; float w = aC.x < 0.5 ? uPx : uPx * 0.15;
+        c.xy += nr * aC.y * w * 2.0 / uRes * c.w; gl_Position = c; vA = (aC.x < 0.5 ? 1.0 : 0.0) * (1.0 - smoothstep(35.0, 110.0, ca.w));
+      }`,
+    fragmentShader: 'uniform float uOp; varying vec3 vCol; varying float vA; void main() { gl_FragColor = vec4(vCol, vA * uOp); }' });
+  const rush = new THREE.Mesh(rg, rushMat); rush.frustumCulled = false; rush.visible = false; rush.renderOrder = 3; scene.add(rush);
+  let rushPx = 2.4, rushW = 1280, rushH = 720;
   // dust and smoke: flat soft discs that swell and fade. A tiny shader gives each puff its own size, colour and fade without sorting.
   const DN = 280, dp = new Float32Array(DN * 3).fill(-99), dcol = new Float32Array(DN * 3), dpf = new Float32Array(DN * 2), dv = Array.from({ length: DN }, () => ({ x: 0, y: 0, z: 0, age: 0, life: 0, size: 1, grow: 1 }));
   const dgeo = new THREE.BufferGeometry(); dgeo.setAttribute('position', new THREE.BufferAttribute(dp, 3)); dgeo.setAttribute('aColor', new THREE.BufferAttribute(dcol, 3)); dgeo.setAttribute('aPuff', new THREE.BufferAttribute(dpf, 2));
@@ -392,23 +410,38 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     update(time: number, info?: BoardInfo) { key.intensity = LIGHT.keyPower * sun(time) / 0.95; venue.update(time, info); for (const f of extras) f(time); },
     /** Call each frame with the car's position and velocity; amount is 0..1. */
     /** Switch the anime look for impacts (glint sparks, cartoon puffs); the wind lines are replaced by the screen overlay. */
-    setAnime(on: boolean) { anime = on; sparks.material = on ? glintMat : sparkMat; dustMat.uniforms.uAnime.value = on ? 1 : 0; },
-    /** Wind streaks. Normally they flow past the car; with the anime look on they flow past the CAMERA instead (cam), longer and wider apart, so the viewer feels the rush. */
-    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false, cam?: { x: number; y: number; z: number }) {
-      const rush = anime && !!cam;
-      streakMat.opacity = amount * (rush ? 0.6 : 0.5); streaks.visible = amount > 0.01; if (!streaks.visible) return;
-      const ox = rush ? cam!.x : x, oy = rush ? cam!.y : y, oz = rush ? cam!.z : z;
+    setAnime(on: boolean, impacts = false) { anime = on; if (!on) rush.visible = false; sparks.material = on && impacts ? glintMat : sparkMat; dustMat.uniforms.uAnime.value = on && impacts ? 1 : 0; },
+    /** Wind streaks, flowing past the car. With the anime look on (and the camera given) they are instead lines in the world that the CAMERA flies past: you feel the rush, not the car. */
+    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false, cam?: THREE.Camera) {
+      const camRush = anime && !!cam;
+      streaks.visible = !camRush && amount > 0.01; rush.visible = camRush && amount > 0.01;
+      if (camRush) {
+        rushMat.uniforms.uOp.value = Math.min(1, amount * 1.3);
+        const sp2 = Math.hypot(vx, vz) || 1, k = 1 - Math.exp(-9 * dt);
+        wdx += (vx / sp2 - wdx) * k; wdz += (vz / sp2 - wdz) * k; const wl = Math.hypot(wdx, wdz) || 1, dx = wdx / wl, dz = wdz / wl;
+        const e = cam!.matrixWorld.elements, cx = e[12], cy = e[13], cz = e[14], fx = -e[8], fy = -e[9], fz = -e[10];
+        const L = 6 + 0.17 * sp2; let dirty = false;
+        for (let i = 0; i < RN; i++) {
+          const q = rx[i], rel = q.ok ? (q.x - cx) * fx + (q.y - cy) * fy + (q.z - cz) * fz : -1;
+          if (rel > 2 && rel < 95) continue;
+          const r1 = Math.random(), d = 9 + r1 * r1 * 70, side = Math.random() < 0.5 ? -1 : 1, lat = side * (0.2 + Math.random() * 0.4) * d, up = (Math.random() - 0.5) * 0.7 * d;
+          q.x = cx + fx * d + e[0] * lat + e[4] * up; q.y = cy + fy * d + e[1] * lat + e[5] * up; if (q.y < 0.8) q.y = 0.8 + Math.random() * 4; q.z = cz + fz * d + e[2] * lat + e[6] * up; q.ok = true;
+          const l = L * (0.6 + Math.random() * 0.9);
+          for (let c = 0; c < 4; c++) { rA.set([q.x, q.y, q.z], (i * 4 + c) * 3); rB.set([q.x + dx * l, q.y, q.z + dz * l], (i * 4 + c) * 3); }
+          dirty = true;
+        }
+        if (dirty) { rg.attributes.position.needsUpdate = true; rg.attributes.aB.needsUpdate = true; }
+        return;
+      }
+      streakMat.opacity = amount * 0.5; if (!streaks.visible) return;
       const sp2 = Math.hypot(vx, vz) || 1, k = 1 - Math.exp(-9 * dt);
       wdx += (vx / sp2 - wdx) * k; wdz += (vz / sp2 - wdz) * k; const wl = Math.hypot(wdx, wdz) || 1, dx = wdx / wl, dz = wdz / wl;
-      const len = Math.min(7, 1.2 + 0.07 * sp2) * (0.6 + 0.4 * amount) * (rush ? 1.6 : 1);
+      const len = Math.min(7, 1.2 + 0.07 * sp2) * (0.6 + 0.4 * amount);
       for (let i = 0; i < SN; i++) {
         const q = sx[i]; q.ahead -= sp2 * 0.8 * dt;
-        if (q.ahead < (rush ? -30 : -18)) {
-          if (rush) { q.ahead = 4 + Math.random() * 40; q.lat = (Math.random() < 0.5 ? -1 : 1) * (1.0 + Math.random() * 6); q.h = -1.4 + Math.random() * 4.2; q.len = 0.6 + Math.random() * 0.9; }
-          else { q.ahead = 2 + Math.random() * 8; q.lat = (Math.random() < 0.5 ? -1 : 1) * (1.7 + Math.random() * 4.6); q.h = (low ? 0.4 : 0.3) + Math.random() * (low ? 1.6 : 3.4); q.len = 0.6 + Math.random() * 0.8; }
-        }
-        const px = ox + dx * q.ahead + dz * q.lat, pz = oz + dz * q.ahead - dx * q.lat, L = len * q.len;
-        sp.set([px, oy + q.h, pz, px + dx * L, oy + q.h, pz + dz * L], i * 6);
+        if (q.ahead < -18) { q.ahead = 2 + Math.random() * 8; q.lat = (Math.random() < 0.5 ? -1 : 1) * (1.7 + Math.random() * 4.6); q.h = (low ? 0.4 : 0.3) + Math.random() * (low ? 1.6 : 3.4); q.len = 0.6 + Math.random() * 0.8; }
+        const px = x + dx * q.ahead + dz * q.lat, pz = z + dz * q.ahead - dx * q.lat, L = len * q.len;
+        sp.set([px, y + q.h, pz, px + dx * L, y + q.h, pz + dz * L], i * 6);
       }
       stg.attributes.position.needsUpdate = true;
     },
@@ -423,14 +456,14 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
       for (let i = 0; i < n; i++) { const k = dnext++ % DN, c = tones[tone]; dp.set([x + (Math.random() - 0.5) * 1.2, y, z + (Math.random() - 0.5) * 1.2], k * 3); dcol.set([c.r, c.g, c.b], k * 3); dv[k] = { x: vx * -0.25 + (Math.random() - 0.5) * 3, y: 0.8 + Math.random() * 2.2, z: vz * -0.25 + (Math.random() - 0.5) * 3, age: 0, life: 0.7 + Math.random() * 0.8, size: 1.0 + Math.random() * 1.2, grow: 1.6 + Math.random() * 1.6 }; }
     },
     /** Match the puff size to the camera: pixels per world metre at 1 m distance. */
-    lens(heightPx: number, fovDeg: number) { dustMat.uniforms.uScale.value = heightPx / (2 * Math.tan((fovDeg * Math.PI) / 360)); },
+    lens(heightPx: number, fovDeg: number, widthPx = heightPx * 1.78) { dustMat.uniforms.uScale.value = heightPx / (2 * Math.tan((fovDeg * Math.PI) / 360)); rushMat.uniforms.uRes.value.set(widthPx, heightPx); rushMat.uniforms.uPx.value = (heightPx / 720) * 2.7; },
     tick(dt: number) {
       for (let k = 0; k < DN; k++) { const d = dv[k]; if (d.life <= 0) continue; d.age += dt; if (d.age >= d.life) { d.life = 0; dp[k * 3 + 1] = -99; dpf[k * 2] = 0; continue; } const f = d.age / d.life; dp[k * 3] += d.x * dt; dp[k * 3 + 1] += d.y * dt; dp[k * 3 + 2] += d.z * dt; d.y *= Math.exp(-1.6 * dt); d.x *= Math.exp(-1.2 * dt); d.z *= Math.exp(-1.2 * dt); dpf[k * 2] = (1 - f) * Math.min(1, f * 8); dpf[k * 2 + 1] = d.size + d.grow * f; }
       dgeo.attributes.position.needsUpdate = true; dgeo.attributes.aPuff.needsUpdate = true; dgeo.attributes.aColor.needsUpdate = true;
       for (let k = 0; k < CN; k++) { const c = cv[k]; if (c.life <= 0) continue; c.life -= dt; c.y -= 22 * dt; cp[k * 3] += c.x * dt; cp[k * 3 + 2] += c.z * dt; let y = cp[k * 3 + 1] + c.y * dt; if (y < 0.08) { y = 0.08; c.y = Math.abs(c.y) * 0.35; c.x *= 0.6; c.z *= 0.6; } cp[k * 3 + 1] = c.life > 0 ? y : -99; }
       cg.attributes.position.needsUpdate = true;
       for (let k = 0; k < MAX; k++) { const s = v[k]; if (s.life <= 0) continue; s.life -= dt; s.y -= 20 * dt; p[k * 3] += s.x * dt; p[k * 3 + 1] = s.life > 0 ? Math.max(0.05, p[k * 3 + 1] + s.y * dt) : -99; p[k * 3 + 2] += s.z * dt; } sg.attributes.position.needsUpdate = true; },
-    dispose() { glintMat.map?.dispose(); glintMat.dispose(); scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { if (m === outlineMaterial) continue; (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); },
+    dispose() { rg.dispose(); rushMat.dispose(); glintMat.map?.dispose(); glintMat.dispose(); scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { if (m === outlineMaterial) continue; (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); },
   };
 }
 
