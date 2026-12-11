@@ -231,7 +231,7 @@ export function startRace(o: RaceOptions) {
       if (warmN > 0) { // looks every way once, drawn into a few pixels with the shadow map left alone, so it costs almost nothing
         if (warmN % 3 === 0) { const r = o.renderer, vp = r.getViewport(new THREE.Vector4()), sh = r.shadowMap.autoUpdate; warmCam.copy(camera); warmCam.rotateY(((18 - warmN) / 3 + 1) * Math.PI / 3); warmCam.updateMatrixWorld(true); r.shadowMap.autoUpdate = false; r.setViewport(0, 0, 8, 5); r.render(view.scene, warmCam); r.setViewport(vp); r.shadowMap.autoUpdate = sh; }
         warmN--; }
-      const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 || animeOn ? 0 : blurAmt), blurX, blurY); if (animeOn && quality.step < 3) { const hk = (window as unknown as { __hover?: { forceAnime?: number; forceHit?: number[] | null } }).__hover; if (hk?.forceHit) { const fh = hk.forceHit as unknown as number[][]; for (const q of Array.isArray(fh[0]) ? fh : [hk.forceHit]) anime.hit(q[0], q[1], q[2], q[3] ?? 0, q[4]); hk.forceHit = null; } anime.render(hk?.forceAnime ?? (paused0 ? 0 : animeAmt), animeX, animeY, animeBack); } }, // forceAnime / forceHit: test hooks // forceBlur: test hook
+      const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 ? 0 : blurAmt), blurX, blurY); if (animeOn && quality.step < 3) { const hk = (window as unknown as { __hover?: { forceAnime?: number; forceHit?: number[] | null } }).__hover; if (hk?.forceHit) { const fh = hk.forceHit as unknown as number[][]; for (const q of Array.isArray(fh[0]) ? fh : [hk.forceHit]) anime.hit(q[0], q[1], q[2], q[3] ?? 0, q[4]); hk.forceHit = null; } anime.render(hk?.forceAnime ?? (paused0 ? 0 : animeAmt), animeX, animeY, animeBack); } }, // forceAnime / forceHit: test hooks // forceBlur: test hook
     mute() { if (audio) $('mute').textContent = audio.toggleMute() ? 'Sound off' : 'Sound on'; },
     frame(dt: number, paused: boolean) {
       paused0 = paused; if (!paused) anime.update(dt);
@@ -296,8 +296,8 @@ export function startRace(o: RaceOptions) {
         camera.fov = fov; camera.updateProjectionMatrix();
         // gantry beams would hang between the camera and the car, so they step aside as it passes
         for (const g of view.gantries) { const d = ((car.s - g.s) % TRACK.length + TRACK.length) % TRACK.length; g.top.visible = !(d < back + 6 || d > TRACK.length - 3); }
-        view.streak(x, y, z, car.vx, car.vz, Math.max(0, (speed - 28) / 45), dt, mode === 'follow', camera, { x: headX * (animeBack ? -1 : 1), z: headZ * (animeBack ? -1 : 1), back: animeBack });
-        view.lens(o.renderer.domElement.height, fov, o.renderer.domElement.width);
+        view.streak(x, y, z, car.vx, car.vz, Math.max(0, (speed - 28) / 45), dt, mode === 'follow');
+        view.lens(o.renderer.domElement.height, fov);
         // the cars disturb the world (all from sim state, never written back): broken ground and big slides throw dust, a launch from rest kicks up grit,
         // landings thump a ring of dust, and a car riding along a barrier throws a stream of sparks
         for (const c of race.cars) {
