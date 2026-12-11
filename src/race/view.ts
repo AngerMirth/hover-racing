@@ -412,22 +412,22 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     /** Switch the anime look for impacts (glint sparks, cartoon puffs); the wind lines are replaced by the screen overlay. */
     setAnime(on: boolean, impacts = false) { anime = on; if (!on) rush.visible = false; sparks.material = on && impacts ? glintMat : sparkMat; dustMat.uniforms.uAnime.value = on && impacts ? 1 : 0; },
     /** Wind streaks, flowing past the car. With the anime look on (and the camera given) they are instead lines in the world that the CAMERA flies past: you feel the rush, not the car. */
-    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false, cam?: THREE.Camera, back = false) {
-      const camRush = anime && !!cam;
+    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false, cam?: THREE.Camera, head?: { x: number; z: number; back: boolean }) {
+      const camRush = anime && !!cam && !!head, back = !!head?.back;
       streaks.visible = !camRush && amount > 0.01; rush.visible = camRush && amount > 0.01;
       if (camRush) {
         // A pure camera effect: the lines stream along the line from the camera to the car (the same point the screen-edge lines radiate from), at a speed from the car's speed,
         // whichever way the car or the camera happens to be facing. `back` (looking behind) reverses the flow, so the wind arrives from behind the camera.
         rushMat.uniforms.uOp.value = Math.min(1, amount * 1.3); rushMat.uniforms.uRev.value = back ? 1 : 0;
         const e = cam!.matrixWorld.elements, cx = e[12], cy = e[13], cz = e[14], sp2 = Math.hypot(vx, vz);
-        let fx = x - cx, fy = y + 0.6 - cy, fz = z - cz; const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+        let fx = head!.x, fy = 0, fz = head!.z; const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl; // the axis through the camera along the direction it travels (or the way it came from, when it looks behind)
         let rx0 = -fz, rz0 = fx; const rl = Math.hypot(rx0, rz0); if (rl < 1e-3) { rx0 = 1; rz0 = 0; } else { rx0 /= rl; rz0 /= rl; }
         const ux = -rz0 * fy, uy = rz0 * fx - rx0 * fz, uz = rx0 * fy; // up = right x forward
         const L = 4 + 0.12 * sp2, step = sp2 * 0.95 * dt * (back ? 1 : -1);
         for (let i = 0; i < RN; i++) {
           const q = rx[i];
-          if (!q.ok) { q.d = 6 + Math.random() * 80; q.ok = true; q.ang = Math.random() * 6.2832; q.rad = 3 + Math.random() * Math.random() * 16; q.len = 0.6 + Math.random() * 0.9; }
-          else { q.d += step; if (q.d < 2 || q.d > 90) { q.d = back ? 2 + Math.random() * 5 : 78 + Math.random() * 12; q.ang = Math.random() * 6.2832; q.rad = 3 + Math.random() * Math.random() * 16; q.len = 0.6 + Math.random() * 0.9; } }
+          if (!q.ok) { q.d = 6 + Math.random() * 80; q.ok = true; q.ang = Math.random() * 6.2832; q.rad = 1.8 + Math.random() * Math.random() * 16; q.len = 0.6 + Math.random() * 0.9; }
+          else { q.d += step; if (q.d < 2 || q.d > 90) { q.d = back ? 2 + Math.random() * 5 : 78 + Math.random() * 12; q.ang = Math.random() * 6.2832; q.rad = 1.8 + Math.random() * Math.random() * 16; q.len = 0.6 + Math.random() * 0.9; } }
           const lat = Math.cos(q.ang) * q.rad, up = Math.sin(q.ang) * q.rad, l = L * q.len;
           const ax = cx + fx * q.d + rx0 * lat + ux * up, ay = cy + fy * q.d + uy * up, az = cz + fz * q.d + rz0 * lat + uz * up;
           for (let c = 0; c < 4; c++) { rA.set([ax, ay, az], (i * 4 + c) * 3); rB.set([ax + fx * l, ay + fy * l, az + fz * l], (i * 4 + c) * 3); }

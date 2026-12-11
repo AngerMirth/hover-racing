@@ -191,7 +191,7 @@ export function startRace(o: RaceOptions) {
 
   const FX_FULL = 95, FX_END = 230;
   const blur = createSpeedBlur(o.renderer); let paused0 = false, blurS = 0, blurAcc = 0, blurPrev = 0, blurAmt = 0, blurX = 0.5, blurY = 0.4;
-  const anime = createAnimeFx(o.renderer), hv = new THREE.Vector3(); let animeAmt = 0; view.setAnime(animeOn);
+  const anime = createAnimeFx(o.renderer), hv = new THREE.Vector3(); let animeAmt = 0, headX = 0, headZ = 1, animeX = 0.5, animeY = 0.9, animeBack = false; view.setAnime(animeOn);
   /** A comic-style impact starburst where something hit (only while the anime effects are on). size 0..1. */
   let lastHit = -9; const animeHit = (wx: number, wy: number, wz: number, size: number) => { if (!ANIME_IMPACTS || !animeOn || quality.step >= 3) return; const nowT = performance.now() / 1000; if (nowT - lastHit < 0.25 && size < 0.8) return; lastHit = nowT; hv.set(wx, wy, wz).project(camera); if (hv.z > 1 || Math.abs(hv.x) > 1.15 || Math.abs(hv.y) > 1.15) return; anime.hit(hv.x * 0.5 + 0.5, hv.y * 0.5 + 0.5, size * Math.min(1, Math.max(0.3, 22 / Math.hypot(wx - camera.position.x, wy - camera.position.y, wz - camera.position.z)))); };
   let shMap = Math.min(SHADOW_MAP, o.renderer.capabilities.maxTextureSize); view.key.shadow.mapSize.set(shMap, shMap); // steps down (2048, then 1024) on a machine that is struggling
@@ -231,7 +231,7 @@ export function startRace(o: RaceOptions) {
       if (warmN > 0) { // looks every way once, drawn into a few pixels with the shadow map left alone, so it costs almost nothing
         if (warmN % 3 === 0) { const r = o.renderer, vp = r.getViewport(new THREE.Vector4()), sh = r.shadowMap.autoUpdate; warmCam.copy(camera); warmCam.rotateY(((18 - warmN) / 3 + 1) * Math.PI / 3); warmCam.updateMatrixWorld(true); r.shadowMap.autoUpdate = false; r.setViewport(0, 0, 8, 5); r.render(view.scene, warmCam); r.setViewport(vp); r.shadowMap.autoUpdate = sh; }
         warmN--; }
-      const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 || animeOn ? 0 : blurAmt), blurX, blurY); if (animeOn && quality.step < 3) { const hk = (window as unknown as { __hover?: { forceAnime?: number; forceHit?: number[] | null } }).__hover; if (hk?.forceHit) { const fh = hk.forceHit as unknown as number[][]; for (const q of Array.isArray(fh[0]) ? fh : [hk.forceHit]) anime.hit(q[0], q[1], q[2], q[3] ?? 0, q[4]); hk.forceHit = null; } anime.render(hk?.forceAnime ?? (paused0 ? 0 : animeAmt), blurX, blurY, lookBack); } }, // forceAnime / forceHit: test hooks // forceBlur: test hook
+      const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 || animeOn ? 0 : blurAmt), blurX, blurY); if (animeOn && quality.step < 3) { const hk = (window as unknown as { __hover?: { forceAnime?: number; forceHit?: number[] | null } }).__hover; if (hk?.forceHit) { const fh = hk.forceHit as unknown as number[][]; for (const q of Array.isArray(fh[0]) ? fh : [hk.forceHit]) anime.hit(q[0], q[1], q[2], q[3] ?? 0, q[4]); hk.forceHit = null; } anime.render(hk?.forceAnime ?? (paused0 ? 0 : animeAmt), animeX, animeY, animeBack); } }, // forceAnime / forceHit: test hooks // forceBlur: test hook
     mute() { if (audio) $('mute').textContent = audio.toggleMute() ? 'Sound off' : 'Sound on'; },
     frame(dt: number, paused: boolean) {
       paused0 = paused; if (!paused) anime.update(dt);
@@ -285,12 +285,18 @@ export function startRace(o: RaceOptions) {
           blurS += (want - blurS) * (1 - Math.exp(-5 * Math.min(dt, 0.05)));
           blurAmt = blurOn && quality.step < 2 ? blurS * 0.055 : 0;
           animeAmt = animeOn ? Math.min(1, Math.max(0, (blurS - 0.15) / 0.8)) : 0;
-          if (blurAmt > 0.004 || animeAmt > 0.02) { camera.updateMatrixWorld(); const v = new THREE.Vector3(x, y + 0.6, z).project(camera); blurX = v.x * 0.5 + 0.5; blurY = v.y * 0.5 + 0.5; }
+          if (blurAmt > 0.004) { camera.updateMatrixWorld(); const v = new THREE.Vector3(x, y + 0.6, z).project(camera); blurX = v.x * 0.5 + 0.5; blurY = v.y * 0.5 + 0.5; }
+          if (animeOn) { // the anime lines all radiate from the spot the camera is heading for (far down the direction of travel); when the camera looks the other way, from the spot it came from and the flow reverses
+            camera.updateMatrixWorld(); const sp0 = Math.hypot(car.vx, car.vz), e = camera.matrixWorld.elements;
+            if (sp0 > 3) { const kh = 1 - Math.exp(-9 * Math.min(dt, 0.05)); headX += (car.vx / sp0 - headX) * kh; headZ += (car.vz / sp0 - headZ) * kh; const hl = Math.hypot(headX, headZ) || 1; headX /= hl; headZ /= hl; }
+            animeBack = headX * -e[8] + headZ * -e[10] < 0; const sg = animeBack ? -1 : 1;
+            hv.set(e[12] + headX * sg * 800, e[13], e[14] + headZ * sg * 800).project(camera); animeX = Math.min(3, Math.max(-2, hv.x * 0.5 + 0.5)); animeY = Math.min(3, Math.max(-2, hv.y * 0.5 + 0.5));
+          }
         }
         camera.fov = fov; camera.updateProjectionMatrix();
         // gantry beams would hang between the camera and the car, so they step aside as it passes
         for (const g of view.gantries) { const d = ((car.s - g.s) % TRACK.length + TRACK.length) % TRACK.length; g.top.visible = !(d < back + 6 || d > TRACK.length - 3); }
-        view.streak(x, y, z, car.vx, car.vz, Math.max(0, (speed - 28) / 45), dt, mode === 'follow', camera, lookBack);
+        view.streak(x, y, z, car.vx, car.vz, Math.max(0, (speed - 28) / 45), dt, mode === 'follow', camera, { x: headX * (animeBack ? -1 : 1), z: headZ * (animeBack ? -1 : 1), back: animeBack });
         view.lens(o.renderer.domElement.height, fov, o.renderer.domElement.width);
         // the cars disturb the world (all from sim state, never written back): broken ground and big slides throw dust, a launch from rest kicks up grit,
         // landings thump a ring of dust, and a car riding along a barrier throws a stream of sparks
