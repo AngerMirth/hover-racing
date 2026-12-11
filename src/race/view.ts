@@ -16,7 +16,7 @@ const HAZE = '#f3c48c';
 /** Where the sun is, as a direction from the world (the key light and the painted sun in the sky both use it, so shadows point away from it). */
 export type Identity = 'prestige' | 'urban' | 'remote';
 /** The key light's shadow box (metres across = 2 x SHADOW_HALF) follows the player; shadows fade out toward its edge. */
-export const SHADOW_HALF = 80, SHADOW_MAP = 4096, SHADOW_DIST = 130;
+export const SHADOW_HALF = 56, SHADOW_MAP = 2048, SHADOW_DIST = 130;
 export const SUN = new THREE.Vector3(24, 17, -11).normalize();
 
 /** A strip following the track. at(s, i) returns [lateral, height] for across-step i. */

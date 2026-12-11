@@ -9,6 +9,7 @@ import { type Layout, type Track, createTrack, groundHeight, halfAt, roughness, 
 import { KESTREL } from '../race/kestrel.ts';
 import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
+import { bakeFarShadow } from '../race/farshadow.ts';
 import { createSpeedBlur } from '../art/speedblur.ts';
 import { SUN, SHADOW_DIST, SHADOW_HALF, SHADOW_MAP, buildTrackScene } from '../race/view.ts';
 import { createAudio } from './audio.ts';
@@ -45,7 +46,7 @@ export function startRace(o: RaceOptions) {
   const approaches = field.map((f) => f.approach), names = new Map(entry.drivers.map((d) => [d.id, d.name])), byId = new Map(race.cars.map((c) => [c.id, c]));
   const pilots = entry.drivers.map((d) => createAi(d));
 
-  const built0 = performance.now(), view = buildTrackScene(TRACK, o.environment);
+  const built0 = performance.now(), view = buildTrackScene(TRACK, o.environment), farBake = bakeFarShadow(o.renderer, view.scene, TRACK, SUN); // the fixed scenery's shadows for the whole circuit, baked before any car exists
   const models: { full: CarModel; proxy: CarModel["proxy"]; fs: FadeState; ps: FadeState }[] = race.cars.map((c, i) => {
     const full = buildCar(entry.cars[i].build), proxy = full.proxy; view.scene.add(full.group, proxy.group); const fs: FadeState = { v: 1, dir: 1 }, ps: FadeState = { v: 0, dir: -1 }; attachFade(full.group, fs); attachFade(proxy.group, ps); return { full, proxy, fs, ps };
   });
@@ -93,6 +94,11 @@ export function startRace(o: RaceOptions) {
   $('racecanvas').addEventListener('wheel', wheel, { passive: false });
   // Hold the left mouse button to orbit the camera around the car; let go and it eases back to the normal chase view.
   let orbYaw = 0, orbPitch = 0, tYaw = 0, tPitch = 0, orbDrag = false, ox = 0, oy = 0; // the mouse sets the targets; the camera eases to them every frame, so a slower or uneven mouse rate never shows as stepping
+  let lookBack = false;
+  const keyBack = (down: boolean) => (e: KeyboardEvent) => { if (e.code === 'KeyC' && !e.repeat && !e.ctrlKey && !e.metaKey) lookBack = down; };
+  const kd = keyBack(true), ku = keyBack(false), bd = () => { lookBack = true; }, bu = () => { lookBack = false; };
+  window.addEventListener('keydown', kd); window.addEventListener('keyup', ku); window.addEventListener('blur', bu);
+  const backBtn = $('back'); backBtn.addEventListener('pointerdown', bd); backBtn.addEventListener('pointerup', bu); backBtn.addEventListener('pointerleave', bu); backBtn.addEventListener('pointercancel', bu);
   const rc = $('racecanvas'); rc.style.touchAction = 'none';
   const pdown = (e: PointerEvent) => { if (e.button !== 0) return; orbDrag = true; ox = e.clientX; oy = e.clientY; try { rc.setPointerCapture(e.pointerId); } catch { /* ignore */ } };
   const pmove = (e: PointerEvent) => { if (!orbDrag) return; tYaw -= (e.clientX - ox) * 0.006; tPitch = Math.max(-0.3, Math.min(1.1, tPitch + (e.clientY - oy) * 0.005)); ox = e.clientX; oy = e.clientY; };
@@ -181,7 +187,7 @@ export function startRace(o: RaceOptions) {
   let shMap = Math.min(SHADOW_MAP, o.renderer.capabilities.maxTextureSize); view.key.shadow.mapSize.set(shMap, shMap); // steps down (2048, then 1024) on a machine that is struggling
   const setShadowMap = (n: number) => { if (n >= shMap) return; shMap = n; view.key.shadow.mapSize.set(n, n); view.key.shadow.map?.dispose(); view.key.shadow.map = null; };
   // the first frames also draw the scene looking every way, so nothing (textures, buffers) is uploaded for the first time when the camera is turned round
-  const warmCam = camera.clone(); let warmN = 12;
+  const warmCam = camera.clone(); let warmN = 18;
   function placeCar(i: number, a: number, dt: number, paused: boolean, isPlayer: boolean) {
     const c = race.cars[i], m = models[i], p = prev[i];
     const x = p.x + (c.x - p.x) * a, y = p.y + (c.y - p.y) * a, z = p.z + (c.z - p.z) * a, h = p.h + wrapAngle(c.heading - p.h) * a, ground = groundHeight(TRACK, c.s, c.lat);
@@ -204,10 +210,17 @@ export function startRace(o: RaceOptions) {
     pause(v: boolean) { audio?.pause(v); },
     cycleView() { mode = mode === 'race' ? 'follow' : 'race'; viewBtn(); },
     toggleFps() { showFps = !showFps; viewBtn(); },
+    /** True once the player has taken the flag but the race is not yet over (Pause then Leave should finish the race, not abandon it). */
+    playerHome() { return phase === 'asked' || phase === 'waiting'; },
+    /** Run the rest of the race and show the final results. */
+    closeOut,
     toggleBlur() { blurOn = !blurOn; if (!blurOn) blurS = 0; viewBtn(); },
     /** Draw the race (with the speed blur when it is on). */
     render() { if (settling) return;
-      if (warmN > 0) { if (warmN % 2 === 0) { warmCam.copy(camera); warmCam.rotateY(((12 - warmN) / 2 + 1) * Math.PI / 3); warmCam.updateMatrixWorld(true); o.renderer.render(view.scene, warmCam); } warmN--; } const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 ? 0 : blurAmt), blurX, blurY); }, // forceBlur: test hook
+      if (warmN > 0) { // looks every way once, drawn into a few pixels with the shadow map left alone, so it costs almost nothing
+        if (warmN % 3 === 0) { const r = o.renderer, vp = r.getViewport(new THREE.Vector4()), sh = r.shadowMap.autoUpdate; warmCam.copy(camera); warmCam.rotateY(((18 - warmN) / 3 + 1) * Math.PI / 3); warmCam.updateMatrixWorld(true); r.shadowMap.autoUpdate = false; r.setViewport(0, 0, 8, 5); r.render(view.scene, warmCam); r.setViewport(vp); r.shadowMap.autoUpdate = sh; }
+        warmN--; }
+      const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 ? 0 : blurAmt), blurX, blurY); }, // forceBlur: test hook
     mute() { if (audio) $('mute').textContent = audio.toggleMute() ? 'Sound off' : 'Sound on'; },
     frame(dt: number, paused: boolean) {
       paused0 = paused;
@@ -215,7 +228,7 @@ export function startRace(o: RaceOptions) {
       if (fpsAcc > 0.5) { if (showFps) $('fpsline').textContent = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms  ·  ${N} cars  ·  tier ${quality.step}/${quality.near} m  ·  built in ${buildMs} ms  ·  rival edge ${(o.edge ?? 0).toFixed(2)}`; const fps = fpsN / fpsAcc;
         warm++;
         if (warm > 8) quality.slow = fps < 30 ? quality.slow + 1 : Math.max(0, quality.slow - 1);
-        if (warm > 8 && quality.slow >= 3) { quality.slow = 0; quality.step++; setShadowMap(quality.step >= 2 ? 1024 : 2048); if (quality.step > 2) quality.near = Math.max(35, quality.near - 12); o.onQuality?.(); }
+        if (warm > 8 && quality.slow >= 3) { quality.slow = 0; quality.step++; if (quality.step >= 2) setShadowMap(1024); if (quality.step > 2) quality.near = Math.max(35, quality.near - 12); o.onQuality?.(); }
         fpsAcc = fpsN = 0; }
       const w = $('racecanvas'); camera.aspect = w.clientWidth / Math.max(1, w.clientHeight);
       if (!paused) {
@@ -242,11 +255,11 @@ export function startRace(o: RaceOptions) {
         const cx = chase.x - Math.sin(camYaw) * back, cz = chase.z - Math.cos(camYaw) * back, cy = Math.max(ground + (mode === 'race' ? 4 : 1.8), camY + height);
         let px = cx + jig(), py = cy + jig(), pz = cz + jig(), lx = cx + Math.sin(camYaw) * reach, ly = cy - Math.tan(pitch) * reach, lz = cz + Math.cos(camYaw) * reach;
         { const k = 1 - Math.exp(-(orbDrag ? 24 : 6) * dt); orbYaw += (tYaw - orbYaw) * k; orbPitch += (tPitch - orbPitch) * k; } // ease toward the mouse, or back to the chosen camera on release
-        const orb = Math.abs(orbYaw) + Math.abs(orbPitch);
+        const yawNow = orbYaw + (lookBack ? Math.PI : 0), orb = Math.abs(yawNow) + Math.abs(orbPitch);
         if (orb > 0.0005) { // the whole camera rig swings about the car (camera and what it looks at together), so passing through the default view has no step in height or aim
           const fx = x, fy = y + 1.2, fz = z, dx = px - fx, dy = py - fy, dz = pz - fz, r = Math.hypot(dx, dy, dz);
-          const el0 = Math.asin(Math.max(-1, Math.min(1, dy / r))), el = Math.max(0.05, Math.min(1.45, el0 + orbPitch)), c = Math.cos(orbYaw), sn = Math.sin(orbYaw);
-          const az = Math.atan2(dx, dz) + orbYaw;
+          const el0 = Math.asin(Math.max(-1, Math.min(1, dy / r))), el = Math.max(0.05, Math.min(1.45, el0 + orbPitch)), c = Math.cos(yawNow), sn = Math.sin(yawNow);
+          const az = Math.atan2(dx, dz) + yawNow;
           const turn = (ax: number, az0: number) => [ax * c + az0 * sn, az0 * c - ax * sn] as const; // rotate a horizontal offset about the car's vertical axis
           const [lx2, lz2] = turn(lx - fx, lz - fz);
           px = fx + r * Math.cos(el) * Math.sin(az); py = Math.max(ground + 1, fy + r * Math.sin(el)); pz = fz + r * Math.cos(el) * Math.cos(az);
@@ -314,6 +327,6 @@ export function startRace(o: RaceOptions) {
         drawMap();
       }
     },
-    dispose() { gone = true; blur.dispose(); $('finish-continue').removeEventListener('click', onContinue); $('finish-leave').removeEventListener('click', closeOut); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); audio?.close(); },
+    dispose() { gone = true; window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', bu); blur.dispose(); farBake.dispose(); $('finish-continue').removeEventListener('click', onContinue); $('finish-leave').removeEventListener('click', closeOut); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); audio?.close(); },
   };
 }
