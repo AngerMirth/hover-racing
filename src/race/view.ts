@@ -16,7 +16,7 @@ const HAZE = '#f3c48c';
 /** Where the sun is, as a direction from the world (the key light and the painted sun in the sky both use it, so shadows point away from it). */
 export type Identity = 'prestige' | 'urban' | 'remote';
 /** The key light's shadow box (metres across = 2 x SHADOW_HALF) follows the player; shadows fade out toward its edge. */
-export const SHADOW_HALF = 56, SHADOW_MAP = 2048, SHADOW_DIST = 130;
+export const SHADOW_HALF = 56, SHADOW_MAP = 2048, SHADOW_DIST = 300;
 export const SUN = new THREE.Vector3(24, 17, -11).normalize();
 
 /** A strip following the track. at(s, i) returns [lateral, height] for across-step i. */
@@ -89,7 +89,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   dome.renderOrder = -10; dome.frustumCulled = false; scene.add(dome);
 
   const key = new THREE.DirectionalLight('#ffd49a', LIGHT.keyPower); key.castShadow = true; key.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
-  Object.assign(key.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, far: 320 }); key.shadow.normalBias = 0.03; key.shadow.intensity = 0.82;
+  Object.assign(key.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, far: 640 }); key.shadow.normalBias = 0.03; key.shadow.intensity = 0.82;
   scene.add(key, key.target, new THREE.HemisphereLight('#9fcfff', '#e3a56c', 1.15));
 
   // the land: broad hand-painted patches of two or three greens and ochres, repeated across the whole ground
@@ -270,9 +270,12 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     (round ? bushes : canopies).push({ x, y: ly + (round ? 3.6 : 4.2) * k, z, sx: k, sy: k * (round ? 1.15 : 1), sz: k, ry, c: palette[(r() * palette.length) | 0] });
   }
   if (trees.length) {
-    scatter(new THREE.CylinderGeometry(0.22, 0.34, 2, 6), tn('#7a4f3a'), trees, true);
-    scatter(new THREE.ConeGeometry(2.1, 5.4, 7), tn('#ffffff'), canopies, true);
-    scatter(new THREE.IcosahedronGeometry(2.4, 0), tn('#ffffff'), bushes, true);
+    // the same palette colour per tree on both tiers of a fir; shaded dark under the canopy and lighter toward the tips, and every tree casts a shadow
+    const fir = tn('#ffffff', { scenery: { base: -2.7, h: 5, lo: 0.58, hi: 1.12 } }), fir2 = tn('#ffffff', { scenery: { base: -2, h: 3.6, lo: 0.78, hi: 1.14 } });
+    scatter(new THREE.CylinderGeometry(0.22, 0.34, 2, 6), tn('#7a4f3a', { scenery: { base: -1, h: 2, lo: 0.7 } }), trees, true, true);
+    scatter(new THREE.ConeGeometry(2.1, 5.4, 7), fir, canopies, true, true);
+    scatter(new THREE.ConeGeometry(1.45, 4, 7), fir2, canopies.map((c) => ({ ...c, y: c.y + 2.5 * (c.sy ?? 1), sx: (c.sx ?? 1) * 0.92, sz: (c.sz ?? 1) * 0.92 })), true, true);
+    scatter(new THREE.IcosahedronGeometry(2.4, 0), tn('#ffffff', { scenery: { base: -2.4, h: 4.6, lo: 0.62, hi: 1.1 } }), bushes, true, true);
   }
 
   // the city beyond: pastel towers in warm haze. Inked only where the ink would not look black through the fog.
@@ -302,10 +305,10 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const box = (w: number, h: number, d: number, y: number) => new THREE.BoxGeometry(w, h, d).translate(0, y, 0);
   const taper = new THREE.CylinderGeometry(0.28, 0.5, 1, 4).rotateY(Math.PI / 4), drum = new THREE.CylinderGeometry(0.5, 0.5, 1, 14), crown = new THREE.CylinderGeometry(0.6, 0.6, 0.05, 14).translate(0, 0.46, 0);
   const shapes = [new THREE.BoxGeometry(1, 1, 1), outlineMerge([box(1, 0.62, 1, -0.19), box(0.64, 0.38, 0.64, 0.31)]), outlineMerge([drum, crown]), outlineMerge([taper, box(0.04, 0.3, 0.04, 0.65)])];
-  const towerMat = tn('#ffffff', { map: windows });
+  const towerMat = tn('#ffffff', { map: windows, scenery: { base: -0.5, h: 10, lo: 0.58 } });
   const away = (p: Spot) => { const q = project(t, p.x, p.z).sample; return Math.hypot(p.x - q.x, p.z - q.z); };
   const nearSet = new Set(towers.filter((p) => away(p) < 170));
-  shapes.forEach((g, v) => { const mine = towers.filter((p) => p.v === v); scatter(g, towerMat, mine.filter((p) => nearSet.has(p)), true); scatter(g, towerMat, mine.filter((p) => !nearSet.has(p))); });
+  shapes.forEach((g, v) => { const mine = towers.filter((p) => p.v === v); scatter(g, towerMat, mine.filter((p) => nearSet.has(p)), true, true); scatter(g, towerMat, mine.filter((p) => !nearSet.has(p)), false, true); });
   if (identity === 'urban') {
     // rooftop billboards carrying the sponsors, sized to read from the pulled-back camera
     const ids = ['aurelia', 'ferro', 'skyline', 'prism', 'cyclone', 'lance', 'hover'], flat = towers.filter((p) => p.v < 2 && (p.sy ?? 0) > 26 && nearSet.has(p)).slice(0, 56), slab = new THREE.BoxGeometry(26.6, 9, 0.5).translate(0, 0, -0.32), bar = new THREE.BoxGeometry(22, 3, 0.5);
@@ -337,7 +340,8 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
       const hh = 40 + r() * 70; mesas.push({ x, y: landY(x, z) + hh / 2 - 3, z, sx: 60 + r() * 90, sy: hh, sz: 50 + r() * 80, ry: r() * 6, c: rc[(r() * rc.length) | 0] });
     }
     const rg = new THREE.IcosahedronGeometry(1, 0);
-    scatter(rg, tn('#ffffff'), rocks.filter((q) => !q.far), true); scatter(rg, tn('#ffffff'), rocks.filter((q) => q.far)); scatter(new THREE.CylinderGeometry(0.8, 1, 1, 7), tn('#ffffff'), mesas);
+    const rockMat = tn('#ffffff', { scenery: { base: -1, h: 3, lo: 0.66 } }), mesaMat = tn('#ffffff', { scenery: { base: -0.5, h: 30, lo: 0.6 } });
+    scatter(rg, rockMat, rocks.filter((q) => !q.far), true, true); scatter(rg, rockMat, rocks.filter((q) => q.far), false, true); scatter(new THREE.CylinderGeometry(0.8, 1, 1, 7), mesaMat, mesas, false, true);
     const white = tn('#dfe7f2'), blades: THREE.Group[] = [];
     for (let tries = 0; blades.length < 9 && tries < 3000; tries++) {
       const x = x0 - 300 + r() * (x1 - x0 + 600), z = z0 - 300 + r() * (z1 - z0 + 600), d = Math.hypot(x - project(t, x, z).sample.x, z - project(t, x, z).sample.z); if (d < 120 || d > 460) continue;
@@ -354,6 +358,10 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(p, 3));
   const sparks = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#ff8a2a', size: 0.3, transparent: true, depthWrite: false, toneMapped: false }));
   sparks.frustumCulled = false; scene.add(sparks);
+  // anime style: sparks become inked four-point glints
+  const glint = canvas(64, 64, (c) => { c.beginPath(); for (let i = 0; i < 8; i++) { const a = (i * Math.PI) / 4 - Math.PI / 2, r = i % 2 ? 9 : 29; c.lineTo(32 + Math.cos(a) * r, 32 + Math.sin(a) * r); } c.closePath(); c.fillStyle = '#fff3b0'; c.fill(); c.lineWidth = 4; c.strokeStyle = INK; c.lineJoin = 'round'; c.stroke(); });
+  const sparkMat = sparks.material as THREE.PointsMaterial, glintMat = new THREE.PointsMaterial({ map: glint, size: 0.85, transparent: true, alphaTest: 0.4, depthWrite: false, toneMapped: false });
+  let anime = false;
   let next = 0;
   // wind: long, faint streaks that flow past the car along its direction of travel, starting beside and above it (never far ahead)
   const SN = 56, sp = new Float32Array(SN * 6), sc = new Float32Array(SN * 8), sx = Array.from({ length: SN }, () => ({ lat: 0, h: 0, ahead: -99, len: 1 }));
@@ -364,9 +372,9 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   // dust and smoke: flat soft discs that swell and fade. A tiny shader gives each puff its own size, colour and fade without sorting.
   const DN = 280, dp = new Float32Array(DN * 3).fill(-99), dcol = new Float32Array(DN * 3), dpf = new Float32Array(DN * 2), dv = Array.from({ length: DN }, () => ({ x: 0, y: 0, z: 0, age: 0, life: 0, size: 1, grow: 1 }));
   const dgeo = new THREE.BufferGeometry(); dgeo.setAttribute('position', new THREE.BufferAttribute(dp, 3)); dgeo.setAttribute('aColor', new THREE.BufferAttribute(dcol, 3)); dgeo.setAttribute('aPuff', new THREE.BufferAttribute(dpf, 2));
-  const dustMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uScale: { value: 620 } },
-    vertexShader: 'attribute vec3 aColor; attribute vec2 aPuff; varying vec3 vC; varying float vA; uniform float uScale; void main(){ vC = aColor; vA = aPuff.x; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = aPuff.y * uScale / max(1.0, -mv.z); gl_Position = projectionMatrix * mv; }',
-    fragmentShader: 'varying vec3 vC; varying float vA; void main(){ float r = length(gl_PointCoord - 0.5); if (r > 0.5) discard; gl_FragColor = vec4(vC, vA * 0.7 * smoothstep(0.5, 0.4, r)); }' });
+  const dustMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uScale: { value: 620 }, uAnime: { value: 0 } },
+    vertexShader: 'attribute vec3 aColor; attribute vec2 aPuff; varying vec3 vC; varying float vA; uniform float uScale; uniform float uAnime; void main(){ vC = aColor; vA = aPuff.x; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = aPuff.y * uScale / max(1.0, -mv.z) * mix(1.0, smoothstep(0.1, 0.5, aPuff.x), uAnime); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'varying vec3 vC; varying float vA; uniform float uAnime; void main(){ vec2 q = gl_PointCoord - 0.5; float r = length(q); if (r > 0.5) discard; if (uAnime > 0.5) { if (vA < 0.1) discard; vec3 col = mix(vC * 0.8, mix(vC, vec3(1.0), 0.5), step(length(q - vec2(-0.1, 0.1)), 0.32)); gl_FragColor = vec4(mix(col, vec3(0.078, 0.071, 0.122), step(0.42, r)), 1.0); return; } gl_FragColor = vec4(vC, vA * 0.7 * smoothstep(0.5, 0.4, r)); }' });
   const dust = new THREE.Points(dgeo, dustMat); dust.frustumCulled = false; scene.add(dust);
   const tones = ['#b89a72', '#e8d6b4', '#bdb6c9'].map((c) => new THREE.Color(c));
   let dnext = 0;
@@ -383,7 +391,10 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     /** Everything alive in the world, as a pure function of the race clock: light drift, flags, crowds, screens, traffic. */
     update(time: number, info?: BoardInfo) { key.intensity = LIGHT.keyPower * sun(time) / 0.95; venue.update(time, info); for (const f of extras) f(time); },
     /** Call each frame with the car's position and velocity; amount is 0..1. */
+    /** Switch the anime look for impacts (glint sparks, cartoon puffs); the wind lines are replaced by the screen overlay. */
+    setAnime(on: boolean) { anime = on; sparks.material = on ? glintMat : sparkMat; dustMat.uniforms.uAnime.value = on ? 1 : 0; },
     streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false) {
+      if (anime) { streaks.visible = false; return; }
       streakMat.opacity = amount * 0.5; streaks.visible = amount > 0.01; if (!streaks.visible) return;
       const sp2 = Math.hypot(vx, vz) || 1, k = 1 - Math.exp(-9 * dt);
       wdx += (vx / sp2 - wdx) * k; wdz += (vz / sp2 - wdz) * k; const wl = Math.hypot(wdx, wdz) || 1, dx = wdx / wl, dz = wdz / wl;
@@ -414,7 +425,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
       for (let k = 0; k < CN; k++) { const c = cv[k]; if (c.life <= 0) continue; c.life -= dt; c.y -= 22 * dt; cp[k * 3] += c.x * dt; cp[k * 3 + 2] += c.z * dt; let y = cp[k * 3 + 1] + c.y * dt; if (y < 0.08) { y = 0.08; c.y = Math.abs(c.y) * 0.35; c.x *= 0.6; c.z *= 0.6; } cp[k * 3 + 1] = c.life > 0 ? y : -99; }
       cg.attributes.position.needsUpdate = true;
       for (let k = 0; k < MAX; k++) { const s = v[k]; if (s.life <= 0) continue; s.life -= dt; s.y -= 20 * dt; p[k * 3] += s.x * dt; p[k * 3 + 1] = s.life > 0 ? Math.max(0.05, p[k * 3 + 1] + s.y * dt) : -99; p[k * 3 + 2] += s.z * dt; } sg.attributes.position.needsUpdate = true; },
-    dispose() { scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { if (m === outlineMaterial) continue; (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); },
+    dispose() { glintMat.map?.dispose(); glintMat.dispose(); scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { if (m === outlineMaterial) continue; (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); },
   };
 }
 

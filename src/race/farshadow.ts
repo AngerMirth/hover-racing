@@ -12,7 +12,7 @@ const SIZE = 4096;
 export function bakeFarShadow(renderer: THREE.WebGLRenderer, scene: THREE.Scene, track: Track, sun: THREE.Vector3) {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (const q of track.samples) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); z0 = Math.min(z0, q.z); z1 = Math.max(z1, q.z); }
-  const m = 260, lo = new THREE.Vector3(x0 - m, -25, z0 - m), hi = new THREE.Vector3(x1 + m, 75, z1 + m), mid = lo.clone().add(hi).multiplyScalar(0.5), R = lo.distanceTo(hi) / 2 + 10;
+  const m = 260, lo = new THREE.Vector3(x0 - m, -25, z0 - m), hi = new THREE.Vector3(x1 + m, 170, z1 + m), mid = lo.clone().add(hi).multiplyScalar(0.5), R = lo.distanceTo(hi) / 2 + 10;
   const L = sun.clone().normalize(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
   cam.position.copy(mid).addScaledVector(L, R); cam.lookAt(mid); cam.updateMatrixWorld(true);
   let l = Infinity, r = -Infinity, b = Infinity, t = -Infinity, nz = -Infinity, fz = Infinity;

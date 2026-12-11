@@ -11,6 +11,7 @@ import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarStat
 import { createAi } from '../race/ai.ts';
 import { bakeFarShadow } from '../race/farshadow.ts';
 import { createSpeedBlur } from '../art/speedblur.ts';
+import { createAnimeFx } from '../art/anime.ts';
 import { SUN, SHADOW_DIST, SHADOW_HALF, SHADOW_MAP, buildTrackScene } from '../race/view.ts';
 import { createAudio } from './audio.ts';
 
@@ -21,6 +22,8 @@ const quality = { near: 60, step: 0, slow: 0 }, inkRange = () => (quality.step =
 /** Render resolution: supersampled while the machine is coping (clean ink lines), native-or-1.5 once the quality tier has stepped down. */
 /** Speed blur on or off (kept for the session). */
 let blurOn = true;
+/** Anime effects (radial speed lines, comic impacts) on or off (kept for the session). */
+let animeOn = false;
 export const renderScale = () => (quality.step === 0 ? Math.min(2, Math.max(devicePixelRatio, 1.5)) : Math.min(devicePixelRatio, 1.5));
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
@@ -88,7 +91,7 @@ export function startRace(o: RaceOptions) {
     document.querySelectorAll<HTMLElement>('#approaches button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.a === approach)));
   }
   controls(); $('results').hidden = true; $('finishbox').hidden = true; $('finishing').hidden = true; $('mute').textContent = 'Sound on';
-  const viewBtn = () => { $('view').textContent = CAMS[mode].label; $('fps').setAttribute('aria-pressed', String(showFps)); $('blur').setAttribute('aria-pressed', String(blurOn)); $('fpsline').hidden = !showFps; };
+  const viewBtn = () => { $('view').textContent = CAMS[mode].label; $('fps').setAttribute('aria-pressed', String(showFps)); $('blur').setAttribute('aria-pressed', String(blurOn)); $('anime').setAttribute('aria-pressed', String(animeOn)); $('fpsline').hidden = !showFps; };
   viewBtn();
   const wheel = (e: WheelEvent) => { e.preventDefault(); zoom = Math.max(0.7, Math.min(1.6, zoom * Math.exp(e.deltaY * 0.001))); };
   $('racecanvas').addEventListener('wheel', wheel, { passive: false });
@@ -132,10 +135,11 @@ export function startRace(o: RaceOptions) {
         const cs = e.cars.map((id) => byId.get(id)!), mx = cs.reduce((a, c) => a + c.x, 0) / cs.length, mz = cs.reduce((a, c) => a + c.z, 0) / cs.length, my = cs.reduce((a, c) => a + c.y, 0) / cs.length;
         const near = Math.hypot(mx - car.x, mz - car.z) < 45;
         if (mine || near) view.burst(mx, my + 0.2, mz, cs[0].vx * 0.4, cs[0].vz * 0.4, mine ? Math.min(40, 10 + power * 3) : 12);
+        if ((mine || near) && power >= 3) animeHit(mx, my + 0.6, mz, Math.min(1, power / 10) * (mine ? 1 : 0.8));
         if (mine) shake = Math.max(shake, Math.min(0.5, power * 0.03));
         if (mine || near) audio?.impact(e.kind === 'contact' ? 'car' : 'wall', power, mine ? 1 : 0.3 * (1 - Math.hypot(mx - car.x, mz - car.z) / 45));
       }
-      if (e.kind === 'bottomed' && mine) { view.burst(car.x, car.ground + 0.1, car.z, car.vx * 0.5, car.vz * 0.5, 36); shake = Math.min(0.5, power * 0.035); audio?.impact('land', power); say('BOTTOMED OUT'); }
+      if (e.kind === 'bottomed' && mine) { view.burst(car.x, car.ground + 0.1, car.z, car.vx * 0.5, car.vz * 0.5, 36); shake = Math.min(0.5, power * 0.035); animeHit(car.x, car.ground + 0.5, car.z, Math.min(1, power / 12)); audio?.impact('land', power); say('BOTTOMED OUT'); }
       if (e.kind === 'spin' && mine) { say('CONTROL LOST  ·  CATCHING IT'); audio?.spin(); shake = Math.max(shake, 0.15); }
       if (e.kind === 'ride' && mine) { const rank = { low: 0, medium: 1, high: 2 } as const, now = rank[e.detail as keyof typeof rank]; audio?.servo(now > heardRide); heardRide = now; }
       if (e.kind === 'dive' && e.cars[1] === car.id) say(`${(names.get(e.cars[0]) ?? '').split(' ').pop()?.toUpperCase()} DIVES`, 1.2);
@@ -184,6 +188,9 @@ export function startRace(o: RaceOptions) {
 
   const FX_FULL = 95, FX_END = 230;
   const blur = createSpeedBlur(o.renderer); let paused0 = false, blurS = 0, blurAcc = 0, blurPrev = 0, blurAmt = 0, blurX = 0.5, blurY = 0.4;
+  const anime = createAnimeFx(o.renderer), hv = new THREE.Vector3(); let animeAmt = 0; view.setAnime(animeOn);
+  /** A comic-style impact starburst where something hit (only while the anime effects are on). size 0..1. */
+  const animeHit = (wx: number, wy: number, wz: number, size: number) => { if (!animeOn || quality.step >= 3) return; hv.set(wx, wy, wz).project(camera); if (hv.z > 1 || Math.abs(hv.x) > 1.15 || Math.abs(hv.y) > 1.15) return; anime.hit(hv.x * 0.5 + 0.5, hv.y * 0.5 + 0.5, size * Math.min(1, Math.max(0.3, 22 / Math.hypot(wx - camera.position.x, wy - camera.position.y, wz - camera.position.z)))); };
   let shMap = Math.min(SHADOW_MAP, o.renderer.capabilities.maxTextureSize); view.key.shadow.mapSize.set(shMap, shMap); // steps down (2048, then 1024) on a machine that is struggling
   const setShadowMap = (n: number) => { if (n >= shMap) return; shMap = n; view.key.shadow.mapSize.set(n, n); view.key.shadow.map?.dispose(); view.key.shadow.map = null; };
   // the first frames also draw the scene looking every way, so nothing (textures, buffers) is uploaded for the first time when the camera is turned round
@@ -215,15 +222,16 @@ export function startRace(o: RaceOptions) {
     /** Run the rest of the race and show the final results. */
     closeOut,
     toggleBlur() { blurOn = !blurOn; if (!blurOn) blurS = 0; viewBtn(); },
+    toggleAnime() { animeOn = !animeOn; view.setAnime(animeOn); viewBtn(); },
     /** Draw the race (with the speed blur when it is on). */
     render() { if (settling) return;
       if (warmN > 0) { // looks every way once, drawn into a few pixels with the shadow map left alone, so it costs almost nothing
         if (warmN % 3 === 0) { const r = o.renderer, vp = r.getViewport(new THREE.Vector4()), sh = r.shadowMap.autoUpdate; warmCam.copy(camera); warmCam.rotateY(((18 - warmN) / 3 + 1) * Math.PI / 3); warmCam.updateMatrixWorld(true); r.shadowMap.autoUpdate = false; r.setViewport(0, 0, 8, 5); r.render(view.scene, warmCam); r.setViewport(vp); r.shadowMap.autoUpdate = sh; }
         warmN--; }
-      const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 ? 0 : blurAmt), blurX, blurY); }, // forceBlur: test hook
+      const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 || animeOn ? 0 : blurAmt), blurX, blurY); if (animeOn && quality.step < 3) { const hk = (window as unknown as { __hover?: { forceAnime?: number; forceHit?: number[] | null } }).__hover; if (hk?.forceHit) { anime.hit(hk.forceHit[0], hk.forceHit[1], hk.forceHit[2], hk.forceHit[3] ?? 0); hk.forceHit = null; } anime.render(hk?.forceAnime ?? (paused0 ? 0 : animeAmt), blurX, blurY); } }, // forceAnime / forceHit: test hooks // forceBlur: test hook
     mute() { if (audio) $('mute').textContent = audio.toggleMute() ? 'Sound off' : 'Sound on'; },
     frame(dt: number, paused: boolean) {
-      paused0 = paused;
+      paused0 = paused; if (!paused) anime.update(dt);
       fpsAcc += dt; fpsN++;
       if (fpsAcc > 0.5) { if (showFps) $('fpsline').textContent = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms  ·  ${N} cars  ·  tier ${quality.step}/${quality.near} m  ·  built in ${buildMs} ms  ·  rival edge ${(o.edge ?? 0).toFixed(2)}`; const fps = fpsN / fpsAcc;
         warm++;
@@ -273,7 +281,8 @@ export function startRace(o: RaceOptions) {
           const want = Math.min(1, Math.max(0, (speed - 22) / 65) * 0.7 + Math.min(1, blurAcc / 14) * 0.4 * Math.min(1, speed / 10));
           blurS += (want - blurS) * (1 - Math.exp(-5 * Math.min(dt, 0.05)));
           blurAmt = blurOn && quality.step < 2 ? blurS * 0.055 : 0;
-          if (blurAmt > 0.004) { camera.updateMatrixWorld(); const v = new THREE.Vector3(x, y + 0.6, z).project(camera); blurX = v.x * 0.5 + 0.5; blurY = v.y * 0.5 + 0.5; }
+          animeAmt = animeOn ? Math.min(1, Math.max(0, (blurS - 0.15) / 0.8)) : 0;
+          if (blurAmt > 0.004 || animeAmt > 0.02) { camera.updateMatrixWorld(); const v = new THREE.Vector3(x, y + 0.6, z).project(camera); blurX = v.x * 0.5 + 0.5; blurY = v.y * 0.5 + 0.5; }
         }
         camera.fov = fov; camera.updateProjectionMatrix();
         // gantry beams would hang between the camera and the car, so they step aside as it passes
@@ -327,6 +336,6 @@ export function startRace(o: RaceOptions) {
         drawMap();
       }
     },
-    dispose() { gone = true; window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', bu); blur.dispose(); farBake.dispose(); $('finish-continue').removeEventListener('click', onContinue); $('finish-leave').removeEventListener('click', closeOut); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); audio?.close(); },
+    dispose() { gone = true; window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', bu); blur.dispose(); anime.dispose(); farBake.dispose(); $('finish-continue').removeEventListener('click', onContinue); $('finish-leave').removeEventListener('click', closeOut); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); audio?.close(); },
   };
 }

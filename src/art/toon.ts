@@ -59,6 +59,9 @@ export interface ToonOptions extends THREE.MeshToonMaterialParameters {
   /** highlight size: higher = smaller */
   size?: number;
   rim?: number;
+  /** Scenery form-shading (buildings, trees, rocks): a cool darker shade side, a lighter roof, darkening toward the ground (or the underside of a canopy) and a small
+   *  tone difference between copies. `base` is the geometry's lowest local y; `h` is the height in metres over which the ground darkening eases off. */
+  scenery?: { base: number; h: number; lo: number; hi?: number };
 }
 
 /**
@@ -77,19 +80,38 @@ export function attachFade(root: THREE.Object3D, state: FadeState) {
     m.onAfterRender = () => { fadeUniforms.uFade.value = 1; };
   });
 }
-export function toon({ spec = 0.3, size = 0.955, rim = 0.22, ...p }: ToonOptions = {}) {
+export function toon({ spec = 0.3, size = 0.955, rim = 0.22, scenery, ...p }: ToonOptions = {}) {
   const m = new THREE.MeshToonMaterial({ gradientMap: gradient(), ...p });
-  m.customProgramCacheKey = () => 'toon-v3'; m.defines = { ...m.defines, FAR_SHADOW: '' };
+  m.customProgramCacheKey = () => (scenery ? 'toon-v3-scn' : 'toon-v3'); m.defines = { ...m.defines, FAR_SHADOW: '', ...(scenery ? { SCENERY: '' } : {}) };
   m.onBeforeCompile = (s) => {
     for (const k of Object.keys(farShadow)) s.uniforms[k] = farShadow[k as keyof typeof farShadow];
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\n#if defined( FAR_SHADOW ) && defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0\nuniform mat4 uFarMat; varying vec4 vFarShadowCoord;\n#endif')
+      .replace('#include <common>', '#include <common>\n#if defined( FAR_SHADOW ) && defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0\nuniform mat4 uFarMat; varying vec4 vFarShadowCoord;\n#endif\n#ifdef SCENERY\nuniform float uBaseY; varying float vHt; varying float vSeed;\n#endif')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef SCENERY
+      { float sy = length(modelMatrix[1].xyz); vec2 at = modelMatrix[3].xz;
+        #ifdef USE_INSTANCING
+        sy *= length(instanceMatrix[1].xyz); at += instanceMatrix[3].xz;
+        #endif
+        vHt = (position.y - uBaseY) * sy; vSeed = fract(sin(dot(at, vec2(12.9898, 78.233))) * 43758.5453); }
+      #endif`)
       .replace('#include <shadowmap_vertex>', '#include <shadowmap_vertex>\n#if defined( FAR_SHADOW ) && defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0\nvFarShadowCoord = uFarMat * shadowWorldPosition;\n#endif');
+    if (scenery) { s.uniforms.uBaseY = { value: scenery.base }; s.uniforms.uAoH = { value: scenery.h }; s.uniforms.uAoLo = { value: scenery.lo }; s.uniforms.uAoHi = { value: scenery.hi ?? 1 }; }
     s.uniforms.uSpec = { value: spec }; s.uniforms.uSize = { value: size }; s.uniforms.uRim = { value: rim }; s.uniforms.uFade = fadeUniforms.uFade; s.uniforms.uFadeDir = fadeUniforms.uFadeDir;
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uSpec; uniform float uSize; uniform float uRim; uniform float uFade; uniform float uFadeDir;')
+      .replace('#include <common>', '#include <common>\nuniform float uSpec; uniform float uSize; uniform float uRim; uniform float uFade; uniform float uFadeDir;\n#ifdef SCENERY\nuniform float uAoH; uniform float uAoLo; uniform float uAoHi; varying float vHt; varying float vSeed;\n#endif')
       .replace('#include <opaque_fragment>', `{
         ${FADE_GLSL}
+        #ifdef SCENERY
+        {
+          #if NUM_DIR_LIGHTS > 0
+          float away = smoothstep(0.08, -0.25, dot(normal, directionalLights[0].direction));
+          outgoingLight *= mix(vec3(1.04, 1.0, 0.94), vec3(0.58, 0.65, 0.86), away);
+          #endif
+          outgoingLight *= 1.0 + 0.09 * max(0.0, dot(normal, normalize(mat3(viewMatrix) * vec3(0.0, 1.0, 0.0))));
+          outgoingLight *= mix(uAoLo, uAoHi, smoothstep(0.0, uAoH, vHt)) * (0.93 + 0.14 * vSeed);
+        }
+        #endif
         vec3 vd = normalize(vViewPosition);
         outgoingLight += vec3(0.62, 0.86, 1.0) * step(0.74, 1.0 - saturate(dot(normal, vd))) * uRim;
         #if NUM_DIR_LIGHTS > 0
