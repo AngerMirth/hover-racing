@@ -1,0 +1,246 @@
+import * as THREE from 'three';
+import { bake, toon } from './toon.ts';
+import { canvas, rng } from './kit.ts';
+import { INK, PALETTE } from './tokens.ts';
+import { createMechanic, type ArmGoal } from './figure.ts';
+import { GESTURES, blink, flyby, glance, hash, idleGesture, gesturePose, lampSway, sun, type Gesture } from './life.ts';
+import type { Mood } from './mechanic.ts';
+
+/**
+ * The workshop as a living 3D diorama (visual direction: claude/3d_diorama_direction.md): a fixed, near-isometric camera looking into a cutaway team facility (back and right
+ * walls standing, roof opened to its trusses), built from the same toon materials and inked outlines as the cars. The player only observes; the mechanic walks between
+ * tasks and reacts to what the player does. The room is a presentation layer: what she does comes from the game state handed in (`setContext`) and from the player's actions.
+ * Same public surface as the 2D `workshopArt`, so the app can switch between them.
+ */
+const V = THREE.Vector3, v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const HW = 6.5, HD = 4.6, HT = 5.2;
+/** where the car sits and the angle of the view, so the 'front quarter / side / rear' chips keep their meaning */
+export const DIO = { car: v3(-0.5, 0, 0.5), az: Math.atan2(-0.68, 0.95), elev: 0.56, dist: 25, target: v3(0.1, 1.15, 0.2), fov: 22 };
+
+type Task = 'idle' | 'tablet' | 'inspect' | 'bench' | 'screen' | 'watch' | 'chest';
+export interface Context { /** race weekend garage stage: the mechanic prepares the car */ garage: boolean }
+type Spot = { x: number; z: number; yaw: number };
+
+export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
+  const root = new THREE.Group(), room = new THREE.Group(); root.add(room); scene.add(root);
+  const r = rng(11);
+  // ---------- textures and materials
+  const tile = (draw: (c: CanvasRenderingContext2D, w: number, h: number) => void, size = 512) => { const t = canvas(size, size, draw); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+  const floorTex = tile((c, w, h) => { c.fillStyle = '#6f7684'; c.fillRect(0, 0, w, h); for (let i = 0; i < 900; i++) { c.fillStyle = `rgba(${r() < 0.5 ? '255,255,255' : '20,24,40'},${0.03 + r() * 0.05})`; c.fillRect(r() * w, r() * h, 2 + r() * 6, 2 + r() * 4); } c.strokeStyle = '#3d4352'; c.lineWidth = 5; c.strokeRect(0, 0, w, h); c.strokeStyle = 'rgba(255,255,255,.07)'; c.lineWidth = 3; c.strokeRect(8, 8, w - 16, h - 16); });
+  const wallTex = tile((c, w, h) => { c.fillStyle = '#dbc9a3'; c.fillRect(0, 0, w, h); for (let x = 0; x < w; x += w / 2) { c.fillStyle = 'rgba(120,96,60,.28)'; c.fillRect(x, 0, 4, h); c.fillStyle = 'rgba(255,255,255,.18)'; c.fillRect(x + 4, 0, 3, h); } for (let i = 0; i < 400; i++) { c.fillStyle = `rgba(90,70,40,${0.02 + r() * 0.04})`; c.fillRect(r() * w, r() * h, 3, 2 + r() * 12); } });
+  const M = {
+    floor: toon({ map: floorTex, color: '#ffffff', spec: 0 }), wall: toon({ map: wallTex, color: '#ffffff', spec: 0 }), wain: toon({ color: '#2c6f78', spec: 0.15 }), trim: toon({ color: '#f2a900', spec: 0.4 }),
+    steel: toon({ color: '#59647a', spec: 0.6 }), steelL: toon({ color: '#aab4c4', spec: 0.8 }), dark: toon({ color: '#2a2d38', spec: 0.4 }), wood: toon({ color: '#a8743f', spec: 0.15 }), red: toon({ color: '#c8402f', spec: 0.5 }),
+    plinth: toon({ color: '#3b4152', spec: 0.2 }), teal: toon({ color: '#14c4b8', spec: 0.4 }), cream: toon({ color: '#f1e4c4', spec: 0.2 }), rubber: toon({ color: '#23252e', spec: 0.1 }), blue: toon({ color: '#2f6fe0', spec: 0.4 }),
+    glass: new THREE.MeshToonMaterial({ color: '#9fd6ff', transparent: true, opacity: 0.38 }), plum: toon({ color: '#6a3fa0', spec: 0.3 }),
+  };
+  const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = room, uv = false) => {
+    const g = new THREE.BoxGeometry(w, h, d); if (uv) { const a = g.attributes.uv, sx = Math.max(w, d) / 2, sy = h / 2; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * sx, a.getY(i) * sy); }
+    const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o;
+  };
+  const cylM = (rt: number, rb: number, h: number, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = room, seg = 14) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
+  const animated = new Set<THREE.Object3D>();
+
+  // ---------- floor, plinth, walls
+  floorTex.repeat.set(HW, HD);
+  const fl = box(HW * 2, 0.5, HD * 2, M.floor, 0, -0.25, 0, room, false); { const a = (fl.geometry as THREE.BoxGeometry).attributes.uv; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * HW, a.getY(i) * HD); }
+  box(HW * 2 + 0.3, 0.55, HD * 2 + 0.3, M.plinth, 0, -0.8, 0); box(HW * 2 + 0.34, 0.07, HD * 2 + 0.34, M.trim, 0, -0.5, 0);
+  const DX0 = -4.9, DX1 = -1.7, DH = 3.5; // roller door opening in the back wall
+  const wall = (w: number, h: number, d: number, x: number, y: number, z: number) => box(w, h, d, M.wall, x, y, z, room, true);
+  wall(DX0 + HW, HT, 0.3, (DX0 - HW) / 2, HT / 2, -HD); wall(HW - DX1, HT, 0.3, (HW + DX1) / 2, HT / 2, -HD); wall(DX1 - DX0, HT - DH, 0.3, (DX0 + DX1) / 2, DH + (HT - DH) / 2, -HD);
+  // right wall with a window (z 0.6..3.6, y 1.3..3.4) and the screen bay
+  const WZ0 = 0.6, WZ1 = 3.6, WY0 = 1.3, WY1 = 3.4;
+  wall(0.3, HT, HD - WZ1 + 0.0, HW, HT / 2, (WZ1 + HD) / 2); wall(0.3, HT, WZ0 + HD, HW, HT / 2, (-HD + WZ0) / 2); wall(0.3, WY0, WZ1 - WZ0, HW, WY0 / 2, (WZ0 + WZ1) / 2); wall(0.3, HT - WY1, WZ1 - WZ0, HW, WY1 + (HT - WY1) / 2, (WZ0 + WZ1) / 2);
+  const glass = box(0.06, WY1 - WY0, WZ1 - WZ0, M.glass, HW, (WY0 + WY1) / 2, (WZ0 + WZ1) / 2); glass.castShadow = false;
+  for (const z of [WZ0 + (WZ1 - WZ0) / 3, WZ0 + (WZ1 - WZ0) * 2 / 3]) box(0.12, WY1 - WY0, 0.07, M.steel, HW - 0.02, (WY0 + WY1) / 2, z); box(0.12, 0.07, WZ1 - WZ0, M.steel, HW - 0.02, (WY0 + WY1) / 2, (WZ0 + WZ1) / 2);
+  for (const [y, h] of [[WY0, 0.1], [WY1, 0.1]] as const) box(0.2, h, WZ1 - WZ0 + 0.2, M.steel, HW - 0.04, y, (WZ0 + WZ1) / 2);
+  // wainscot and coping
+  box(0.34, 1.15, HD * 2 - 0.1, M.wain, HW - 0.04, 0.58, 0); box(DX0 + HW - 0.05, 1.15, 0.34, M.wain, (DX0 - HW) / 2, 0.58, -HD + 0.04); box(HW - DX1, 1.15, 0.34, M.wain, (HW + DX1) / 2, 0.58, -HD + 0.04);
+  box(0.4, 0.14, HD * 2 + 0.4, M.trim, HW, HT + 0.07, 0); box(HW * 2 + 0.4, 0.14, 0.4, M.trim, 0, HT + 0.07, -HD);
+  box(0.36, 0.08, HD * 2, M.trim, HW - 0.06, 1.18, 0); box(HW * 2 - 0.2, 0.08, 0.36, M.trim, -0.1, 1.18, -HD + 0.06);
+  // backdrops seen through the door and the window: golden-hour sky and a skyline
+  const skyTex = canvas(512, 256, (c, w, h) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#6bb8ff'); g.addColorStop(0.55, '#ffd9a0'); g.addColorStop(1, '#f3b27a'); c.fillStyle = g; c.fillRect(0, 0, w, h); c.fillStyle = '#fff4d8'; c.beginPath(); c.arc(w * 0.78, h * 0.5, 26, 0, 7); c.fill(); for (let i = 0; i < 4; i++) { c.fillStyle = 'rgba(255,255,255,.8)'; c.beginPath(); c.ellipse(60 + i * 120 + r() * 30, 50 + r() * 60, 40, 11, 0, 0, 7); c.fill(); } c.fillStyle = '#7d6aa8'; let x = 0; while (x < w) { const bw = 18 + r() * 34, bh = 30 + r() * 70; c.fillRect(x, h - bh, bw, bh); x += bw + 2; } c.fillStyle = '#5b4a85'; x = 8; while (x < w) { const bw = 14 + r() * 24, bh = 18 + r() * 40; c.fillRect(x, h - bh, bw, bh); x += bw + 6; } });
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(9, 5.6), new THREE.MeshBasicMaterial({ map: skyTex, toneMapped: false })); back.position.set(-3.3, 2.4, -HD - 2.5); room.add(back);
+  const side = new THREE.Mesh(new THREE.PlaneGeometry(10, 5), new THREE.MeshBasicMaterial({ map: skyTex, toneMapped: false })); side.rotation.y = -Math.PI / 2; side.position.set(HW + 3, 2.4, 2.1); room.add(side);
+  // door frame and the rolling door (slats lowered by an amount that changes each visit)
+  box(0.22, DH + 0.1, 0.4, M.steel, DX0, DH / 2, -HD + 0.05); box(0.22, DH + 0.1, 0.4, M.steel, DX1, DH / 2, -HD + 0.05); box(DX1 - DX0 + 0.4, 0.3, 0.4, M.steel, (DX0 + DX1) / 2, DH + 0.1, -HD + 0.05);
+  const slats = new THREE.Group(); room.add(slats); animated.add(slats);
+  const slatMat = toon({ color: '#9aa7bb', spec: 0.7 }); for (let i = 0; i < 12; i++) box(DX1 - DX0 - 0.1, 0.27, 0.08, slatMat, (DX0 + DX1) / 2, DH - 0.15 - i * 0.29, -HD + 0.08, slats);
+  box(DX1 - DX0 - 0.1, 0.14, 0.2, M.trim, (DX0 + DX1) / 2, 0, -HD + 0.08, slats).position.y = DH - 12 * 0.29 - 0.02;
+  // ---------- roof opened to its trusses, with hanging lamps
+  // only the rafters that stay behind the action: stubs from the back and right walls, and one rail along the back for the lamps
+  for (const x of [-4.4, -0.3, 3.8]) { box(0.28, 0.36, 1.7, M.steel, x, HT - 0.05, -HD + 0.85); box(0.3, 0.06, 1.7, M.trim, x, HT + 0.16, -HD + 0.85); }
+  for (const z of [-2.2, 1.0, 3.6]) box(1.5, 0.2, 0.18, M.steel, HW - 0.75, HT - 0.4, z);
+  box(HW * 2 - 0.2, 0.2, 0.18, M.steel, -0.1, HT - 0.4, -2.9);
+  cylM(0.1, 0.1, HW * 2, M.steelL, 0, HT - 0.7, -HD + 0.35).rotation.z = Math.PI / 2;
+  const lampG: { g: THREE.Group; ph: number }[] = [];
+  for (const [x, z] of [[-3.6, -2.9], [0.2, -2.9], [3.8, -2.9]] as const) {
+    const g = new THREE.Group(); g.position.set(x, HT - 0.25, z); room.add(g); animated.add(g);
+    cylM(0.012, 0.012, 1.0, M.dark, 0, -0.5, 0, g, 5); const shade = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.3, 18, 1, true), toon({ color: '#f2a900', spec: 0.5, side: THREE.DoubleSide })); shade.position.y = -1.1; shade.castShadow = false; g.add(shade);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff2c4', toneMapped: false })); bulb.position.y = -1.14; g.add(bulb); lampG.push({ g, ph: x + z });
+  }
+  // ---------- back wall furniture: pegboard, banner, shelf, workbench
+  const peg = canvas(512, 256, (c, w, h) => { c.fillStyle = '#5a6272'; c.fillRect(0, 0, w, h); c.fillStyle = 'rgba(0,0,0,.25)'; for (let y = 10; y < h; y += 20) for (let x = 10; x < w; x += 20) c.fillRect(x, y, 3, 3); c.fillStyle = '#d6dbe6'; c.strokeStyle = INK; c.lineWidth = 3; for (let i = 0; i < 6; i++) { c.save(); c.translate(40 + i * 80, 60 + (i % 2) * 40); c.fillRect(-6, 0, 12, 110); c.strokeRect(-6, 0, 12, 110); c.beginPath(); c.arc(0, -4, 17, 0, 7); c.fillStyle = '#f2a900'; c.fill(); c.stroke(); c.restore(); } });
+  const pegM = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.7), new THREE.MeshBasicMaterial({ map: peg, toneMapped: false })); pegM.position.set(3.6, 2.5, -HD + 0.17); room.add(pegM); box(3.5, 0.08, 0.1, M.trim, 3.6, 3.38, -HD + 0.2); box(3.5, 0.08, 0.1, M.trim, 3.6, 1.62, -HD + 0.2);
+  const banner = canvas(512, 128, (c, w, h) => { c.fillStyle = '#c8402f'; c.fillRect(0, 0, w, h); c.fillStyle = '#f2a900'; c.fillRect(0, h - 16, w, 16); c.fillStyle = '#fff3d6'; c.font = "italic 700 58px 'Chakra Petch', sans-serif"; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('FEEDER LEAGUE', w / 2, h / 2 - 6); });
+  const banM = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.65), new THREE.MeshBasicMaterial({ map: banner, toneMapped: false })); banM.position.set(-6.0 + 0.0, 4.15, -HD + 0.18); banM.position.set(0.9, 4.35, -HD + 0.18); room.add(banM); box(2.7, 0.7, 0.05, M.dark, 0.9, 4.35, -HD + 0.14);
+  // workbench along the back wall, right part
+  box(3.6, 0.12, 0.85, M.wood, 3.2, 0.96, -HD + 0.65); box(3.6, 0.8, 0.8, M.steel, 3.2, 0.48, -HD + 0.65); for (const x of [1.6, 3.2, 4.8]) box(0.9, 0.5, 0.02, M.dark, x, 0.55, -HD + 1.07);
+  const vice = box(0.3, 0.2, 0.3, M.red, 4.5, 1.12, -HD + 0.6); void vice; box(0.12, 0.08, 0.5, M.steelL, 4.5, 1.26, -HD + 0.6);
+  const mug = cylM(0.07, 0.065, 0.13, M.cream, 1.9, 1.08, -HD + 0.45); mug.userData.mug = true;
+  box(0.34, 0.025, 0.24, M.dark, 2.6, 1.03, -HD + 0.75).rotation.z = 0.05; for (let i = 0; i < 3; i++) cylM(0.04, 0.04, 0.05, M.plum, 3.5 + i * 0.12, 1.05, -HD + 0.45);
+  // parts shelving on the back wall (left of the bench) and a rack beside the door
+  for (const y of [1.3, 2.2, 3.1]) box(1.5, 0.07, 0.5, M.steel, -5.65, y, -HD + 0.38);
+  for (let i = 0; i < 3; i++) for (let k = 0; k < 2; k++) { box(0.5, 0.45, 0.4, (i + k) % 2 ? M.teal : M.blue, -6.0 + k * 0.7, 1.55 + i * 0.9, -HD + 0.4); }
+  // right wall: telemetry screen on the wall (animated) and a parts cabinet
+  const scrCan = document.createElement('canvas'); scrCan.width = 512; scrCan.height = 256; const scrTex = new THREE.CanvasTexture(scrCan); scrTex.colorSpace = THREE.SRGBColorSpace;
+  const scrM = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 1.35), new THREE.MeshBasicMaterial({ map: scrTex, toneMapped: false })); scrM.rotation.y = -Math.PI / 2; scrM.position.set(HW - 0.2, 2.4, -2.4); room.add(scrM); animated.add(scrM);
+  box(0.12, 1.5, 2.85, M.dark, HW - 0.14, 2.4, -2.4);
+  box(0.8, 2.0, 1.1, M.steel, HW - 0.55, 1.0, 4.0 - 0.7 + 0.0); box(0.82, 0.06, 1.12, M.trim, HW - 0.55, 2.02, 3.3);
+  // engine on a stand against the right wall
+  box(1.2, 0.1, 0.9, M.steel, 5.5, 0.55, 0.4 - 1.9); box(0.12, 0.55, 0.12, M.steel, 5.1, 0.28, -1.6 + 0.0); box(0.12, 0.55, 0.12, M.steel, 5.9, 0.28, -1.6);
+  // ---------- floor props: tool chest, tyres, crates, cable, bay marking
+  const chest = box(0.85, 1.15, 1.0, M.red, -5.65, 0.58, 2.5); for (let i = 0; i < 4; i++) { box(0.02, 0.2, 0.85, M.steelL, -5.2, 0.2 + i * 0.26, 2.5); box(0.03, 0.04, 0.3, M.dark, -5.19, 0.2 + i * 0.26, 2.5); } box(0.9, 0.06, 1.05, M.steel, -5.65, 1.17, 2.5); void chest;
+  for (let i = 0; i < 4; i++) { const t = cylM(0.4, 0.4, 0.26, M.rubber, 5.2, 0.14 + i * 0.27, 3.0, room, 18); t.rotation.y = i; }
+  box(0.8, 0.6, 0.8, M.wood, 5.4, 0.3, 1.6 + 0.0).rotation.y = 0.2; box(0.6, 0.5, 0.6, M.wood, -5.5, 0.25, -2.6).rotation.y = -0.3;
+  const bay = canvas(1024, 512, (c, w, h) => { c.strokeStyle = '#ffb21e'; c.lineWidth = 14; c.setLineDash([60, 28]); c.strokeRect(14, 14, w - 28, h - 28); c.setLineDash([]); c.strokeStyle = 'rgba(255,255,255,.25)'; c.lineWidth = 4; c.strokeRect(34, 34, w - 68, h - 68); });
+  const bayM = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 4.2), new THREE.MeshBasicMaterial({ map: bay, transparent: true, depthWrite: false, toneMapped: false })); bayM.rotation.x = -Math.PI / 2; bayM.position.set(DIO.car.x, 0.012, DIO.car.z); bayM.rotation.z = 0; room.add(bayM);
+  const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([v3(-2.7, 0.04, 1.0), v3(-3.6, 0.04, 2.2), v3(-4.3, 0.04, 2.5), v3(-5.0, 0.04, 2.0)]), 20, 0.035, 6), M.dark); room.add(cable);
+  // variable floor item (changes each visit): bucket, crate, coil or nothing
+  const items = [0, 1, 2].map((k) => { const g = new THREE.Group(); g.position.set(-3.4 + k * 0.01, 0, -1.6 + 1.9 * k * 0.15); room.add(g); animated.add(g); if (k === 0) { cylM(0.2, 0.16, 0.34, M.blue, 0, 0.17, 0, g); } else if (k === 1) box(0.5, 0.3, 0.4, M.wood, 0, 0.15, 0, g); else { const t = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 6, 16), M.dark); t.rotation.x = Math.PI / 2; t.position.y = 0.06; g.add(t); } return g; });
+  bake(room, new Set([...animated, bayM, back, side, pegM, banM]));
+  // ---------- the animated parts left unbaked: lamps, the screen's backdrop plane, the flying craft, dust
+  const craft = new THREE.Group(); { const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.35, 4, 8), toon({ color: '#c8402f' })); b.rotation.z = Math.PI / 2; craft.add(b); const gl = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), new THREE.MeshBasicMaterial({ color: '#7be0ff', toneMapped: false })); gl.position.x = -0.22; craft.add(gl); } craft.visible = false; room.add(craft);
+  const N = 36, dp = new Float32Array(N * 3), dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(dp, 3)), new THREE.PointsMaterial({ color: '#fff2c4', size: 0.06, transparent: true, opacity: 0.55, depthWrite: false })); dust.frustumCulled = false; room.add(dust);
+
+  // ---------- the mechanic
+  const mech = createMechanic(); root.add(mech.group); const figH = 1.12; mech.group.scale.setScalar(figH);
+  const clickable = mech.hit;
+  let carObj: THREE.Object3D | null = null;
+  const C = () => carObj ? carObj.position : DIO.car;
+  const SPOT: Record<Task, () => Spot> = {
+    idle: () => ({ x: 2.7, z: 2.9, yaw: Math.atan2(C().x - 2.7, C().z - 2.9) }),
+    tablet: () => ({ x: 3.0, z: 1.1, yaw: Math.atan2(C().x - 3.0, C().z - 1.1) }),
+    inspect: () => ({ x: C().x + 2.6, z: C().z + 1.8, yaw: Math.atan2(-2.6, -1.8) }),
+    bench: () => ({ x: 3.2, z: -HD + 1.35, yaw: Math.PI }), screen: () => ({ x: HW - 1.25, z: -2.4, yaw: Math.PI / 2 }),
+    watch: () => ({ x: -3.3, z: -HD + 1.4, yaw: Math.PI }), chest: () => ({ x: -4.65, z: 2.5, yaw: -Math.PI / 2 }),
+  };
+  const DUR: Record<Task, [number, number]> = { idle: [6, 11], tablet: [9, 16], inspect: [8, 14], bench: [10, 18], screen: [7, 12], watch: [5, 9], chest: [7, 12] };
+  // ---------- state
+  let t0 = 0, lastT = 0, seed = 1, reduced = false, ctx: Context = { garage: false }, mood: Mood = 'focused', gest: { name: Gesture; t: number } | null = null, asideV = 0, asideT = 0, doorOpen = 0.4, mugOn = true;
+  let task: Task = 'idle', mode: 'doing' | 'walking' = 'doing', until = 8, route: { x: number; z: number }[] = [], pos = { x: 2.7, z: 2.9, yaw: 0 }, phase = 0, speed = 0, taskN = 0, lookReq: { to: string; until: number } | null = null, forced: Task | null = null, greetUntil = 0;
+  const clampPos = (x: number, z: number) => ({ x: Math.min(HW - 0.9, Math.max(-HW + 0.9, x)), z: Math.min(HD + 0.6, Math.max(-HD + 0.9, z)) });
+  /** a path that goes round the car rather than through it */
+  const path = (a: { x: number; z: number }, b: { x: number; z: number }) => {
+    const c = C(), R = 3.0, dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz || 1, u = Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.z - a.z) * dz) / L2)), px = a.x + dx * u, pz = a.z + dz * u;
+    if (Math.hypot(px - c.x, pz - c.z) >= R) return [b];
+    const nx = px - c.x, nz = pz - c.z, nl = Math.hypot(nx, nz) || 1, sgn = nl < 0.05 ? 1 : 1; void sgn;
+    const m = clampPos(c.x + (nx / nl) * (R + 0.2), c.z + (nz / nl) * (R + 0.2)); return [m, b];
+  };
+  const pick = (): Task => {
+    const w: Record<Task, number> = ctx.garage ? { idle: 0.6, tablet: 2.2, inspect: 3, bench: 0.7, screen: 1.6, watch: 0.4, chest: 1.2 } : { idle: 1.2, tablet: 1.4, inspect: 1.1, bench: 2.2, screen: 1.3, watch: 1.2, chest: 1.1 };
+    let sum = 0; const ks = Object.keys(w) as Task[]; for (const k of ks) if (k !== task) sum += w[k];
+    let x = hash(seed * 31 + taskN * 7 + 3) * sum; for (const k of ks) { if (k === task) continue; x -= w[k]; if (x <= 0) return k; } return 'idle';
+  };
+  const begin = (k: Task, now: number) => { task = k; taskN++; const s = SPOT[k](); route = path(pos, clampPos(s.x, s.z)); route.push({ x: s.x, z: s.z }); mode = 'walking'; until = now + DUR[k][0] + hash(seed * 13 + taskN) * (DUR[k][1] - DUR[k][0]); };
+  const setAt = (k: Task) => { task = k; const s = SPOT[k](); pos = { x: s.x, z: s.z, yaw: s.yaw }; mode = 'doing'; route = []; };
+  const lookPoint = (name: string): THREE.Vector3 | null => {
+    const c = C(); switch (name) { case 'car': return v3(c.x, 0.9, c.z); case 'viewer': return viewerPt; case 'door': return v3(-3.3, 2.2, -HD); case 'lamp': return v3(-0.3, 4.2, -1.0); case 'floor': return v3(pos.x + 0.3, 0.1, pos.z + 0.8); case 'tablet': return null; case 'tool': return null; default: return null; }
+  };
+  const viewerPt = v3(); const hp = v3(), tmp = v3();
+  const dir = (yaw: number) => v3(Math.sin(yaw), 0, Math.cos(yaw));
+  const armsFor = (k: Task, now: number): { l: ArmGoal; r: ArmGoal; lean: number; look: THREE.Vector3 | null } => {
+    const c = C(), s = SPOT[k]();
+    switch (k) {
+      case 'tablet': return { l: { kind: 'tablet' }, r: { kind: 'tablet' }, lean: 0.04, look: hp.set(pos.x, 1.15, pos.z).addScaledVector(dir(pos.yaw), 0.6) };
+      case 'inspect': { const sw = Math.sin(now * 0.45) * 0.5; return { l: { kind: 'hip' }, r: { kind: 'world', at: v3(c.x + sw, 1.0, c.z - 0.2 + Math.sin(now * 0.31) * 0.6) }, lean: 0.28, look: v3(c.x + sw, 0.9, c.z) }; }
+      case 'bench': return { l: { kind: 'tool' }, r: { kind: 'tool' }, lean: 0.22, look: v3(pos.x + Math.sin(now * 0.4) * 0.5, 1.0, -HD + 0.7) };
+      case 'chest': return { l: { kind: 'tool' }, r: { kind: 'tool' }, lean: 0.2, look: v3(-5.6, 0.9, 2.5) };
+      case 'screen': return { l: { kind: 'hip' }, r: { kind: 'world', at: v3(HW - 0.35, 1.75 + Math.sin(now * 0.7) * 0.12, -2.4 + Math.sin(now * 0.45) * 0.5) }, lean: 0.03, look: v3(HW, 2.1, -2.4) };
+      case 'watch': return { l: { kind: 'cross' }, r: { kind: 'cross' }, lean: 0, look: v3(-3.3, 2.0, -HD) };
+      default: return { l: Math.sin(now * 0.05 + seed) > 0 ? { kind: 'cross' } : { kind: 'hip' }, r: Math.sin(now * 0.05 + seed) > 0 ? { kind: 'cross' } : { kind: 'hip' }, lean: 0, look: hash(Math.floor(now / 6.5) + seed) < 0.7 ? v3(c.x, 1, c.z) : null };
+    }
+    void s;
+  };
+  const drawScreen = (t: number) => {
+    const c = scrCan.getContext('2d')!, w = 512, h = 256; c.fillStyle = '#10141c'; c.fillRect(0, 0, w, h); c.strokeStyle = '#2a3a4c'; c.lineWidth = 1; for (let x = 0; x < w; x += 32) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); }
+    c.fillStyle = '#f2a900'; c.font = "700 16px 'Chakra Petch', sans-serif"; c.fillText('TELEMETRY', 14, 24); c.fillStyle = '#6fd3ff'; for (let i = 0; i < 12; i++) { const v = 0.3 + 0.6 * Math.abs(Math.sin(t * 0.9 + i * 1.3)) * (0.6 + 0.4 * Math.sin(t * 0.3 + i)); c.fillRect(14 + i * 20, 130 - v * 80, 14, v * 80); }
+    c.strokeStyle = '#7be0b8'; c.lineWidth = 3; c.beginPath(); for (let x = 0; x < 230; x += 4) { const y = 190 + Math.sin(x * 0.05 + t * 1.2) * 20 + Math.sin(x * 0.13 + t * 0.6) * 10; x ? c.lineTo(270 + x, y) : c.moveTo(270 + x, y); } c.stroke();
+    c.fillStyle = '#ff6b3d'; for (let i = 0; i < 4; i++) c.fillRect(270, 40 + i * 24, 40 + 150 * (0.5 + 0.5 * Math.sin(t * 0.5 + i * 2)), 10); scrTex.needsUpdate = true;
+  };
+  drawScreen(0);
+  let screenAt = -1, lookAtCache: THREE.Vector3 | null = null; void lookAtCache;
+  const api = {
+    root,
+    /** the car the room is built around (the spots and the walking route are relative to it) */
+    setCar(o: THREE.Object3D) { carObj = o; },
+    setContext(c: Context) { ctx = c; },
+    show(on: boolean) { root.visible = on; },
+    update(t: number) {
+      const dt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t; if (!root.visible) return; const u = t - t0;
+      asideV += (asideT - asideV) * Math.min(1, dt * 4);
+      // door, lamps, screen, craft, dust
+      slats.position.y = doorOpen * (DH - 0.6) * (reduced ? 0.0 : 1) + (reduced ? 0 : 0); for (const l of lampG) l.g.rotation.z = reduced ? 0 : THREE.MathUtils.degToRad(lampSway(t, l.ph));
+      if (!reduced && t - screenAt > 0.25) { screenAt = t; drawScreen(t); }
+      const fp = flyby(u); craft.visible = !reduced && fp >= 0; if (craft.visible) craft.position.set(-6.1 + fp * 6.4, 3.3 - fp * 0.6, -HD - 1.4);
+      for (let i = 0; i < N; i++) { const a = i * 12.9898; dp[i * 3] = ((Math.sin(a) * 4.5 + Math.sin(t * 0.07 + a) * 0.9 + 6.5) % 13) - 6.5; dp[i * 3 + 1] = 0.4 + ((Math.cos(a * 1.7) * 0.5 + 0.5) * 3.8 + (reduced ? 0 : Math.sin(t * 0.21 + a) * 0.25)); dp[i * 3 + 2] = Math.cos(a * 0.7) * 3.9 + (reduced ? 0 : Math.cos(t * 0.1 + a) * 0.3); } dust.geometry.attributes.position.needsUpdate = true;
+      // ---- the mechanic's routine
+      if (reduced) { if (mode === 'walking') setAt(task); }
+      else if (mode === 'walking') {
+        const tgt = route[0]; if (!tgt) mode = 'doing'; else {
+          const dx = tgt.x - pos.x, dz = tgt.z - pos.z, d = Math.hypot(dx, dz), step = Math.min(d, 1.25 * dt);
+          if (d < 0.05) { route.shift(); if (!route.length) { mode = 'doing'; until = Math.max(until, t + 4); } } else {
+            pos.x += (dx / d) * step; pos.z += (dz / d) * step; let dy = Math.atan2(dx, dz) - pos.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); pos.yaw += dy * Math.min(1, dt * 7); speed = step / Math.max(dt, 1e-3); phase += step * 5.2;
+          }
+        }
+      } else { speed = 0; const s = SPOT[task](); let dy = s.yaw - pos.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); if (greetUntil > t) dy = Math.atan2(viewerPt.x - pos.x, viewerPt.z - pos.z) - pos.yaw, dy = Math.atan2(Math.sin(dy), Math.cos(dy)); pos.yaw += dy * Math.min(1, dt * 5); phase += (Math.abs(dy) > 0.2 ? dt * 3 : 0);
+        if (t > until && greetUntil < t) { if (forced) { const f = forced; forced = null; begin(f, t); } else begin(pick(), t); } }
+      if (mode === 'walking') { /* speed set above */ } else speed *= 0.5;
+      mech.group.position.set(pos.x, 0, pos.z); mech.group.rotation.y = pos.yaw;
+      mech.group.updateMatrixWorld(true);
+      const g = !reduced && gest && t - gest.t < 1.8 ? { name: gest.name, p: (t - gest.t) / 1.8 } : (gest = null, reduced ? null : idleGesture(u, seed));
+      const a = armsFor(mode === 'walking' ? 'idle' : task, t), walking = mode === 'walking';
+      let look = a.look; if (lookReq && t < lookReq.until) { const lp = lookPoint(lookReq.to); if (lp) look = lp; } else lookReq = null;
+      if (greetUntil > t) look = viewerPt;
+      if (!look && !walking) { const gl = glance(t, seed); if (Math.abs(gl) > 0.02) look = tmp.set(pos.x, 1.4, pos.z).addScaledVector(dir(pos.yaw + gl * -0.7), 3); }
+      if (walking) look = tmp.set(pos.x, 1.4, pos.z).addScaledVector(dir(pos.yaw), 3);
+      mech.animate({ t, dt, seed, speed: walking ? speed : 0, phase, lean: walking ? 0.06 : a.lean, armL: walking ? { kind: 'rest' } : a.l, armR: walking ? { kind: 'rest' } : a.r, look, mood, blink: blink(t, seed), gesture: g });
+      void gesturePose;
+    },
+    sun: (t: number) => sun(t),
+    setMood(m: Mood) { mood = m; },
+    gesture(name: Gesture) { gest = { name, t: lastT }; },
+    look(to: string, now: number, secs = 2.4) {
+      lookReq = { to, until: now + secs };
+      if (reduced) return;
+      if (to === 'car' && task !== 'inspect' && forced !== 'inspect') forced = 'inspect', until = Math.min(until, now + 0.4); // something changed on the car: go and look at it
+      if (to === 'viewer') greetUntil = now + 2.6;
+    },
+    focus() {}, aside(on: boolean) { asideT = on ? 1 : 0; }, reduce(on: boolean) { reduced = on; }, hasCat: () => false,
+    newVisit(s: number, now: number) {
+      seed = (s % 9973) + 1; t0 = now; doorOpen = 0.15 + hash(seed) * 0.55; mugOn = hash(seed + 5) < 0.7; items.forEach((g, i) => (g.visible = i === Math.floor(hash(seed + 9) * 4))); room.traverse((o) => { if (o.userData.mug) o.visible = mugOn; });
+      taskN = 0; forced = null; greetUntil = 0; setAt(pick()); until = now + 6 + hash(seed + 3) * 8;
+    },
+    /** screen position (percent of the scene) of a world point, for hotspots and the speech bubble */
+    project(camera: THREE.Camera, p: THREE.Vector3) { const q = p.clone().project(camera as THREE.PerspectiveCamera); return { x: (q.x * 0.5 + 0.5) * 100, y: (-q.y * 0.5 + 0.5) * 100 }; },
+    headWorld() { return mech.head().getWorldPosition(new THREE.Vector3()).add(v3(0, 0.3, 0)); },
+    anchors() { const c = C(); return { track: v3(-3.3, 2.0, -HD + 0.1), inspect: v3(c.x, 1.9, c.z), configure: v3(-5.4, 1.5, 2.5), report: v3(HW - 0.3, 2.4, -2.4) }; },
+    /** is a world ray over the mechanic? */
+    pick(ray: THREE.Raycaster) { return ray.intersectObjects(clickable, false).length > 0; },
+    setViewer(p: THREE.Vector3) { viewerPt.copy(p); },
+    /** the fixed camera: near-isometric, from the front left; wider framing on narrow screens; `shift` pixels moves the picture left to make room for a panel */
+    frame(camera: THREE.PerspectiveCamera, w: number, h: number, shift = 0) {
+      const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp);
+      camera.fov = DIO.fov; camera.aspect = asp; camera.near = 1; camera.far = 120;
+      camera.position.set(DIO.target.x + Math.sin(DIO.az) * Math.cos(DIO.elev) * d, DIO.target.y + Math.sin(DIO.elev) * d, DIO.target.z + Math.cos(DIO.az) * Math.cos(DIO.elev) * d); camera.lookAt(DIO.target);
+      if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+    },
+    asideF: () => asideV,
+    bounds: { HW, HD },
+  };
+  void PALETTE; void GESTURES; void mugOn;
+  api.newVisit(1, 0);
+  void key; void M;
+  return api;
+}
+export type Diorama = ReturnType<typeof createDiorama>;

@@ -10,6 +10,7 @@ import { createStage } from '../art/stage.ts';
 import { LIGHT, applyTokens } from '../art/tokens.ts';
 import { syncOutline } from '../art/toon.ts';
 import { type LookTarget, workshopArt } from '../art/workshop.ts';
+import { DIO, createDiorama } from '../art/diorama.ts';
 import { createInput } from './input.ts';
 import { renderScale, startRace } from './race.ts';
 import { fieldEdge, paceIndex, updateIndex } from '../core/adaptive.ts';
@@ -38,7 +39,17 @@ const build = () => save.career.team.entries[0].build;
 async function start() {
   await Promise.race([Promise.all([document.fonts.load("italic 700 40px 'Chakra Petch'"), document.fonts.load("700 40px 'Chakra Petch'")]), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
   applyTokens(); const stage = createStage(), { renderer, scene, camera } = stage; (window as unknown as { __hover: unknown }).__hover = { renderer, scene };
-  const shop = workshopArt($('shop'));
+  // the workshop has two presentations: the 3D diorama (default) and the older 2D illustrated room, switchable on the Saves page for comparison
+  const art2d = workshopArt($('shop')), dio = createDiorama(scene, stage.key);
+  let d3 = true; try { d3 = localStorage.getItem('hover.scene') !== '2d'; } catch { /* storage may be unavailable */ }
+  const shop = {
+    update: (t: number) => (d3 ? dio.update(t) : art2d.update(t)), sun: (t: number) => (d3 ? dio.sun(t) : art2d.sun(t)),
+    setMood: (m: Parameters<typeof art2d.setMood>[0]) => { art2d.setMood(m); dio.setMood(m); }, gesture: (g: Parameters<typeof art2d.gesture>[0]) => { art2d.gesture(g); dio.gesture(g); },
+    look: (to: LookTarget, now: number, secs?: number) => { if (d3) dio.look(to, now, secs); else art2d.look(to, now, secs); }, focus: (on: boolean, snap?: boolean) => art2d.focus(on, snap),
+    aside: (on: boolean) => { art2d.aside(on); dio.aside(on); }, newVisit: (seed: number, now: number) => { art2d.newVisit(seed, now); dio.newVisit(seed, now); }, reduce: (on: boolean) => { art2d.reduce(on); dio.reduce(on); },
+    hasCat: () => !d3 && art2d.hasCat(), headX: () => art2d.headX(),
+  };
+  const hot0: Record<string, [string, string]> = {}; for (const id of ['hot-track', 'hot-configure', 'hot-inspect', 'hot-report']) { const h = $(id); hot0[id] = [h.style.getPropertyValue('--x'), h.style.getPropertyValue('--y')]; }
   let car: CarModel | null = null, t = 0, yaw = 0.72, pitch = 0.27, dist = 9.4, spin = true, carYaw = 0.8;
   const rebuild = () => { car?.dispose(); if (car) scene.remove(car.group); car = buildCar(build(), damaged); scene.add(car.group); car.update(t, 1, drive()); };
   Object.assign((window as unknown as { __hover: object }).__hover, { skip: (n: number) => { t += n; }, visit: (seed: number) => shop.newVisit(seed, t), reduce: (on: boolean) => shop.reduce(on), look: (to: LookTarget) => shop.look(to, t), focus: (on: boolean) => shop.focus(on, true), raceScene: () => race?.scene ?? null, raceView: () => race?.view ?? null, raceCamera: () => race?.camera ?? null }); // test hooks
@@ -104,7 +115,12 @@ async function start() {
     if (inspect) { yaw -= (e.clientX - drag.x) * 0.008; pitch = Math.min(1.45, Math.max(-0.02, pitch + (e.clientY - drag.y) * 0.006)); } else carYaw += (e.clientX - drag.x) * 0.01;
     drag = { x: e.clientX, y: e.clientY };
   });
-  el.addEventListener('pointerup', () => (drag = null)); el.addEventListener('pointercancel', () => (drag = null));
+  let downAt: { x: number; y: number } | null = null; const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  const overMech = (e: PointerEvent) => { if (!d3 || inspect || view !== 'workshop') return false; const b = el.getBoundingClientRect(); ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(ndc, camera); return dio.pick(ray); };
+  el.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY }; });
+  el.addEventListener('pointermove', (e) => { if (!drag) el.style.cursor = overMech(e) ? 'pointer' : ''; });
+  el.addEventListener('pointerup', (e) => { if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 5 && overMech(e) && !paused) say(chatter.poke(), { look: 'viewer' }); downAt = null; drag = null; });
+  el.addEventListener('pointercancel', () => (drag = null));
   el.addEventListener('wheel', (e) => { if (view !== 'workshop' || paused || !inspect) return; e.preventDefault(); dist = Math.min(18, Math.max(6, dist + e.deltaY * 0.008)); }, { passive: false });
   const angleSets = {
     shop: [['Front quarter', 0.8], ['Side', 1.5], ['Rear quarter', 2.5], ['Front', 0.05]] as [string, number][],
@@ -117,7 +133,7 @@ async function start() {
     if (inspect) { const b = document.createElement('button'); b.textContent = 'Turntable'; b.onclick = () => { spin = !spin; b.blur(); }; angles.append(b); }
     $('ridegrp').hidden = !inspect; $('inspgrp').hidden = !inspect; $('hint').hidden = !inspect; $('shop').classList.toggle('inspect', inspect); $('hot-inspect').setAttribute('aria-pressed', String(inspect));
     $('hint').innerHTML = 'Drag to orbit, scroll to zoom. <kbd data-key="forward">W</kbd> <kbd data-key="reverse">S</kbd> thrust, <kbd data-key="left">A</kbd> <kbd data-key="right">D</kbd> steer, <kbd data-key="ride">Space</kbd> ride height.';
-    stage.hangar.visible = inspect; stage.catcher.visible = !inspect; stands.visible = !inspect; resize();
+    stage.hangar.visible = inspect; stage.catcher.visible = !inspect && !d3; stands.visible = !inspect; dio.show(d3 && !inspect); $('shop').classList.toggle('d3', d3); const sc = stage.key.shadow.camera as THREE.OrthographicCamera, sz = d3 && !inspect ? 10 : 6; Object.assign(sc, { left: -sz, right: sz, top: sz, bottom: -sz }); sc.updateProjectionMatrix(); stage.key.shadow.map?.dispose(); stage.key.shadow.map = null; resize();
   }
   const toggleInspect = () => { inspect = !inspect; shop.focus(false, true); if (inspect) spin = true; modeUi(); };
   tap('hot-inspect', toggleInspect); tap('dk-exit', toggleInspect);
@@ -175,7 +191,7 @@ async function start() {
   /** Garage stages: the car can be changed, then approved. */
   function weekendUi() {
     const stage = stageNow(), garage = stage === 'garageQ' || stage === 'garageR';
-    $('wkgrp').hidden = !garage; if (garage) { $('approve').textContent = stage === 'garageQ' ? 'Approve the car for qualifying' : 'Approve the car for the race'; $('wk-note').textContent = stage === 'garageQ' ? 'Inspect, change anything you like, then sign it off. One flying lap, no practice.' : 'Qualifying is done and the grid is set. Final changes, then sign it off.'; }
+    dio.setContext({ garage }); $('wkgrp').hidden = !garage; if (garage) { $('approve').textContent = stage === 'garageQ' ? 'Approve the car for qualifying' : 'Approve the car for the race'; $('wk-note').textContent = stage === 'garageQ' ? 'Inspect, change anything you like, then sign it off. One flying lap, no practice.' : 'Qualifying is done and the grid is set. Final changes, then sign it off.'; }
   }
   $('approve').onclick = () => { if (!stageNow()) return; save.world = advance(save.world!, { type: 'approveCar' }).world; markDirty(); weekendUi(); say({ text: stageNow() === 'qualifying' ? 'Signed off. Go and find your lap.' : 'Signed off. Good luck out there.', mood: 'pleased', gesture: 'nod' }, { look: 'viewer' }); route('season'); };
   /** Records the player's qualifying lap (null = no time), works out every rival's lap, and sets the grid. Only ever once per weekend. */
@@ -277,7 +293,8 @@ async function start() {
     if (race) return;
     const box = el.parentElement!, w = box.clientWidth, h = box.clientHeight; if (!w || !h) return;
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(w, h, false); syncOutline(renderer);
-    if (!inspect) {
+    if (!inspect && d3) dio.frame(camera, w, h, 0);
+    else if (!inspect) {
       // Level camera with the principal point moved to the painted horizon, so car and room share one perspective.
       camera.fov = 41.6; camera.aspect = 1600 / 1140; camera.setViewOffset(1600, 1140, 0, 240, 1600, 900);
     } else { const sh = panel ? drawer.offsetWidth / 2 : 0; if (sh) camera.setViewOffset(w, h, sh, 0, w, h); else camera.clearViewOffset(); camera.fov = w / h < 1.2 ? 44 : 32; camera.aspect = w / h; }
@@ -289,6 +306,8 @@ async function start() {
   $('pausebtn').onclick = () => setPause(true); $('resume').onclick = () => setPause(false);
   document.addEventListener('visibilitychange', () => { if (document.hidden) setPause(true); });
   $('full').onclick = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { $('savestate').textContent = 'Fullscreen is not available here'; } };
+  const sceneBtn = $('scene3d'), sceneLabel = () => { sceneBtn.textContent = `Workshop scene: ${d3 ? '3D diorama' : '2D illustration'}`; sceneBtn.setAttribute('aria-pressed', String(d3)); };
+  sceneBtn.onclick = () => { d3 = !d3; try { localStorage.setItem('hover.scene', d3 ? '3d' : '2d'); } catch { /* optional */ } if (!d3) { for (const [id, [x, y]] of Object.entries(hot0)) { $(id).style.setProperty('--x', x); $(id).style.setProperty('--y', y); } } sceneLabel(); modeUi(); sceneBtn.blur(); }; sceneLabel();
   $('buildinfo').textContent = `Hover Racing - ${typeof __BUILD__ === 'string' ? __BUILD__ : 'dev'}`;
   const backup = $<HTMLTextAreaElement>('backup'), note = (m: string) => ($('savemsg').textContent = m);
   async function doSave() { save.savedAt = Date.now(); dirty = false; backup.value = JSON.stringify(save); $('savestate').textContent = 'Saving…'; const m = await write(save); note(m); $('savestate').textContent = m.startsWith('Could not') ? 'Not saved' : 'Saved'; }
@@ -308,9 +327,14 @@ async function start() {
     if (paused || !showing || !car) { if (showing && paused) renderer.render(scene, camera); return; }
     t += dt; if (spin && inspect) yaw += dt * 0.22;
     car.update(t, dt, drive()); stage.key.intensity = LIGHT.keyPower * (inspect ? 1 : shop.sun(t) / 0.95); if (!inspect) shop.update(t);
-    if (bubble.classList.contains('show')) bubble.style.right = `${Math.max(2, 100 - shop.headX() + 8).toFixed(1)}%`;
+    if (bubble.classList.contains('show')) { if (d3 && !inspect) { const q = dio.project(camera, dio.headWorld()); bubble.style.right = `${Math.max(2, 100 - q.x + 4).toFixed(1)}%`; bubble.style.top = `${Math.max(2, q.y - 8).toFixed(1)}%`; } else { bubble.style.top = ''; bubble.style.right = `${Math.max(2, 100 - shop.headX() + 8).toFixed(1)}%`; } }
     if (t > nextMutter) { nextMutter = t + 40 + Math.random() * 55; if (!bubble.classList.contains('show') && !inspect) say(chatter.mutter(shop.hasCat())); }
     if (inspect) { const tx = 0, ty = 0.75; camera.position.set(tx + Math.sin(yaw) * Math.cos(pitch) * dist, ty + Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist); camera.lookAt(tx, ty, 0); car.group.position.set(0, 0, 0); car.group.rotation.y = 0; }
+    else if (d3) {
+      car.group.position.copy(DIO.car); car.group.rotation.y = carYaw + DIO.az; dio.setCar(car.group); dio.setViewer(camera.position);
+      const cw = el.clientWidth, ch = el.clientHeight; if (cw && ch) dio.frame(camera, cw, ch, dio.asideF() * drawer.offsetWidth / 2);
+      const A = dio.anchors(); for (const [id, k] of [['hot-track', 'track'], ['hot-inspect', 'inspect'], ['hot-configure', 'configure'], ['hot-report', 'report']] as const) { const q = dio.project(camera, A[k]), h = $(id); h.style.setProperty('--x', q.x.toFixed(2)); h.style.setProperty('--y', q.y.toFixed(2)); }
+    }
     else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.15, 0, 0); car.group.rotation.y = carYaw; }
     stands.position.copy(car.group.position); stands.rotation.y = car.group.rotation.y;
     renderer.render(scene, camera);

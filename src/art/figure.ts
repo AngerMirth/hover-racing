@@ -1,0 +1,137 @@
+import * as THREE from 'three';
+import { outlineHull, toon } from './toon.ts';
+import { MECHANIC_LOOK as L, type Mood } from './mechanic.ts';
+import type { Gesture } from './life.ts';
+
+/**
+ * The lead mechanic as a 3D character: the same person as the 2D rig (same palette, shoulder-length dark hair, goggles pushed up, headset round the neck, yellow epaulettes),
+ * built from toon primitives with inked outlines, so she belongs to the same world as the cars. Joints are solved with two-bone IK (arms in the torso's frame, legs in the
+ * body's frame), so a hand can be sent to a point in the room, and feet plant while walking. She faces +z in her own space; the room positions and turns her.
+ */
+type V = THREE.Vector3;
+const Y = new THREE.Vector3(0, 1, 0), v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), lerp = THREE.MathUtils.lerp, clamp = THREE.MathUtils.clamp;
+
+/** Two-bone IK: from `root` to `target` with bone lengths a and b, the middle joint bending toward `pole`. */
+export function ik(root: V, target: V, a: number, b: number, pole: V) {
+  const d = target.clone().sub(root), len = Math.max(0.02, d.length()), dist = Math.min(len, a + b - 0.002), dir = d.divideScalar(len);
+  const end = root.clone().addScaledVector(dir, dist), along = (a * a - b * b + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, a * a - along * along));
+  const p = pole.clone().addScaledVector(dir, -pole.dot(dir)); if (p.lengthSq() < 1e-6) p.set(0, -1, 0); p.normalize();
+  return { mid: root.clone().addScaledVector(dir, along).addScaledVector(p, h), end };
+}
+
+export type ArmGoal = { kind: 'rest' | 'cross' | 'hip' | 'tablet' | 'tool' } | { kind: 'world'; at: V };
+export interface Frame {
+  t: number; dt: number; seed: number;
+  /** distance walked per second (0 = standing) and the stride phase, advanced by the room */
+  speed: number; phase: number;
+  lean: number; armL: ArmGoal; armR: ArmGoal;
+  /** a point in the room (world space) she is looking at; null = straight ahead */
+  look: V | null; mood: Mood; blink: number; gesture: { name: Gesture; p: number } | null;
+}
+
+export function createMechanic() {
+  const root = new THREE.Group(), torso = new THREE.Group(), head = new THREE.Group();
+  const M = {
+    skin: toon({ color: L.skin, spec: 0.1 }), suit: toon({ color: L.suit, spec: 0.25 }), suitD: toon({ color: L.suitD, spec: 0.2 }), hi: toon({ color: L.hi, spec: 0.5 }), hair: toon({ color: L.hair, spec: 0.55, size: 0.9 }),
+    boot: toon({ color: '#1d1b26', spec: 0.4 }), dark: toon({ color: '#2a2d38', spec: 0.5 }), eye: toon({ color: '#1b1420', spec: 0 }), lens: toon({ color: '#ffb21e', spec: 0.8 }), mouth: toon({ color: '#7a2f2f', spec: 0 }),
+    screen: new THREE.MeshBasicMaterial({ color: '#6fd3ff', toneMapped: false }), steel: toon({ color: '#aab4c4', spec: 0.9 }),
+  };
+  const part = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, ink = true) => { const o = new THREE.Mesh(g, m); o.castShadow = true; o.receiveShadow = true; parent.add(o); if (ink) { const h = outlineHull([g]); if (h) o.add(h); } return o; };
+  const capsule = (r: number, len: number) => { const g = new THREE.CapsuleGeometry(r, Math.max(0.001, len - 2 * r), 4, 10); g.translate(0, len / 2, 0); return g; };
+  const sphere = (r: number) => new THREE.SphereGeometry(r, 18, 14);
+
+  // ---- body
+  const HIP = 0.86, SH = v3(0.2, 0.44, 0), A = 0.29, B = 0.28, T = 0.44, S = 0.43;
+  root.add(torso); torso.position.y = HIP;
+  const chest = part(new THREE.CapsuleGeometry(0.165, 0.3, 4, 14), M.suit, torso); chest.scale.set(1, 1, 0.72); chest.position.y = 0.26;
+  const pelvis = part(sphere(0.17), M.suitD, torso); pelvis.scale.set(1, 0.7, 0.75); pelvis.position.y = -0.02;
+  const belt = part(new THREE.CylinderGeometry(0.165, 0.165, 0.05, 18), M.dark, torso, false); belt.scale.z = 0.75; belt.position.y = 0.04;
+  for (const s of [-1, 1]) { const pad = part(new THREE.CylinderGeometry(0.075, 0.085, 0.06, 14), M.hi, torso); pad.position.set(s * 0.2, 0.455, 0); pad.rotation.z = -s * 0.5; }
+  const neck = part(new THREE.CylinderGeometry(0.05, 0.06, 0.1, 10), M.skin, torso, false); neck.position.y = 0.53;
+  const set = part(new THREE.TorusGeometry(0.1, 0.022, 8, 20), M.dark, torso, false); set.rotation.x = Math.PI / 2 - 0.25; set.position.set(0, 0.5, 0.01);
+  for (const s of [-1, 1]) { const cup = part(sphere(0.038), M.dark, torso, false); cup.position.set(s * 0.1, 0.49, 0.0); }
+
+  // ---- head (pivots at the neck); faces +z
+  torso.add(head); head.position.y = 0.55;
+  const skull = part(sphere(0.16), M.skin, head); skull.scale.set(0.95, 1.05, 0.95); skull.position.y = 0.16;
+  const hairBack = part(sphere(0.178), M.hair, head); hairBack.scale.set(1, 1.02, 1); hairBack.position.set(0, 0.175, -0.04);
+  const fringe = part(new THREE.SphereGeometry(0.17, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.46), M.hair, head); fringe.position.set(0, 0.185, 0.012); fringe.rotation.x = 0.28;
+  for (const s of [-1, 1]) { const side = part(capsule(0.05, 0.3), M.hair, head); side.position.set(s * 0.145, 0.13, -0.03); side.rotation.z = s * 0.06; side.rotation.x = 0.04; side.position.y = -0.14; }
+  const back = part(capsule(0.065, 0.32), M.hair, head); back.position.set(0, -0.13, -0.1);
+  const strap = part(new THREE.TorusGeometry(0.168, 0.012, 6, 24), M.dark, head, false); strap.rotation.x = Math.PI / 2 + 0.2; strap.position.set(0, 0.255, -0.02); strap.scale.set(1, 1.05, 1);
+  for (const s of [-1, 1]) { const lens = part(new THREE.CylinderGeometry(0.046, 0.046, 0.024, 14), M.lens, head); lens.position.set(s * 0.058, 0.3, 0.085); lens.rotation.x = 1.0; const rim = part(new THREE.TorusGeometry(0.047, 0.01, 6, 14), M.dark, head, false); rim.position.copy(lens.position); rim.rotation.x = 1.0 + Math.PI / 2; }
+  const eyes = [-1, 1].map((s) => { const e = part(sphere(0.024), M.eye, head, false); e.scale.set(1, 1.35, 0.5); e.position.set(s * 0.06, 0.17, 0.147); return e; });
+  const brows = [-1, 1].map((s) => { const b = part(new THREE.BoxGeometry(0.06, 0.012, 0.012), M.hair, head, false); b.position.set(s * 0.06, 0.225, 0.148); return b; });
+  const nose = part(sphere(0.016), M.skin, head, false); nose.position.set(0, 0.135, 0.155);
+  const mouth = part(new THREE.TorusGeometry(0.036, 0.009, 6, 14, Math.PI), M.mouth, head, false); mouth.position.set(0, 0.095, 0.148);
+  for (const s of [-1, 1]) { const ear = part(sphere(0.03), M.skin, head, false); ear.position.set(s * 0.152, 0.15, 0); }
+
+  // ---- limbs: meshes positioned from the solved joints each frame
+  const limb = (r: number, len: number, m: THREE.Material, parent: THREE.Object3D) => part(capsule(r, len), m, parent);
+  const arms = [-1, 1].map((s) => ({ s, up: limb(0.052, A, M.suit, torso), fo: limb(0.046, B, M.suit, torso), hand: part(sphere(0.05), M.skin, torso) }));
+  const legs = [-1, 1].map((s) => ({ s, th: limb(0.078, T, M.suitD, root), sh: limb(0.066, S, M.suitD, root), foot: part(new THREE.BoxGeometry(0.1, 0.075, 0.25), M.boot, root) }));
+  const cuffs = arms.map((a) => part(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 10), M.hi, torso, false));
+  // held things
+  const tablet = new THREE.Group(); tablet.visible = false; torso.add(tablet);
+  part(new THREE.BoxGeometry(0.17, 0.23, 0.02), M.dark, tablet); const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.19), M.screen); scr.position.z = 0.0115; tablet.add(scr);
+  const spanner = new THREE.Group(); spanner.visible = false; torso.add(spanner);
+  const handle = part(new THREE.BoxGeometry(0.03, 0.26, 0.02), M.steel, spanner); handle.position.y = 0.05; const jaw = part(new THREE.TorusGeometry(0.04, 0.014, 6, 12, Math.PI * 1.5), M.steel, spanner); jaw.position.y = 0.2;
+
+  const place = (m: THREE.Object3D, from: V, to: V) => { m.position.copy(from); m.quaternion.setFromUnitVectors(Y, to.clone().sub(from).normalize()); };
+  const goalPoint = (g: ArmGoal, s: number, f: Frame): { p: V; pole: V } => {
+    const t = f.t * 2.3 + s;
+    switch (g.kind) {
+      case 'cross': return { p: v3(-s * 0.1, 0.19 - 0.03 * s, 0.21), pole: v3(s * 0.6, -1, 0.3) };
+      case 'hip': return { p: v3(s * 0.225, 0.02, 0.05), pole: v3(s, -0.25, -0.6) };
+      case 'tablet': return s > 0 ? { p: v3(0.1, 0.12, 0.29), pole: v3(0.5, -1, 0.2) } : { p: v3(-0.02 + Math.sin(t * 1.7) * 0.03, 0.17 + Math.cos(t * 2.1) * 0.025, 0.31), pole: v3(-0.5, -1, 0.3) };
+      case 'tool': return s < 0 ? { p: v3(-0.06, 0.12, 0.38 + Math.sin(t * 2.6) * 0.03), pole: v3(-0.6, -1, 0.2) } : { p: v3(0.06, 0.16, 0.36), pole: v3(0.6, -1, 0.2) };
+      case 'world': return { p: torso.worldToLocal(g.at.clone()), pole: v3(s * 0.7, -1, -0.2) };
+      default: return { p: v3(s * 0.235, -0.1, 0.02), pole: v3(s * 0.3, -1, -0.4) };
+    }
+  };
+
+  let hy = 0, hp = 0, hr = 0, lean = 0;
+  const hips = [v3(-0.095, 0, 0), v3(0.095, 0, 0)];
+  return {
+    group: root,
+    head: () => head,
+    /** meshes that can be clicked */
+    hit: [chest, skull, hairBack, ...legs.map((l) => l.th)] as THREE.Object3D[],
+    animate(f: Frame) {
+      const k = clamp(f.speed / 1.2, 0, 1), g = f.gesture ? Math.sin(Math.PI * clamp(f.gesture.p, 0, 1)) : 0, gn = f.gesture?.name;
+      // ---- legs: feet follow a stride cycle (planted when standing), body bobs a little
+      const bob = Math.abs(Math.cos(f.phase)) * 0.028 * k, hipY = HIP - 0.035 + bob - (gn === 'sigh' ? 0.02 * g : 0);
+      root.updateMatrixWorld(true);
+      legs.forEach((l, i) => {
+        const ph = f.phase + (l.s > 0 ? 0 : Math.PI), fz = Math.sin(ph) * 0.3 * k, lift = Math.max(0, Math.cos(ph)) * 0.14 * k;
+        const hip = hips[i].clone().setY(hipY), foot = v3(l.s * (0.105 - 0.01 * k), 0.04 + lift, fz + 0.02);
+        const r = ik(hip, foot, T, S, v3(0, 0.2, 1)); place(l.th, hip, r.mid); place(l.sh, r.mid, r.end); l.foot.position.set(r.end.x, 0.04 + lift, r.end.z + 0.06); l.foot.rotation.x = -Math.max(0, Math.cos(ph)) * 0.35 * k;
+      });
+      // ---- torso: lean (task and gesture), a little sway and breathing
+      const wantLean = f.lean + (gn === 'lean' ? 0.22 * g : 0) + (gn === 'sigh' ? 0.1 * g : 0);
+      lean = lerp(lean, wantLean, Math.min(1, f.dt * 6)); torso.position.y = hipY + 0.02; torso.rotation.set(lean, 0, Math.sin(f.phase) * 0.04 * k + Math.sin(f.t * 0.5 + f.seed) * 0.012);
+      const br = 1 + Math.sin(f.t * 1.6 + f.seed) * 0.012; chest.scale.set(br, 1, 0.72 * br);
+      // ---- head: toward the look point (the body turns first; the head finishes the job), plus gestures
+      let ty = 0, tp = 0;
+      if (f.look) { const lp = head.parent!.worldToLocal(f.look.clone()).sub(head.position); ty = clamp(Math.atan2(lp.x, lp.z), -1.1, 1.1); tp = clamp(-Math.atan2(lp.y - 0.1, Math.hypot(lp.x, lp.z)), -0.5, 0.5); }
+      const nodE = gn === 'nod' ? Math.sin(f.gesture!.p * Math.PI * 3) * g : 0;
+      const kk = Math.min(1, f.dt * 7); hy = lerp(hy, ty + (gn === 'shake' ? Math.sin(f.gesture!.p * Math.PI * 4) * 0.4 * (1 - f.gesture!.p) : 0), kk); hp = lerp(hp, tp + nodE * 0.28 + (gn === 'lookUp' ? -0.4 * g : 0) + (gn === 'sigh' ? 0.2 * g : 0), kk); hr = lerp(hr, (gn === 'tilt' ? 0.3 * g : 0) + Math.sin(f.t * 0.5 + f.seed) * 0.02, kk);
+      head.rotation.set(hp - lean * 0.5, hy, hr);
+      // ---- face
+      const cl = 1 - f.blink * 0.9; for (const e of eyes) e.scale.set(1, 1.35 * cl, 0.5);
+      brows.forEach((b, i) => { const s = i ? 1 : -1; b.rotation.z = (f.mood === 'unimpressed' ? 0.28 : f.mood === 'pleased' ? -0.12 : -0.1) * -s; b.position.y = f.mood === 'pleased' ? 0.238 : f.mood === 'unimpressed' ? 0.218 : 0.225; });
+      mouth.rotation.z = f.mood === 'pleased' ? Math.PI : f.mood === 'unimpressed' ? 0 : Math.PI; mouth.scale.set(f.mood === 'pleased' ? 1.25 : f.mood === 'unimpressed' ? 0.7 : 0.55, f.mood === 'focused' ? 0.2 : 1, 1); mouth.position.y = f.mood === 'pleased' ? 0.1 : f.mood === 'unimpressed' ? 0.085 : 0.094;
+      // ---- arms
+      torso.updateMatrixWorld(true);
+      const sh = gn === 'shrug' ? 0.05 * g : 0;
+      arms.forEach((a, i) => {
+        const goal = goalPoint(i ? f.armL : f.armR, a.s, f), sp = SH.clone(); sp.x *= a.s; sp.y += sh;
+        const r = ik(sp, goal.p.clone().add(v3(0, sh * 0.5, 0)), A, B, goal.pole); place(a.up, sp, r.mid); place(a.fo, r.mid, r.end); a.hand.position.copy(r.end); cuffs[i].position.copy(r.mid.clone().lerp(r.end, 0.8)); cuffs[i].quaternion.copy(a.fo.quaternion);
+        if (i === 1 && f.armL.kind === 'tablet') { tablet.position.copy(r.end).add(v3(0.03, 0.06, 0.05)); tablet.rotation.set(-0.5, -0.2, 0); }
+        if (i === 0 && f.armR.kind === 'tool') { spanner.position.copy(r.end); spanner.rotation.set(0.9, 0, 0.5); }
+      });
+      tablet.visible = f.armL.kind === 'tablet'; spanner.visible = f.armR.kind === 'tool';
+    },
+  };
+}
+export type Mechanic = ReturnType<typeof createMechanic>;

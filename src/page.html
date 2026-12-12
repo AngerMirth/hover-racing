@@ -163,6 +163,7 @@ body { background:#0c0f14; }
 #race button[aria-pressed=true] { background:#3b2f19; }
 @media (max-width:700px) { #tower { font-size:11px; } .tr { top:238px; } #lights { top:auto; bottom:34%; } #speed { font-size:50px; } #banner { font-size:34px; } }
 #s-note{white-space:pre-line}
+#shop.d3{background:radial-gradient(120% 90% at 50% 42%,#343c4d 0%,#1a1e29 68%,#0f1117 100%)} #shop.d3 > .layer{display:none}
 #wkgrp[hidden]{display:none}
 #wkgrp{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 </style>
@@ -263,6 +264,7 @@ body { background:#0c0f14; }
       <textarea id="backup" aria-label="Save backup text" spellcheck="false"></textarea>
       <div class="row"><button id="copy">Copy backup</button><button id="restore">Load pasted backup</button></div>
       <p id="savemsg" aria-live="polite"></p>
+      <div class="row"><button id="scene3d" role="switch" aria-pressed="true">Workshop scene</button></div>
       <p id="buildinfo" class="muted" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.6"></p>
     </div>
   </div>
