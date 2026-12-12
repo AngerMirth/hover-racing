@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { outlineHull, toon } from './toon.ts';
-import { MECHANIC_LOOK as L, type Mood } from './mechanic.ts';
+import { MECHANIC_LOOK, type Look, type Mood } from './mechanic.ts';
 import type { Gesture } from './life.ts';
 
 /**
@@ -29,7 +29,9 @@ export interface Frame {
   look: V | null; mood: Mood; blink: number; gesture: { name: Gesture; p: number } | null;
 }
 
-export function createMechanic() {
+/** `look`: palette (default the lead mechanic); `short`: cropped hair (no shoulder-length locks), for other staff built on the same rig */
+export function createMechanic(opts: { look?: Look; short?: boolean } = {}) {
+  const L = opts.look ?? MECHANIC_LOOK;
   const root = new THREE.Group(), torso = new THREE.Group(), head = new THREE.Group();
   const M = {
     skin: toon({ color: L.skin, spec: 0.1 }), suit: toon({ color: L.suit, spec: 0.25 }), suitD: toon({ color: L.suitD, spec: 0.2 }), hi: toon({ color: L.hi, spec: 0.5 }), hair: toon({ color: L.hair, spec: 0.55, size: 0.9 }),
@@ -56,8 +58,8 @@ export function createMechanic() {
   const skull = part(sphere(0.16), M.skin, head); skull.scale.set(0.95, 1.05, 0.95); skull.position.y = 0.16;
   const hairBack = part(sphere(0.178), M.hair, head); hairBack.scale.set(1, 1.02, 1); hairBack.position.set(0, 0.175, -0.04);
   const fringe = part(new THREE.SphereGeometry(0.17, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.46), M.hair, head); fringe.position.set(0, 0.185, 0.012); fringe.rotation.x = 0.28;
-  for (const s of [-1, 1]) { const side = part(capsule(0.05, 0.3), M.hair, head); side.position.set(s * 0.145, 0.13, -0.03); side.rotation.z = s * 0.06; side.rotation.x = 0.04; side.position.y = -0.14; }
-  const back = part(capsule(0.065, 0.32), M.hair, head); back.position.set(0, -0.13, -0.1);
+  for (const s of [-1, 1]) { const side = part(capsule(0.05, 0.3), M.hair, head); side.position.set(s * 0.145, 0.13, -0.03); side.rotation.z = s * 0.06; side.rotation.x = 0.04; side.position.y = -0.14; side.visible = !opts.short; }
+  const back = part(capsule(0.065, 0.32), M.hair, head); back.position.set(0, -0.13, -0.1); back.visible = !opts.short;
   const strap = part(new THREE.TorusGeometry(0.168, 0.012, 6, 24), M.dark, head, false); strap.rotation.x = Math.PI / 2 + 0.2; strap.position.set(0, 0.255, -0.02); strap.scale.set(1, 1.05, 1);
   for (const s of [-1, 1]) { const lens = part(new THREE.CylinderGeometry(0.046, 0.046, 0.024, 14), M.lens, head); lens.position.set(s * 0.058, 0.3, 0.085); lens.rotation.x = 1.0; const rim = part(new THREE.TorusGeometry(0.047, 0.01, 6, 14), M.dark, head, false); rim.position.copy(lens.position); rim.rotation.x = 1.0 + Math.PI / 2; }
   const eyes = [-1, 1].map((s) => { const e = part(sphere(0.024), M.eye, head, false); e.scale.set(1, 1.35, 0.5); e.position.set(s * 0.06, 0.17, 0.147); return e; });

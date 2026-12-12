@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { bake, toon } from './toon.ts';
 import { canvas, rng } from './kit.ts';
 import { benchTexture, cartCutout, cratesCutout, toolWall } from './clutter.ts';
+import { buildWing } from './wing.ts';
 import { INK, PALETTE } from './tokens.ts';
 import { createMechanic, type ArmGoal } from './figure.ts';
 import { GESTURES, blink, flyby, glance, hash, idleGesture, gesturePose, lampSway, sun, type Gesture } from './life.ts';
-import type { Mood } from './mechanic.ts';
+import type { Look, Mood } from './mechanic.ts';
 
 /**
  * The workshop as a living 3D diorama (visual direction: claude/3d_diorama_direction.md): a fixed, near-isometric camera looking into a cutaway team facility (back and right
@@ -61,8 +62,8 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   box(0.36, 0.08, HD * 2, M.trim, HW - 0.06, 1.18, 0); box(HW * 2 - 0.2, 0.08, 0.36, M.trim, -0.1, 1.18, -HD + 0.06);
   // backdrops seen through the door and the window: golden-hour sky and a skyline
   const skyTex = canvas(512, 256, (c, w, h) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#6bb8ff'); g.addColorStop(0.55, '#ffd9a0'); g.addColorStop(1, '#f3b27a'); c.fillStyle = g; c.fillRect(0, 0, w, h); c.fillStyle = '#fff4d8'; c.beginPath(); c.arc(w * 0.78, h * 0.5, 26, 0, 7); c.fill(); for (let i = 0; i < 4; i++) { c.fillStyle = 'rgba(255,255,255,.8)'; c.beginPath(); c.ellipse(60 + i * 120 + r() * 30, 50 + r() * 60, 40, 11, 0, 0, 7); c.fill(); } c.fillStyle = '#7d6aa8'; let x = 0; while (x < w) { const bw = 18 + r() * 34, bh = 30 + r() * 70; c.fillRect(x, h - bh, bw, bh); x += bw + 2; } c.fillStyle = '#5b4a85'; x = 8; while (x < w) { const bw = 14 + r() * 24, bh = 18 + r() * 40; c.fillRect(x, h - bh, bw, bh); x += bw + 6; } });
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(9, 5.6), new THREE.MeshBasicMaterial({ map: skyTex, toneMapped: false })); back.position.set(-3.3, 2.4, -HD - 2.5); room.add(back);
-  const side = new THREE.Mesh(new THREE.PlaneGeometry(10, 5), new THREE.MeshBasicMaterial({ map: skyTex, toneMapped: false })); side.rotation.y = -Math.PI / 2; side.position.set(HW + 3, 2.4, 2.1); room.add(side);
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(9, 5), new THREE.MeshBasicMaterial({ map: skyTex, toneMapped: false })); back.position.set(-3.3, 0.3, -HD - 2.5); room.add(back);
+  const side = new THREE.Mesh(new THREE.PlaneGeometry(4, 2.8), new THREE.MeshBasicMaterial({ map: skyTex, toneMapped: false })); side.rotation.y = -Math.PI / 2; side.position.set(HW + 0.6, 2.1, 1.7); room.add(side);
   // door frame and the rolling door (slats lowered by an amount that changes each visit)
   box(0.22, DH + 0.1, 0.4, M.steel, DX0, DH / 2, -HD + 0.05); box(0.22, DH + 0.1, 0.4, M.steel, DX1, DH / 2, -HD + 0.05); box(DX1 - DX0 + 0.4, 0.3, 0.4, M.steel, (DX0 + DX1) / 2, DH + 0.1, -HD + 0.05);
   const slats = new THREE.Group(); room.add(slats); animated.add(slats);
@@ -75,11 +76,12 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   box(HW * 2 - 0.2, 0.2, 0.18, M.steel, -0.1, HT - 0.4, -2.9);
   cylM(0.1, 0.1, HW * 2, M.steelL, 0, HT - 0.7, -HD + 0.35).rotation.z = Math.PI / 2;
   const lampG: { g: THREE.Group; ph: number }[] = [];
-  for (const [x, z] of [[-3.6, -2.9], [0.2, -2.9], [3.8, -2.9]] as const) {
-    const g = new THREE.Group(); g.position.set(x, HT - 0.25, z); room.add(g); animated.add(g);
+  const makeLamp = (x: number, z: number, parent: THREE.Object3D = room) => {
+    const g = new THREE.Group(); g.position.set(x, HT - 0.25, z); parent.add(g); animated.add(g);
     cylM(0.012, 0.012, 1.0, M.dark, 0, -0.5, 0, g, 5); const shade = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.3, 18, 1, true), toon({ color: '#f2a900', spec: 0.5, side: THREE.DoubleSide })); shade.position.y = -1.1; shade.castShadow = false; g.add(shade);
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff2c4', toneMapped: false })); bulb.position.y = -1.14; g.add(bulb); lampG.push({ g, ph: x + z });
-  }
+  };
+  for (const [x, z] of [[-3.6, -2.9], [0.2, -2.9], [3.8, -2.9]] as const) makeLamp(x, z);
   // ---------- back wall furniture: pegboard, banner, shelf, workbench
   // painted clutter (art/clutter.ts): the tool wall above the bench, the bench top, and two flat standing cut-outs. Textures are lit by the same toon ramp as the room; `gain` lifts the paint to match.
   const lit = (map: THREE.Texture, gain = 1.35, alpha = false) => { const m = toon({ map, color: '#ffffff', spec: 0 }); m.color.setScalar(gain); if (alpha) m.alphaTest = 0.5; return m; };
@@ -119,6 +121,10 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   // variable floor item (changes each visit): bucket, crate, coil or nothing
   const items = [0, 1, 2].map((k) => { const g = new THREE.Group(); g.position.set(-3.4 + k * 0.01, 0, -1.6 + 1.9 * k * 0.15); room.add(g); animated.add(g); if (k === 0) { cylM(0.2, 0.16, 0.34, M.blue, 0, 0.17, 0, g); } else if (k === 1) box(0.5, 0.3, 0.4, M.wood, 0, 0.15, 0, g); else { const t = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 6, 16), M.dark); t.rotation.x = Math.PI / 2; t.position.y = 0.06; g.add(t); } return g; });
   bake(room, new Set([...animated, ...flat, bayM, back, side, pegM, banM]));
+  // ---------- the staff wing (facility level 1): its own group, baked once, shown or hidden by `setLevel`
+  const wing = new THREE.Group(); wing.visible = false; root.add(wing);
+  const wingInfo = buildWing({ wing, M, HD, HT, box: (w, h, d, m, x, y, z, uv) => box(w, h, d, m, x, y, z, wing, uv), cyl: (rt, rb, h, m, x, y, z, seg) => cylM(rt, rb, h, m, x, y, z, wing, seg), lit, skyTex, lamp: (x, z) => makeLamp(x, z, wing), flat });
+  bake(wing, new Set([...animated, ...flat]));
   // ---------- the animated parts left unbaked: lamps, the screen's backdrop plane, the flying craft, dust
   const craft = new THREE.Group(); { const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.35, 4, 8), toon({ color: '#c8402f' })); b.rotation.z = Math.PI / 2; craft.add(b); const gl = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), new THREE.MeshBasicMaterial({ color: '#7be0ff', toneMapped: false })); gl.position.x = -0.22; craft.add(gl); } craft.visible = false; room.add(craft);
   const N = 36, dp = new Float32Array(N * 3), dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(dp, 3)), new THREE.PointsMaterial({ color: '#fff2c4', size: 0.06, transparent: true, opacity: 0.55, depthWrite: false })); dust.frustumCulled = false; room.add(dust);
@@ -168,6 +174,26 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   };
   drawScreen(0);
   let screenAt = -1, lookAtCache: THREE.Vector3 | null = null; void lookAtCache;
+  // ---------- staff in the wing: each keeps a station and cycles through idle actions (no walking)
+  let lvlT = 0, lvlV = 0; const tv = v3();
+  type Station = { x: number; z: number; yaw: number; look: THREE.Vector3 };
+  const mkStaff = (look: Look, short: boolean, st: Station, sd: number, kind: 'table' | 'counter') => {
+    const fig = createMechanic({ look, short }); fig.group.scale.setScalar(figH); fig.group.position.set(st.x, 0, st.z); fig.group.rotation.y = st.yaw; fig.group.visible = false; root.add(fig.group);
+    return {
+      fig,
+      update(t: number, dt: number) {
+        const slot = reduced ? 0 : Math.floor((t + sd * 3.1) / 9), h = hash(slot * 7 + sd), pose = h < 0.45 ? 0 : h < 0.75 ? 1 : 2;
+        let l: ArmGoal = { kind: 'cross' }, r: ArmGoal = { kind: 'cross' }, lk: THREE.Vector3 | null = st.look, lean = 0;
+        if (kind === 'table') { if (pose === 0) { l = r = { kind: 'tablet' }; lean = 0.04; lk = tv.set(st.x, 1.1, st.z).addScaledVector(dir(st.yaw), 0.6); } else if (pose === 2) { l = r = { kind: 'hip' }; lk = hash(slot + sd) < 0.5 ? viewerPt : st.look; } }
+        else if (pose === 0) { l = r = { kind: 'tool' }; lean = 0.1; } else if (pose === 2) { l = r = { kind: 'hip' }; lk = hash(slot + sd) < 0.5 ? viewerPt : st.look; }
+        fig.animate({ t, dt, seed: sd, speed: 0, phase: 0, lean, armL: l, armR: r, look: lk, mood: 'focused', blink: blink(t, sd), gesture: reduced ? null : idleGesture(t, sd) });
+      },
+    };
+  };
+  const staff = [
+    mkStaff({ skin: '#e2b48f', shade: '#c4946f', suit: '#46506a', suitD: '#343c52', hi: '#6fd3ff', hair: '#3a2a1c', hairD: '#5a4634', hairHi: '#c9ced8', iris: '#2f4f7a' }, true, wingInfo.engineer, 71, 'table'),
+    mkStaff({ skin: '#8a5a3c', shade: '#6e432b', suit: '#7a3f4a', suitD: '#5c2f38', hi: '#f2a900', hair: '#161420', hairD: '#2e2a3a', hairHi: '#c9ced8', iris: '#3a2a1c' }, false, wingInfo.barista, 113, 'counter'),
+  ];
   const api = {
     root,
     /** the car the room is built around (the spots and the walking route are relative to it) */
@@ -204,6 +230,9 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
       if (walking) look = tmp.set(pos.x, 1.4, pos.z).addScaledVector(dir(pos.yaw), 3);
       mech.animate({ t, dt, seed, speed: walking ? speed : 0, phase, lean: walking ? 0.06 : a.lean, armL: walking ? { kind: 'rest' } : a.l, armR: walking ? { kind: 'rest' } : a.r, look, mood, blink: blink(t, seed), gesture: g });
       void gesturePose;
+      // facility level: ease the camera out and show the wing and its staff
+      lvlV += (lvlT - lvlV) * Math.min(1, dt * 2.5); if (Math.abs(lvlT - lvlV) < 0.002) lvlV = lvlT;
+      const wingOn = lvlV > 0.01 || lvlT > 0; wing.visible = wingOn; for (const sf of staff) { sf.fig.group.visible = wingOn; if (wingOn) { sf.fig.group.updateMatrixWorld(true); sf.update(t, dt); } }
     },
     sun: (t: number) => sun(t),
     setMood(m: Mood) { mood = m; },
@@ -228,12 +257,17 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     setViewer(p: THREE.Vector3) { viewerPt.copy(p); },
     /** the fixed camera: near-isometric, from the front left; wider framing on narrow screens; `shift` pixels moves the picture left to make room for a panel */
     frame(camera: THREE.PerspectiveCamera, w: number, h: number, shift = 0) {
-      const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp);
-      camera.fov = DIO.fov; camera.aspect = asp; camera.near = 1; camera.far = 120;
-      camera.position.set(DIO.target.x + Math.sin(DIO.az) * Math.cos(DIO.elev) * d, DIO.target.y + Math.sin(DIO.elev) * d, DIO.target.z + Math.cos(DIO.az) * Math.cos(DIO.elev) * d); camera.lookAt(DIO.target);
+      const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp) * (1 + 0.56 * lvlV), tx = DIO.target.x - 3.7 * lvlV, tz = DIO.target.z + 2.3 * lvlV;
+      camera.fov = DIO.fov; camera.aspect = asp; camera.near = 1; camera.far = 160;
+      camera.position.set(tx + Math.sin(DIO.az) * Math.cos(DIO.elev) * d, DIO.target.y + Math.sin(DIO.elev) * d, tz + Math.cos(DIO.az) * Math.cos(DIO.elev) * d); camera.lookAt(tx, DIO.target.y, tz);
       if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
     },
     asideF: () => asideV,
+    /** facility level: 0 = the garage, 1 = the garage plus the staff wing (the camera pulls back to fit it) */
+    setLevel(n: number) { lvlT = n > 0 ? 1 : 0; if (lvlT) wing.visible = true; },
+    level: () => lvlT,
+    /** half-width of the shadow volume the room needs */
+    shadowHalf: () => 10 + 6 * lvlV,
     bounds: { HW, HD },
   };
   void PALETTE; void GESTURES; void mugOn;

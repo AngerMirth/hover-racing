@@ -133,7 +133,7 @@ async function start() {
     if (inspect) { const b = document.createElement('button'); b.textContent = 'Turntable'; b.onclick = () => { spin = !spin; b.blur(); }; angles.append(b); }
     $('ridegrp').hidden = !inspect; $('inspgrp').hidden = !inspect; $('hint').hidden = !inspect; $('shop').classList.toggle('inspect', inspect); $('hot-inspect').setAttribute('aria-pressed', String(inspect));
     $('hint').innerHTML = 'Drag to orbit, scroll to zoom. <kbd data-key="forward">W</kbd> <kbd data-key="reverse">S</kbd> thrust, <kbd data-key="left">A</kbd> <kbd data-key="right">D</kbd> steer, <kbd data-key="ride">Space</kbd> ride height.';
-    stage.hangar.visible = inspect; stage.catcher.visible = !inspect && !d3; stands.visible = !inspect; dio.show(d3 && !inspect); $('shop').classList.toggle('d3', d3); const sc = stage.key.shadow.camera as THREE.OrthographicCamera, sz = d3 && !inspect ? 10 : 6; Object.assign(sc, { left: -sz, right: sz, top: sz, bottom: -sz }); sc.updateProjectionMatrix(); stage.key.shadow.map?.dispose(); stage.key.shadow.map = null; resize();
+    stage.hangar.visible = inspect; stage.catcher.visible = !inspect && !d3; stands.visible = !inspect; dio.show(d3 && !inspect); $('shop').classList.toggle('d3', d3); const sc = stage.key.shadow.camera as THREE.OrthographicCamera, sz = d3 && !inspect ? (dio.level() ? 16 : 10) : 6; Object.assign(sc, { left: -sz, right: sz, top: sz, bottom: -sz }); sc.updateProjectionMatrix(); stage.key.shadow.map?.dispose(); stage.key.shadow.map = null; resize();
   }
   const toggleInspect = () => { inspect = !inspect; shop.focus(false, true); if (inspect) spin = true; modeUi(); };
   tap('hot-inspect', toggleInspect); tap('dk-exit', toggleInspect);
@@ -306,6 +306,11 @@ async function start() {
   $('pausebtn').onclick = () => setPause(true); $('resume').onclick = () => setPause(false);
   document.addEventListener('visibilitychange', () => { if (document.hidden) setPause(true); });
   $('full').onclick = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { $('savestate').textContent = 'Fullscreen is not available here'; } };
+  // TESTING TOGGLE: the facility level (0 = garage, 1 = garage + staff wing). It will come from sponsorship and league progress once the finance system exists; until then the player flips it here.
+  let facility = 0; try { facility = localStorage.getItem('hover.facility') === '1' ? 1 : 0; } catch { /* storage may be unavailable */ }
+  dio.setLevel(facility);
+  const facBtn = $('facility'), facLabel = () => { facBtn.textContent = `Facility (testing): ${facility ? 'garage + staff wing' : 'garage only'}`; facBtn.setAttribute('aria-pressed', String(!!facility)); };
+  facBtn.onclick = () => { facility = facility ? 0 : 1; try { localStorage.setItem('hover.facility', String(facility)); } catch { /* optional */ } dio.setLevel(facility); facLabel(); modeUi(); facBtn.blur(); }; facLabel();
   const sceneBtn = $('scene3d'), sceneLabel = () => { sceneBtn.textContent = `Workshop scene: ${d3 ? '3D diorama' : '2D illustration'}`; sceneBtn.setAttribute('aria-pressed', String(d3)); };
   sceneBtn.onclick = () => { d3 = !d3; try { localStorage.setItem('hover.scene', d3 ? '3d' : '2d'); } catch { /* optional */ } if (!d3) { for (const [id, [x, y]] of Object.entries(hot0)) { $(id).style.setProperty('--x', x); $(id).style.setProperty('--y', y); } } sceneLabel(); modeUi(); sceneBtn.blur(); }; sceneLabel();
   $('buildinfo').textContent = `Hover Racing - ${typeof __BUILD__ === 'string' ? __BUILD__ : 'dev'}`;
