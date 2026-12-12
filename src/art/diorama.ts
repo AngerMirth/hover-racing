@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { bake, toon } from './toon.ts';
 import { canvas, rng } from './kit.ts';
+import { benchTexture, cartCutout, cratesCutout, toolWall } from './clutter.ts';
 import { INK, PALETTE } from './tokens.ts';
 import { createMechanic, type ArmGoal } from './figure.ts';
 import { GESTURES, blink, flyby, glance, hash, idleGesture, gesturePose, lampSway, sun, type Gesture } from './life.ts';
@@ -80,15 +81,24 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff2c4', toneMapped: false })); bulb.position.y = -1.14; g.add(bulb); lampG.push({ g, ph: x + z });
   }
   // ---------- back wall furniture: pegboard, banner, shelf, workbench
-  const peg = canvas(512, 256, (c, w, h) => { c.fillStyle = '#5a6272'; c.fillRect(0, 0, w, h); c.fillStyle = 'rgba(0,0,0,.25)'; for (let y = 10; y < h; y += 20) for (let x = 10; x < w; x += 20) c.fillRect(x, y, 3, 3); c.fillStyle = '#d6dbe6'; c.strokeStyle = INK; c.lineWidth = 3; for (let i = 0; i < 6; i++) { c.save(); c.translate(40 + i * 80, 60 + (i % 2) * 40); c.fillRect(-6, 0, 12, 110); c.strokeRect(-6, 0, 12, 110); c.beginPath(); c.arc(0, -4, 17, 0, 7); c.fillStyle = '#f2a900'; c.fill(); c.stroke(); c.restore(); } });
-  const pegM = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.7), new THREE.MeshBasicMaterial({ map: peg, toneMapped: false })); pegM.position.set(3.6, 2.5, -HD + 0.17); room.add(pegM); box(3.5, 0.08, 0.1, M.trim, 3.6, 3.38, -HD + 0.2); box(3.5, 0.08, 0.1, M.trim, 3.6, 1.62, -HD + 0.2);
+  // painted clutter (art/clutter.ts): the tool wall above the bench, the bench top, and two flat standing cut-outs. Textures are lit by the same toon ramp as the room; `gain` lifts the paint to match.
+  const lit = (map: THREE.Texture, gain = 1.35, alpha = false) => { const m = toon({ map, color: '#ffffff', spec: 0 }); m.color.setScalar(gain); if (alpha) m.alphaTest = 0.5; return m; };
+  const pegM = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 1.76), lit(canvas(1792, 900, toolWall), 1.6)); pegM.position.set(3.6, 2.5, -HD + 0.17); pegM.receiveShadow = true; room.add(pegM); box(3.5, 0.08, 0.1, M.trim, 3.6, 3.38, -HD + 0.2); box(3.5, 0.08, 0.1, M.trim, 3.6, 1.62, -HD + 0.2);
+  const flat: THREE.Object3D[] = [];
+  const benchM = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.85), lit(canvas(2048, 486, benchTexture), 1.25)); benchM.rotation.x = -Math.PI / 2; benchM.position.set(3.2, 1.026, -HD + 0.65); benchM.receiveShadow = true; room.add(benchM); flat.push(benchM);
+  const shadowTex = canvas(128, 64, (c, w, h) => { const g = c.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2); g.addColorStop(0, 'rgba(14,16,38,.5)'); g.addColorStop(1, 'rgba(14,16,38,0)'); c.fillStyle = g; c.save(); c.scale(1, h / w); c.fillRect(0, 0, w, w); c.restore(); });
+  const cutout = (draw: (c: CanvasRenderingContext2D, w: number, h: number) => void, pw: number, ph: number, wm: number, x: number, z: number) => {
+    const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = DIO.az; room.add(g); const hm = (wm * ph) / pw;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(wm, hm), lit(canvas(pw, ph, draw), 1.35, true)); m.position.y = hm / 2; m.receiveShadow = true; g.add(m);
+    const sd = new THREE.Mesh(new THREE.PlaneGeometry(wm * 1.5, wm * 0.55), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, toneMapped: false })); sd.rotation.x = -Math.PI / 2; sd.position.set(wm * 0.22, 0.014, -wm * 0.12); g.add(sd); flat.push(g);
+  };
+  cutout(cartCutout, 384, 440, 1.15, 2.1, -2.8); cutout(cratesCutout, 384, 420, 1.3, -1.2, -3.85);
   const banner = canvas(512, 128, (c, w, h) => { c.fillStyle = '#c8402f'; c.fillRect(0, 0, w, h); c.fillStyle = '#f2a900'; c.fillRect(0, h - 16, w, 16); c.fillStyle = '#fff3d6'; c.font = "italic 700 58px 'Chakra Petch', sans-serif"; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('FEEDER LEAGUE', w / 2, h / 2 - 6); });
   const banM = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.65), new THREE.MeshBasicMaterial({ map: banner, toneMapped: false })); banM.position.set(-6.0 + 0.0, 4.15, -HD + 0.18); banM.position.set(0.9, 4.35, -HD + 0.18); room.add(banM); box(2.7, 0.7, 0.05, M.dark, 0.9, 4.35, -HD + 0.14);
   // workbench along the back wall, right part
   box(3.6, 0.12, 0.85, M.wood, 3.2, 0.96, -HD + 0.65); box(3.6, 0.8, 0.8, M.steel, 3.2, 0.48, -HD + 0.65); for (const x of [1.6, 3.2, 4.8]) box(0.9, 0.5, 0.02, M.dark, x, 0.55, -HD + 1.07);
   const vice = box(0.3, 0.2, 0.3, M.red, 4.5, 1.12, -HD + 0.6); void vice; box(0.12, 0.08, 0.5, M.steelL, 4.5, 1.26, -HD + 0.6);
   const mug = cylM(0.07, 0.065, 0.13, M.cream, 1.9, 1.08, -HD + 0.45); mug.userData.mug = true;
-  box(0.34, 0.025, 0.24, M.dark, 2.6, 1.03, -HD + 0.75).rotation.z = 0.05; for (let i = 0; i < 3; i++) cylM(0.04, 0.04, 0.05, M.plum, 3.5 + i * 0.12, 1.05, -HD + 0.45);
   // parts shelving on the back wall (left of the bench) and a rack beside the door
   for (const y of [1.3, 2.2, 3.1]) box(1.5, 0.07, 0.5, M.steel, -5.65, y, -HD + 0.38);
   for (let i = 0; i < 3; i++) for (let k = 0; k < 2; k++) { box(0.5, 0.45, 0.4, (i + k) % 2 ? M.teal : M.blue, -6.0 + k * 0.7, 1.55 + i * 0.9, -HD + 0.4); }
@@ -108,7 +118,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([v3(-2.7, 0.04, 1.0), v3(-3.6, 0.04, 2.2), v3(-4.3, 0.04, 2.5), v3(-5.0, 0.04, 2.0)]), 20, 0.035, 6), M.dark); room.add(cable);
   // variable floor item (changes each visit): bucket, crate, coil or nothing
   const items = [0, 1, 2].map((k) => { const g = new THREE.Group(); g.position.set(-3.4 + k * 0.01, 0, -1.6 + 1.9 * k * 0.15); room.add(g); animated.add(g); if (k === 0) { cylM(0.2, 0.16, 0.34, M.blue, 0, 0.17, 0, g); } else if (k === 1) box(0.5, 0.3, 0.4, M.wood, 0, 0.15, 0, g); else { const t = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 6, 16), M.dark); t.rotation.x = Math.PI / 2; t.position.y = 0.06; g.add(t); } return g; });
-  bake(room, new Set([...animated, bayM, back, side, pegM, banM]));
+  bake(room, new Set([...animated, ...flat, bayM, back, side, pegM, banM]));
   // ---------- the animated parts left unbaked: lamps, the screen's backdrop plane, the flying craft, dust
   const craft = new THREE.Group(); { const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.35, 4, 8), toon({ color: '#c8402f' })); b.rotation.z = Math.PI / 2; craft.add(b); const gl = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), new THREE.MeshBasicMaterial({ color: '#7be0ff', toneMapped: false })); gl.position.x = -0.22; craft.add(gl); } craft.visible = false; room.add(craft);
   const N = 36, dp = new Float32Array(N * 3), dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(dp, 3)), new THREE.PointsMaterial({ color: '#fff2c4', size: 0.06, transparent: true, opacity: 0.55, depthWrite: false })); dust.frustumCulled = false; room.add(dust);
