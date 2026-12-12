@@ -8,7 +8,7 @@ import type { Mood } from './mechanic.ts';
 
 /**
  * The workshop as a living 3D diorama (visual direction: claude/3d_diorama_direction.md): a fixed, near-isometric camera looking into a cutaway team facility (back and right
- * walls standing, roof opened to its trusses), built from the same toon materials and inked outlines as the cars. The player only observes; the mechanic walks between
+ * walls standing, roof opened to its trusses), built from the same toon materials and inked outlines as the cars. The player only observes; the mechanic keeps a station beside the car and
  * tasks and reacts to what the player does. The room is a presentation layer: what she does comes from the game state handed in (`setContext`) and from the player's actions.
  * Same public surface as the 2D `workshopArt`, so the app can switch between them.
  */
@@ -118,31 +118,19 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   const clickable = mech.hit;
   let carObj: THREE.Object3D | null = null;
   const C = () => carObj ? carObj.position : DIO.car;
-  const SPOT: Record<Task, () => Spot> = {
-    idle: () => ({ x: 2.7, z: 2.9, yaw: Math.atan2(C().x - 2.7, C().z - 2.9) }),
-    tablet: () => ({ x: 3.0, z: 1.1, yaw: Math.atan2(C().x - 3.0, C().z - 1.1) }),
-    inspect: () => ({ x: C().x + 2.6, z: C().z + 1.8, yaw: Math.atan2(-2.6, -1.8) }),
-    bench: () => ({ x: 3.2, z: -HD + 1.35, yaw: Math.PI }), screen: () => ({ x: HW - 1.25, z: -2.4, yaw: Math.PI / 2 }),
-    watch: () => ({ x: -3.3, z: -HD + 1.4, yaw: Math.PI }), chest: () => ({ x: -4.65, z: 2.5, yaw: -Math.PI / 2 }),
-  };
+  /** one station beside the car; the actions below all happen in place (no walking: it did not read naturally yet) */
+  const STATION = (): Spot => ({ x: C().x + 3.4, z: C().z + 0.7, yaw: Math.atan2(-3.4, -0.7) });
+  const SPOT: Record<Task, () => Spot> = { idle: STATION, tablet: STATION, inspect: STATION, bench: STATION, screen: STATION, watch: STATION, chest: STATION };
   const DUR: Record<Task, [number, number]> = { idle: [6, 11], tablet: [9, 16], inspect: [8, 14], bench: [10, 18], screen: [7, 12], watch: [5, 9], chest: [7, 12] };
   // ---------- state
   let t0 = 0, lastT = 0, seed = 1, reduced = false, ctx: Context = { garage: false }, mood: Mood = 'focused', gest: { name: Gesture; t: number } | null = null, asideV = 0, asideT = 0, doorOpen = 0.4, mugOn = true;
-  let task: Task = 'idle', mode: 'doing' | 'walking' = 'doing', until = 8, route: { x: number; z: number }[] = [], pos = { x: 2.7, z: 2.9, yaw: 0 }, phase = 0, speed = 0, taskN = 0, lookReq: { to: string; until: number } | null = null, forced: Task | null = null, greetUntil = 0;
-  const clampPos = (x: number, z: number) => ({ x: Math.min(HW - 0.9, Math.max(-HW + 0.9, x)), z: Math.min(HD + 0.6, Math.max(-HD + 0.9, z)) });
-  /** a path that goes round the car rather than through it */
-  const path = (a: { x: number; z: number }, b: { x: number; z: number }) => {
-    const c = C(), R = 3.0, dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz || 1, u = Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.z - a.z) * dz) / L2)), px = a.x + dx * u, pz = a.z + dz * u;
-    if (Math.hypot(px - c.x, pz - c.z) >= R) return [b];
-    const nx = px - c.x, nz = pz - c.z, nl = Math.hypot(nx, nz) || 1, sgn = nl < 0.05 ? 1 : 1; void sgn;
-    const m = clampPos(c.x + (nx / nl) * (R + 0.2), c.z + (nz / nl) * (R + 0.2)); return [m, b];
-  };
+  let task: Task = 'idle', mode: 'doing' | 'walking' = 'doing', until = 8, route: { x: number; z: number }[] = [], pos = { x: 2.9, z: 1.2, yaw: 0 }, phase = 0, speed = 0, taskN = 0, lookReq: { to: string; until: number } | null = null, forced: Task | null = null, greetUntil = 0;
   const pick = (): Task => {
-    const w: Record<Task, number> = ctx.garage ? { idle: 0.6, tablet: 2.2, inspect: 3, bench: 0.7, screen: 1.6, watch: 0.4, chest: 1.2 } : { idle: 1.2, tablet: 1.4, inspect: 1.1, bench: 2.2, screen: 1.3, watch: 1.2, chest: 1.1 };
+    const w: Record<Task, number> = ctx.garage ? { idle: 0.5, tablet: 3, inspect: 2.2, bench: 0, screen: 0, watch: 0, chest: 0 } : { idle: 1.3, tablet: 2.4, inspect: 1.5, bench: 0, screen: 0, watch: 0, chest: 0 };
     let sum = 0; const ks = Object.keys(w) as Task[]; for (const k of ks) if (k !== task) sum += w[k];
-    let x = hash(seed * 31 + taskN * 7 + 3) * sum; for (const k of ks) { if (k === task) continue; x -= w[k]; if (x <= 0) return k; } return 'idle';
+    let x = hash(seed * 31 + taskN * 7 + 3) * sum; for (const k of ks) { if (k === task || !w[k]) continue; x -= w[k]; if (x <= 0) return k; } return 'idle';
   };
-  const begin = (k: Task, now: number) => { task = k; taskN++; const s = SPOT[k](); route = path(pos, clampPos(s.x, s.z)); route.push({ x: s.x, z: s.z }); mode = 'walking'; until = now + DUR[k][0] + hash(seed * 13 + taskN) * (DUR[k][1] - DUR[k][0]); };
+  const begin = (k: Task, now: number) => { task = k; taskN++; mode = 'doing'; route = []; until = now + DUR[k][0] + hash(seed * 13 + taskN) * (DUR[k][1] - DUR[k][0]); };
   const setAt = (k: Task) => { task = k; const s = SPOT[k](); pos = { x: s.x, z: s.z, yaw: s.yaw }; mode = 'doing'; route = []; };
   const lookPoint = (name: string): THREE.Vector3 | null => {
     const c = C(); switch (name) { case 'car': return v3(c.x, 0.9, c.z); case 'viewer': return viewerPt; case 'door': return v3(-3.3, 2.2, -HD); case 'lamp': return v3(-0.3, 4.2, -1.0); case 'floor': return v3(pos.x + 0.3, 0.1, pos.z + 0.8); case 'tablet': return null; case 'tool': return null; default: return null; }
@@ -153,7 +141,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     const c = C(), s = SPOT[k]();
     switch (k) {
       case 'tablet': return { l: { kind: 'tablet' }, r: { kind: 'tablet' }, lean: 0.04, look: hp.set(pos.x, 1.15, pos.z).addScaledVector(dir(pos.yaw), 0.6) };
-      case 'inspect': { const sw = Math.sin(now * 0.45) * 0.5; return { l: { kind: 'hip' }, r: { kind: 'world', at: v3(c.x + sw, 1.0, c.z - 0.2 + Math.sin(now * 0.31) * 0.6) }, lean: 0.28, look: v3(c.x + sw, 0.9, c.z) }; }
+      case 'inspect': { const sw = Math.sin(now * 0.4) * 1.1; return { l: { kind: 'cross' }, r: { kind: 'cross' }, lean: 0.03, look: v3(c.x + sw * 0.6, 0.9, c.z + sw) }; }
       case 'bench': return { l: { kind: 'tool' }, r: { kind: 'tool' }, lean: 0.22, look: v3(pos.x + Math.sin(now * 0.4) * 0.5, 1.0, -HD + 0.7) };
       case 'chest': return { l: { kind: 'tool' }, r: { kind: 'tool' }, lean: 0.2, look: v3(-5.6, 0.9, 2.5) };
       case 'screen': return { l: { kind: 'hip' }, r: { kind: 'world', at: v3(HW - 0.35, 1.75 + Math.sin(now * 0.7) * 0.12, -2.4 + Math.sin(now * 0.45) * 0.5) }, lean: 0.03, look: v3(HW, 2.1, -2.4) };
