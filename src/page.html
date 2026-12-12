@@ -162,6 +162,9 @@ body { background:#0c0f14; }
 #pause strong { font:italic 700 56px var(--display); letter-spacing:.14em; color:#fff3d6; -webkit-text-stroke:10px var(--ink); }
 #race button[aria-pressed=true] { background:#3b2f19; }
 @media (max-width:700px) { #tower { font-size:11px; } .tr { top:238px; } #lights { top:auto; bottom:34%; } #speed { font-size:50px; } #banner { font-size:34px; } }
+#s-note{white-space:pre-line}
+#wkgrp[hidden]{display:none}
+#wkgrp{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 </style>
 <div class="wrap">
 <header>
@@ -191,6 +194,7 @@ body { background:#0c0f14; }
       <button class="hot" id="hot-report" style="--x:16.5;--y:67;--d:1.8s">Build report</button>
       <button id="talk" aria-label="Talk to the mechanic" title="Have a word with the mechanic"></button>
       <div id="dock" class="panel">
+        <div class="grp" id="wkgrp" hidden><button id="approve" class="primary"></button><span id="wk-note" class="hint"></span></div>
         <div class="grp"><span class="lab">View</span><div id="angles" class="chips"></div></div>
         <div class="grp" id="ridegrp" hidden><span class="lab">Ride height <b id="ride"></b></span><div id="rides" class="chips"></div></div>
         <button id="damage" role="switch" aria-pressed="false">Show damage</button>

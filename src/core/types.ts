@@ -52,7 +52,7 @@ export interface DriverProfile {
 export interface CarEntry { teamId: string; driverId: string; build: CarBuild; ride?: RideHeight; adjustableRide?: boolean; launchDelay?: number; /** driver edge from adaptive difficulty (0 = baseline), see core/adaptive.ts */ edge?: number }
 export interface Team { id: string; name: string; entries: CarEntry[] } // player: exactly 1; rivals: 1 or 2
 
-export interface RaceFormat { kind: 'sprint' | 'endurance'; laps: number; trackId: string }
+export interface RaceFormat { kind: 'sprint' | 'endurance' | 'qualifying'; laps: number; trackId: string }
 /** How one driver feels about another (0..1, 0.5 neutral). Rivals consult this when deciding whether to challenge. Filled in by the relationship system later. */
 export interface RaceRelation { from: string; to: string; regard: number; respect: number }
 /** cars are in grid order (first = pole). */

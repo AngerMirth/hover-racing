@@ -31,7 +31,7 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
-export interface RaceOptions { layout?: Layout; edge?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[] }): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
+export interface RaceOptions { layout?: Layout; edge?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[] }): string }; /** a qualifying lap: the field is the player's car alone, one flying lap from a rolling start; `onLap` gets the time (seconds) and returns a line for the results panel */ qualifying?: { onLap(time: number): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
 
 /** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
 const CAMS = {
@@ -45,7 +45,7 @@ export function startRace(o: RaceOptions) {
   const layout = o.layout ?? KESTREL, TRACK: Track = createTrack(layout), LAPS = o.laps ?? layout.laps ?? 4;
   const seed = o.seed ?? ((Date.now() & 0x7fffffff) || 1);
   const { entry, field } = o.field ?? makeField({ teamId: 'player-team', driverId: o.driver.id, build: o.build }, o.driver, seed, FIELD, GRID_SLOT, o.edge ?? 0);
-  const race = createRace({ format: { kind: 'sprint', laps: LAPS, trackId: TRACK.id }, ...entry, seed }, TRACK);
+  const race = createRace({ format: { kind: o.qualifying ? 'qualifying' : 'sprint', laps: o.qualifying ? 1 : LAPS, trackId: TRACK.id }, ...entry, seed }, TRACK);
   const N = race.cars.length, pi = race.cars.findIndex((c) => c.id === o.driver.id), car = race.cars[pi];
   setRide(car, o.ride); // rivals are already on the height they committed to; only the player's team can change during the race
   const approaches = field.map((f) => f.approach), names = new Map(entry.drivers.map((d) => [d.id, d.name])), byId = new Map(race.cars.map((c) => [c.id, c]));
@@ -147,7 +147,7 @@ export function startRace(o: RaceOptions) {
       if (e.kind === 'ride' && mine) { const rank = { low: 0, medium: 1, high: 2 } as const, now = rank[e.detail as keyof typeof rank]; audio?.servo(now > heardRide); heardRide = now; }
       if (e.kind === 'dive' && e.cars[1] === car.id) say(`${(names.get(e.cars[0]) ?? '').split(' ').pop()?.toUpperCase()} DIVES`, 1.2);
       if (e.kind === 'lap' && mine && Number(e.detail) < LAPS) say(`LAP ${Number(e.detail) + 1}  ·  ${clock(car.lapTimes[car.lapTimes.length - 1])}`, 2);
-      if (e.kind === 'finish' && mine) { finish(); o.onResult?.({ bestClean: car.bestClean, build: o.build, track: TRACK }); }
+      if (e.kind === 'finish' && mine) { if (o.qualifying) qualified(); else { finish(); o.onResult?.({ bestClean: car.bestClean, build: o.build, track: TRACK }); } }
     }
   }
   /** The race runs on in real time after the player takes the flag. A box offers Leave (the rest of the race is run behind a cover, however long that takes) or Continue (watch it out; the final results come when the last car is home, and only then). */
@@ -157,6 +157,12 @@ export function startRace(o: RaceOptions) {
     done = true; say(''); finishedAt = race.time;
     if (everyoneHome()) { phase = 'over'; report(); return; }
     phase = 'asked'; $('finishtitle').textContent = `Race finished: ${ordinal(race.finishOrder.indexOf(car.id) + 1)}!`; $('finishbox').hidden = false;
+  }
+  /** The flying lap is done: nothing else to watch, so the result goes straight up. */
+  function qualified() {
+    done = true; phase = 'over'; say(''); const lap = car.lapTimes[0], line = o.qualifying!.onLap(lap), list = $('laps'); list.textContent = '';
+    const li = document.createElement('li'); li.textContent = `Qualifying lap: ${clock(lap)}`; list.append(li);
+    $('total').textContent = line; $('results').querySelector('strong')!.textContent = 'Qualifying complete'; $('again').hidden = true; $('results').hidden = false;
   }
   const onContinue = () => { if (phase !== 'asked') return; phase = 'waiting'; $('finishbox').hidden = true; };
   /** Runs the rest of the race to the flag without drawing it, behind the cover (about 30 ms at a time so the cover stays alive). */
@@ -325,7 +331,7 @@ export function startRace(o: RaceOptions) {
         const order = standings(), pos = order.indexOf(car) + 1;
         $('speed').textContent = String(Math.round(speed * 3.6));
         boardClock -= dt; if (boardClock <= 0) { boardClock = 0.5; boardInfo = { lap: `LAP ${Math.max(1, order[0].lap)}/${LAPS}`, rows: order.slice(0, 6).map((c, i) => `${String(i + 1).padStart(2)}  ${c === car ? 'YOU' : (names.get(c.id) ?? '').toUpperCase().slice(0, 13)}`) }; }
-        $('lapline').textContent = `P${pos}/${N}  ·  LAP ${Math.max(1, car.lap)}/${LAPS}`;
+        $('lapline').textContent = o.qualifying ? (car.lap > 0 ? 'FLYING LAP' : 'QUALIFYING  ·  RUN-UP') : `P${pos}/${N}  ·  LAP ${Math.max(1, car.lap)}/${LAPS}`;
         { const b = Math.round(car.boost * 100), el = $('assist'), bad = car.malus > 0; el.hidden = b < 1 && !bad; if (bad) el.textContent = `RACE CONTROL MALUS −10%  ·  ${car.malus.toFixed(1)} s`; else if (b >= 1) el.textContent = `RACE CONTROL ASSIST +${b}%`; }
         $('times').textContent = `${clock(car.lap > 0 ? race.time - car.lapStart : 0)}${car.lapTimes.length ? `   best ${clock(Math.min(...car.lapTimes))}` : ''}`;
         document.querySelectorAll<HTMLElement>('#ridebar span').forEach((e) => { e.classList.toggle('on', e.dataset.r === car.ride); e.classList.toggle('pend', e.dataset.r === car.pending && car.pending !== car.ride); });

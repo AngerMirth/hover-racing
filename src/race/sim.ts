@@ -38,7 +38,7 @@ export interface CarState {
   progress: number; lap: number; lapStart: number; lapTimes: number[]; finished: boolean;
 }
 export interface RaceState {
-  track: Track; laps: number; seed: number; time: number; countdown: number; cars: CarState[]; events: RaceEvent[];
+  track: Track; laps: number; flying: boolean; seed: number; time: number; countdown: number; cars: CarState[]; events: RaceEvent[];
   finishOrder: string[]; touch: Map<string, number>; profiles: Record<string, DriverProfile>; relations: Map<string, { regard: number; respect: number }>;
 }
 /** How `from` feels about `to`. Neutral when nothing is known. */
@@ -60,9 +60,11 @@ export function surfaceGrip(r: RaceState, s: number, lap: number) {
 /** Put a stationary car straight onto a ride height (used on the grid). */
 export function setRide(c: CarState, ride: RideHeight) { c.ride = c.pending = ride; c.arm = 0; c.target = RIDE[ride]; c.y = c.ground + RIDE[ride]; }
 
+/** A qualifying lap is a flying lap: the car starts this far (m) before the line and the lap is timed from the line. */
+export const QUALI_RUNUP = 220;
 export function createRace(entry: RaceEntry, track: Track): RaceState {
   const cars = entry.cars.map((c, i): CarState => {
-    const s = (track.length - 8 - (i >> 1) * 12 - (i % 2) * 5) % track.length, p = track.samples[Math.floor(s / track.step)], lat = entry.cars.length > 1 ? (i % 2 ? -4 : 4) : 0;
+    const s = entry.format.kind === 'qualifying' ? track.length - QUALI_RUNUP : (track.length - 8 - (i >> 1) * 12 - (i % 2) * 5) % track.length, p = track.samples[Math.floor(s / track.step)], lat = entry.cars.length > 1 ? (i % 2 ? -4 : 4) : 0;
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
     return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 },
       x, z, y: elevAt(track, at.s) + RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: elevAt(track, at.s), index: at.index, s: at.s, lat: at.lat,
@@ -70,7 +72,7 @@ export function createRace(entry: RaceEntry, track: Track): RaceState {
   });
   cars.forEach((c, i) => { c.eff = c.stats; setRide(c, entry.cars[i].ride ?? 'medium'); });
   const relations = new Map((entry.relations ?? []).map((x) => [`${x.from}>${x.to}`, { regard: x.regard, respect: x.respect }] as const));
-  return { track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3.2 + 0.8 * noise(entry.seed, 91), cars, events: [], finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
+  return { flying: entry.format.kind === 'qualifying', track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3.2 + 0.8 * noise(entry.seed, 91), cars, events: [], finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
 }
 
 /**
@@ -339,7 +341,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   if (live && !c.finished && c.progress >= c.lap * t.length) {
     if (c.lap > 0) { const lt = r.time - c.lapStart; c.lapTimes.push(lt); if (!c.tainted) c.bestClean = Math.min(c.bestClean, lt); event('lap', String(c.lap)); }
     c.tainted = false;
-    c.lapStart = c.lap > 0 ? r.time : 0; c.lap++;
+    c.lapStart = c.lap > 0 || r.flying ? r.time : 0; c.lap++;
     if (c.lap > r.laps) { c.finished = true; c.lap = r.laps; event('finish'); r.finishOrder.push(c.id); }
   }
 }

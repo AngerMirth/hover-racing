@@ -23,7 +23,8 @@ import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
 import { playRound } from '../world/simulate.ts';
 import { completeTransition, playerOffer, prepareTransition } from '../world/transition.ts';
-import { advance, configOf, currentSeason, nextRound, playerLeague, startSeason } from '../world/advance.ts';
+import { advance, configOf, currentSeason, nextRound, playerLeague, startSeason, weekendOf } from '../world/advance.ts';
+import { gridFromTimes, rivalQualifying } from '../world/qualifying.ts';
 import { formatDay, leagueOf } from '../world/config.ts';
 import { leagueStandings } from '../world/standings.ts';
 import { fieldFromWorld } from '../world/field.ts';
@@ -126,7 +127,7 @@ async function start() {
   function show(v: typeof view) {
     const entering = v === 'workshop' && view !== 'workshop'; view = v;
     for (const id of ['workshop', 'season', 'track', 'saves'] as const) { $(id).hidden = id !== v; $(`tab-${id}`).setAttribute('aria-selected', String(id === v)); }
-    if (v === 'workshop') $('shopcar').prepend(el);
+    if (v === 'workshop') { $('shopcar').prepend(el); weekendUi(); }
     if (entering) { shop.newVisit((Math.random() * 1e9) | 0, t); nextMutter = t + 30 + Math.random() * 30; if (Math.random() < 0.7) setTimeout(() => { if (view === 'workshop') say(chatter.greet(), { look: 'viewer' }); }, 1100); }
     if (v === 'season') renderSeason();
     if (v === 'track') { const b = build(); $('carline').textContent = `Your car: #${b.number}, ${CHASSIS[b.chassis]}, ${MOUNTS[b.mount]}, ${b.emitters} emitters.`; }
@@ -147,13 +148,55 @@ async function start() {
   // ---- season: the championship decides the order of events; the player decides when to move on
   function seasonRound() {
     const w = save.world!, nr = nextRound(w)!, lid = playerLeague(w), layout = CIRCUITS.find((c) => c.id === nr.round.circuit) ?? KESTREL, seed = hash(w.seed, currentSeason(w).year, nr.round.id) & 0x7fffffff || 1;
-    const edge = fieldEdge(save.career.adapt?.index ?? 0, lid), field = fieldFromWorld(w, lid, seed, clone(build()), edge);
+    const edge = fieldEdge(save.career.adapt?.index ?? 0, lid), wk = weekendOf(currentSeason(w), nr.round.id), field = fieldFromWorld(w, lid, seed, clone(build()), edge, 11, wk?.quali?.order);
     return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, edge, field, season: { onRace: ({ order, dnf }: { order: string[]; dnf: string[] }) => {
       const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; markDirty();
       const rows = leagueStandings(r.world, currentSeason(r.world), lid), me = rows.findIndex((x) => x.driverId === save.career.driver.id);
       return `Championship: ${rows[me].points} points, ${me + 1}${['st', 'nd', 'rd'][me] ?? 'th'} of ${rows.length}.${currentSeason(r.world).status === 'complete' ? ' That was the last round of the season.' : ''}`;
     } } };
   }
+  // ---- race weekend: garage approval, one flying qualifying lap, final approval, race. The championship fixes the order; the player chooses when to move on.
+  const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
+  const ord = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')}`;
+  const stageNow = () => { const w = save.world; if (!w) return null; const s = currentSeason(w), nr = nextRound(w); return nr ? weekendOf(s, nr.round.id)?.stage ?? null : null; };
+  function weekendNote(roundId: string) {
+    const w = save.world!, wk = weekendOf(currentSeason(w), roundId)!, names = ['garageQ', 'qualifying', 'garageR', 'race'], at = names.indexOf(wk.stage), labels = ['Garage: approve the car', 'Qualifying lap', 'Garage: final approval', 'Race'];
+    let out = labels.map((l, i) => `${i < at ? '✓' : i === at ? '▶' : '·'} ${l}`).join('   ');
+    if (wk.quali) { const me = save.career.driver.id, t = wk.quali.times, o = wk.quali.order, pos = o.indexOf(me) + 1; out += `\nQualifying: pole ${w.drivers[o[0]].name} ${fmt(t[o[0]])}. You ${Number.isFinite(t[me]) ? `${ord(pos)} (${fmt(t[me])})` : 'set no time and start last'}. The grid is set.`; }
+    return out + '\nThe championship sets the order; qualifying is one flying lap, with no practice. A result is final and cannot be re-run (quitting a race changes nothing; abandoning the qualifying lap leaves you with no time).';
+  }
+  function weekendButtons(add: (label: string, f: () => void, primary?: boolean) => void, roundId: string) {
+    const stage = weekendOf(currentSeason(save.world!), roundId)!.stage;
+    if (stage === 'garageQ' || stage === 'garageR') add('Enter the garage', () => route('workshop'), true);
+    if (stage === 'qualifying') { add('Qualifying: you drive', () => go(false, true, true), true); add('Qualifying: the AI drives (watch)', () => go(true, true, true)); add('Qualifying: simulate', () => { simulateQualifying(); renderSeason(); }); }
+    if (stage === 'race') { add('Race: you drive', () => go(false, true), true); add('Race: the AI drives (watch)', () => go(true, true)); add('Race: simulate instantly', () => simulateRound()); }
+    if (stage !== 'race') add('Simulate the whole weekend', () => simulateWeekend());
+  }
+  /** Garage stages: the car can be changed, then approved. */
+  function weekendUi() {
+    const stage = stageNow(), garage = stage === 'garageQ' || stage === 'garageR';
+    $('wkgrp').hidden = !garage; if (garage) { $('approve').textContent = stage === 'garageQ' ? 'Approve the car for qualifying' : 'Approve the car for the race'; $('wk-note').textContent = stage === 'garageQ' ? 'Inspect, change anything you like, then sign it off. One flying lap, no practice.' : 'Qualifying is done and the grid is set. Final changes, then sign it off.'; }
+  }
+  $('approve').onclick = () => { if (!stageNow()) return; save.world = advance(save.world!, { type: 'approveCar' }).world; markDirty(); weekendUi(); say({ text: stageNow() === 'qualifying' ? 'Signed off. Go and find your lap.' : 'Signed off. Good luck out there.', mood: 'pleased', gesture: 'nod' }, { look: 'viewer' }); route('season'); };
+  /** Records the player's qualifying lap (null = no time), works out every rival's lap, and sets the grid. Only ever once per weekend. */
+  function recordQuali(time: number | null): string {
+    const w = save.world!, nr = nextRound(w)!; if (weekendOf(currentSeason(w), nr.round.id)?.stage !== 'qualifying') return '';
+    const lid = playerLeague(w), me = save.career.driver.id, s = currentSeason(w), layout = CIRCUITS.find((c) => c.id === nr.round.circuit) ?? KESTREL;
+    const times = rivalQualifying(w, lid, nr.round.id, parLap(createTrack(layout), clone(build())), fieldEdge(save.career.adapt?.index ?? 0, lid), me); if (time != null && Number.isFinite(time)) times[me] = time;
+    const order = gridFromTimes(s.grids[lid], times); save.world = advance(w, { type: 'recordQualifying', roundId: nr.round.id, order, times }).world; markDirty();
+    const pos = order.indexOf(me) + 1; return time == null ? 'No time set: you start last.' : `You start ${ord(pos)} of ${order.length}. Pole: ${w.drivers[order[0]].name}, ${fmt(times[order[0]])}.`;
+  }
+  /** The player's car alone: one flying lap with the AI at the wheel, run off-screen. No time (never finished) if it cannot complete the lap. */
+  function simulateQualifying() {
+    const rd = seasonRound(), me = rd.field.field.find((f) => f.name === 'You')!, track = createTrack(rd.layout), r = createRace({ format: { kind: 'qualifying', laps: 1, trackId: track.id }, cars: [me.entry], drivers: [me.driver], seed: rd.seed }, track), c = r.cars[0], ai = createAi(me.driver);
+    setRide(c, save.settings.rideHeight); while (!c.finished && r.time < 300) step(r, [ai(r, c, 'balanced', STEP)]);
+    recordQuali(c.finished ? c.lapTimes[0] : null);
+  }
+  function simulateWeekend() {
+    for (let i = 0; i < 3; i++) { const st = stageNow(); if (st === 'garageQ' || st === 'garageR') save.world = advance(save.world!, { type: 'approveCar' }).world; else if (st === 'qualifying') simulateQualifying(); }
+    markDirty(); renderSeason(); simulateRound();
+  }
+  let qualiOpen = false;
   let viewLeague = '';
   function renderSeason() {
     const w = save.world!, s = currentSeason(w), c = configOf(w, s), mine = playerLeague(w), lid = c.leagues.some((l) => l.id === viewLeague) ? viewLeague : mine, lg = leagueOf(c, mine), nr = nextRound(w), acts = $('s-actions');
@@ -166,8 +209,8 @@ async function start() {
         // the workshop is the only place the car changes, so between rounds it is the natural next stop
         add('Back to the workshop', () => route('workshop'), Object.keys(s.results).length > 0);
         add(`Travel to ${nr.round.name}`, () => { save.world = advance(save.world!, { type: 'travelToNext' }).world; markDirty(); renderSeason(); }, Object.keys(s.results).length === 0);
-      } else { add('Race: you drive', () => go(false, true), true); add('Race: the AI drives (watch)', () => go(true, true)); add('Race: simulate instantly', () => simulateRound(), false); }
-      $('s-note').textContent = s.phase === 'atEvent' ? 'Garage approval and single-lap qualifying arrive with the race-weekend stage; for now the grid is set by pace with some luck, and you start 12th. A race result is final and cannot be re-run (quitting mid-race changes nothing).' : '';
+      } else weekendButtons(add, nr.round.id);
+      $('s-note').textContent = s.phase === 'atEvent' ? weekendNote(nr.round.id) : '';
     } else {
       const tr = s.transition, nm = (id: string) => w.teams[id].name, nextLg = c.leagues.find((l) => l.tier === lg.tier + 1), upLg = c.leagues.find((l) => l.tier === lg.tier - 1), meId = w.drivers[save.career.driver.id].teamId!;
       const go2 = (accept?: boolean) => { save.world = completeTransition(save.world!, accept).world; save.career.league = playerLeague(save.world); markDirty(); viewLeague = ''; renderSeason(); };
@@ -208,14 +251,14 @@ async function start() {
   // ---- test track
   let lastAi = false;
   let seasonRace = false;
-  function go(ai: boolean, round = false) {
-    race?.dispose(); lastAi = ai; setPause(false); seasonRace = round; $('again').hidden = round; $('leave').textContent = round ? 'Back to the season' : 'Leave the track';
-    const rd = round ? seasonRound() : null;
+  function go(ai: boolean, round = false, qual = false) {
+    race?.dispose(); lastAi = ai; setPause(false); seasonRace = round; qualiOpen = qual; $('again').hidden = round; $('leave').textContent = qual ? 'To the season' : round ? 'Back to the season' : 'Leave the track'; $('quit').textContent = qual ? 'Abandon the lap (no time)' : 'Leave the track'; $('results').querySelector('strong')!.textContent = 'Run complete';
+    const rd = round ? seasonRound() : null, solo = qual && rd ? (() => { const me = rd.field.field.find((f) => f.name === 'You')!; return { entry: { cars: [me.entry], drivers: [me.driver], relations: [] }, field: [me] }; })() : null;
     $('race').hidden = false; $('racecanvas').append(el);
-    race = startRace({ onQuality: () => sizeRace(), edge: rd ? rd.edge : fieldEdge(save.career.adapt?.index ?? 0, save.career.league), onResult: ({ bestClean, build, track }) => { const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: rd ? rd.layout : CIRCUITS[Number(($('circuit') as HTMLSelectElement).value) || 0], ...(rd ? { laps: rd.laps, seed: rd.seed, field: rd.field, season: rd.season } : {}), renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
+    race = startRace({ onQuality: () => sizeRace(), edge: rd ? rd.edge : fieldEdge(save.career.adapt?.index ?? 0, save.career.league), onResult: ({ bestClean, build, track }) => { const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: rd ? rd.layout : CIRCUITS[Number(($('circuit') as HTMLSelectElement).value) || 0], ...(rd ? { laps: rd.laps, seed: rd.seed, field: solo ?? rd.field, season: qual ? undefined : rd.season } : {}), ...(qual ? { qualifying: { onLap: (t: number) => recordQuali(t) } } : {}), renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
     sizeRace();
   }
-  function leave() { race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(was ? 'season' : 'track'); }
+  function leave() { if (qualiOpen) { qualiOpen = false; recordQuali(null); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(was ? 'season' : 'track'); }
   function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(renderScale()); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });

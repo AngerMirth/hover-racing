@@ -15,7 +15,7 @@ export interface TeamRec {
 }
 export interface DriverRec extends DriverProfile { teamId: string | null; reserveFor?: string }
 
-export type EventKind = 'SeasonStarted' | 'RoundStarted' | 'RaceCompleted' | 'RoundCompleted' | 'TermCompleted' | 'ChampionshipCompleted' | 'SeasonCompleted' | 'PromotionOffered' | 'PromotionDeclined' | 'TeamPromoted' | 'TeamRelegated';
+export type EventKind = 'SeasonStarted' | 'RoundStarted' | 'RaceCompleted' | 'RoundCompleted' | 'TermCompleted' | 'ChampionshipCompleted' | 'SeasonCompleted' | 'PromotionOffered' | 'PromotionDeclined' | 'TeamPromoted' | 'TeamRelegated' | 'QualifyingCompleted';
 /** The world event log: what actually happened, with a simulated timestamp. News, finance and (later) relationships read it; none of them change it. */
 export interface WorldEvent { id: number; day: number; season: number; kind: EventKind; league?: string; round?: string; term?: string; data?: Record<string, unknown> }
 
@@ -31,11 +31,16 @@ export interface SeasonRec {
   /** index of the next scheduled round */
   next: number;
   phase: 'between' | 'atEvent';
+  /** the race weekend in progress (set on arrival, cleared when the round is recorded); a save from before the weekend stage is read as stage 'garageQ' */
+  weekend?: Weekend;
   status: 'active' | 'complete';
   emitted: { terms: string[]; champs: string[] };
   /** the end-of-season process: promotion sprints and offers (set once the season is complete), then the moves when the next season begins */
   transition?: Transition;
 }
+/** Race weekend stages in the championship's order: approve the car, qualify (one flying lap), review and approve again, race. The player chooses when each is done; the order is fixed. */
+export type WeekendStage = 'garageQ' | 'qualifying' | 'garageR' | 'race';
+export interface Weekend { round: string; stage: WeekendStage; quali?: { /** driver ids, pole first; a car with no time starts behind everyone with one */ order: string[]; /** lap times in seconds; absent = no time set */ times: Record<string, number> } }
 /** Where an offer came from: the promotion pathways are modular (see `PATHWAYS` in transition.ts). */
 export interface PromotionOffer { leagueId: string; teamId: string; pathway: string; rank: number }
 export interface Transition {
