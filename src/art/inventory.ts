@@ -5,7 +5,7 @@ import { INK } from './tokens.ts';
 import type { WingCtx } from './wing.ts';
 
 /**
- * The inventory wing: the third facility expansion, left of the office. Tall parts racks full of boxes along the back wall, a counter where stock is checked in and out, pallets and drums,
+ * The inventory wing: the third facility expansion, right of the garage (shifted into place by the diorama). Tall parts racks full of boxes along the back wall, a counter where stock is checked in and out, pallets and drums,
  * a pallet jack and tyres, behind a glazed partition. Same rules as the other wings (own group, baked once, cutaway) and the same view rule: detail only on front (+z) and left (-x) faces.
  */
 export const INV_X0 = -27.5, INV_X1 = -20.5;
@@ -29,8 +29,8 @@ export function buildInventory(k: WingCtx) {
   const sign = plane(3.4, 0.62, k.lit(canvas(1024, 190, (c, w, h) => { c.fillStyle = '#23283a'; c.fillRect(0, 0, w, h); c.fillStyle = '#f2a900'; c.font = '800 118px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('INVENTORY', w / 2, h / 2 + 6); c.strokeStyle = INK; c.lineWidth = 14; c.strokeRect(0, 0, w, h); }), 1.2), -24.4, 4.35, -HD + 0.17); k.flat.push(sign);
   const wx = -21.6; plane(1.2, 1.3, new THREE.MeshBasicMaterial({ map: k.skyTex, toneMapped: false }), wx, 3.0, -HD + 0.17); box(1.4, 0.1, 0.14, M.steel, wx, 2.3, -HD + 0.2); box(1.4, 0.1, 0.14, M.steel, wx, 3.7, -HD + 0.2); for (const x of [wx - 0.65, wx + 0.65]) box(0.1, 1.5, 0.14, M.steel, x, 3.0, -HD + 0.2);
 
-  // ---------- partition to the office (doorway z 1.4..3.0)
-  const px = INV_X1 - 0.1;
+  // ---------- partition to the garage (doorway z 1.4..3.0)
+  const px = INV_X0 + 0.1;
   for (const [z0, z1] of [[-HD + 0.15, 1.4], [3.0, HD - 0.1]] as const) {
     const l = z1 - z0, zc = (z0 + z1) / 2; box(0.2, 1.0, l, M.wain, px, 0.5, zc); box(0.24, 0.06, l, M.trim, px, 1.03, zc);
     const glass = box(0.05, 1.4, l, M.glass, px, 1.75, zc); glass.castShadow = false; box(0.12, 0.09, l, M.steel, px, 2.5, zc);

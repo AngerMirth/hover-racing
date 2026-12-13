@@ -208,3 +208,25 @@ export function strategyBoard(c: C, w: number, h: number) {
   for (let i = 0; i < 4; i++) { c.strokeStyle = '#5b6578'; c.beginPath(); c.roundRect(36 + i * 142, 462, 126, 74, 8); c.stroke(); c.fillStyle = '#9aa3b5'; c.font = '800 34px sans-serif'; c.textAlign = 'center'; c.fillText('?', 36 + i * 142 + 63, 500); c.textAlign = 'left'; }
   c.setLineDash([]); c.strokeStyle = INK; c.lineWidth = 12; c.strokeRect(0, 0, w, h);
 }
+
+/** the blueprint wall in the lab: a navy sheet with a grid, a side and a top view of a hover car, dimension lines and a title block. Decoration only (the figures are not game data). */
+export function blueprintBoard(c: C, w: number, h: number) {
+  c.fillStyle = '#16335f'; c.fillRect(0, 0, w, h); c.strokeStyle = 'rgba(160,210,255,.16)'; c.lineWidth = 2; for (let x = 0; x < w; x += 32) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); } for (let y = 0; y < h; y += 32) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+  const ln = (lw = 4, col = '#bfe6ff') => { c.strokeStyle = col; c.lineWidth = lw; c.lineJoin = 'round'; c.lineCap = 'round'; };
+  // side view (nose to the right): hull, cockpit, rear wing, two emitter pods
+  ln(5); c.beginPath(); c.moveTo(60, 250); c.lineTo(110, 200); c.lineTo(300, 190); c.lineTo(420, 170); c.lineTo(640, 215); c.lineTo(690, 250); c.lineTo(640, 275); c.lineTo(120, 280); c.closePath(); c.stroke();
+  c.beginPath(); c.moveTo(380, 172); c.quadraticCurveTo(450, 120, 540, 200); c.stroke(); c.beginPath(); c.moveTo(70, 200); c.lineTo(70, 130); c.lineTo(150, 130); c.stroke();
+  for (const x of [190, 520]) { c.beginPath(); c.ellipse(x, 300, 52, 16, 0, 0, 7); c.stroke(); }
+  // top view: symmetrical body, nose up, with the wing and pods out wide
+  const cx = 840, cy = 250; ln(5); c.beginPath(); c.moveTo(cx, cy - 190); c.quadraticCurveTo(cx + 46, cy - 60, cx + 40, cy + 120); c.lineTo(cx - 40, cy + 120); c.quadraticCurveTo(cx - 46, cy - 60, cx, cy - 190); c.stroke();
+  for (const s of [-1, 1]) { c.beginPath(); c.roundRect(cx + s * 104 - 28, cy - 30, 56, 170, 18); c.stroke(); c.beginPath(); c.moveTo(cx + s * 40, cy + 20); c.lineTo(cx + s * 76, cy + 20); c.stroke(); }
+  c.strokeRect(cx - 110, cy + 128, 220, 28);
+  // dimension lines with ticks and small figures
+  ln(2.5, '#7fc4ff'); c.fillStyle = '#9fd6ff'; c.font = '600 22px monospace'; c.textAlign = 'center';
+  const dim = (x0: number, y0: number, x1: number, y1: number, label: string) => { c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); for (const [x, y] of [[x0, y0], [x1, y1]]) { c.beginPath(); c.moveTo(x - (y1 === y0 ? 0 : 10), y - (x1 === x0 ? 0 : 10)); c.lineTo(x + (y1 === y0 ? 0 : 10), y + (x1 === x0 ? 0 : 10)); c.stroke(); } c.fillText(label, (x0 + x1) / 2, (y0 + y1) / 2 - 10); };
+  dim(60, 345, 690, 345, '4.60'); dim(20, 130, 20, 280, '1.10'); dim(cx - 144, 470, cx + 144, 470, '2.20');
+  // title block and a small table
+  c.strokeStyle = '#bfe6ff'; c.lineWidth = 4; c.strokeRect(560, 395, 440, 150); c.beginPath(); c.moveTo(560, 450); c.lineTo(1000, 450); c.moveTo(790, 395); c.lineTo(790, 545); c.stroke(); c.textAlign = 'left'; c.fillStyle = '#e8f6ff'; c.font = '700 26px monospace'; c.fillText('CHASSIS STUDY', 575, 424); c.font = '600 20px monospace'; c.fillStyle = '#9fd6ff'; c.fillText('REV C', 575, 480); c.fillText('SHEET 2/9', 575, 520); c.fillText('SCALE 1:20', 805, 480); c.fillText('R&D', 805, 520);
+  const r = rng(77); c.strokeStyle = 'rgba(191,230,255,.7)'; c.lineWidth = 3; for (let i = 0; i < 6; i++) { const y = 395 + i * 25; c.beginPath(); c.moveTo(40, y + 20); c.lineTo(40 + 60 + r() * 360, y + 20); c.stroke(); }
+  c.strokeStyle = INK; c.lineWidth = 12; c.strokeRect(0, 0, w, h);
+}
