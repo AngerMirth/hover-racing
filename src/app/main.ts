@@ -133,7 +133,7 @@ async function start() {
     if (inspect) { const b = document.createElement('button'); b.textContent = 'Turntable'; b.onclick = () => { spin = !spin; b.blur(); }; angles.append(b); }
     $('ridegrp').hidden = !inspect; $('inspgrp').hidden = !inspect; $('hint').hidden = !inspect; $('shop').classList.toggle('inspect', inspect); $('hot-inspect').setAttribute('aria-pressed', String(inspect));
     $('hint').innerHTML = 'Drag to orbit, scroll to zoom. <kbd data-key="forward">W</kbd> <kbd data-key="reverse">S</kbd> thrust, <kbd data-key="left">A</kbd> <kbd data-key="right">D</kbd> steer, <kbd data-key="ride">Space</kbd> ride height.';
-    stage.hangar.visible = inspect; stage.catcher.visible = !inspect && !d3; stands.visible = !inspect; dio.show(d3 && !inspect); $('shop').classList.toggle('d3', d3); const sc = stage.key.shadow.camera as THREE.OrthographicCamera, sz = d3 && !inspect ? (dio.level() ? 16 : 10) : 6; Object.assign(sc, { left: -sz, right: sz, top: sz, bottom: -sz }); sc.updateProjectionMatrix(); stage.key.shadow.map?.dispose(); stage.key.shadow.map = null; resize();
+    stage.hangar.visible = inspect; stage.catcher.visible = !inspect && !d3; stands.visible = !inspect; dio.show(d3 && !inspect); $('shop').classList.toggle('d3', d3); const sc = stage.key.shadow.camera as THREE.OrthographicCamera, sz = d3 && !inspect ? (dio.level() > 1 ? 23 : dio.level() ? 16 : 10) : 6; Object.assign(sc, { left: -sz, right: sz, top: sz, bottom: -sz }); sc.updateProjectionMatrix(); stage.key.shadow.map?.dispose(); stage.key.shadow.map = null; resize();
   }
   const toggleInspect = () => { inspect = !inspect; shop.focus(false, true); if (inspect) spin = true; modeUi(); };
   tap('hot-inspect', toggleInspect); tap('dk-exit', toggleInspect);
@@ -306,11 +306,11 @@ async function start() {
   $('pausebtn').onclick = () => setPause(true); $('resume').onclick = () => setPause(false);
   document.addEventListener('visibilitychange', () => { if (document.hidden) setPause(true); });
   $('full').onclick = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { $('savestate').textContent = 'Fullscreen is not available here'; } };
-  // TESTING TOGGLE: the facility level (0 = garage, 1 = garage + staff wing). It will come from sponsorship and league progress once the finance system exists; until then the player flips it here.
-  let facility = 0; try { facility = localStorage.getItem('hover.facility') === '1' ? 1 : 0; } catch { /* storage may be unavailable */ }
+  // TESTING TOGGLE: the facility level (0 = garage, 1 = + staff wing, 2 = + office wing). It will come from sponsorship and league progress once the finance system exists; until then the player flips it here.
+  let facility = 0; try { facility = Math.max(0, Math.min(2, Number(localStorage.getItem('hover.facility')) || 0)); } catch { /* storage may be unavailable */ }
   dio.setLevel(facility);
-  const facBtn = $('facility'), facLabel = () => { facBtn.textContent = `Facility (testing): ${facility ? 'garage + staff wing' : 'garage only'}`; facBtn.setAttribute('aria-pressed', String(!!facility)); };
-  facBtn.onclick = () => { facility = facility ? 0 : 1; try { localStorage.setItem('hover.facility', String(facility)); } catch { /* optional */ } dio.setLevel(facility); facLabel(); modeUi(); facBtn.blur(); }; facLabel();
+  const facBtn = $('facility'), facLabel = () => { facBtn.textContent = `Facility (testing): ${['garage only', 'garage + staff wing', 'garage + staff wing + office'][facility]}`; facBtn.setAttribute('aria-pressed', String(!!facility)); };
+  facBtn.onclick = () => { facility = (facility + 1) % 3; try { localStorage.setItem('hover.facility', String(facility)); } catch { /* optional */ } dio.setLevel(facility); facLabel(); modeUi(); facBtn.blur(); }; facLabel();
   const sceneBtn = $('scene3d'), sceneLabel = () => { sceneBtn.textContent = `Workshop scene: ${d3 ? '3D diorama' : '2D illustration'}`; sceneBtn.setAttribute('aria-pressed', String(d3)); };
   sceneBtn.onclick = () => { d3 = !d3; try { localStorage.setItem('hover.scene', d3 ? '3d' : '2d'); } catch { /* optional */ } if (!d3) { for (const [id, [x, y]] of Object.entries(hot0)) { $(id).style.setProperty('--x', x); $(id).style.setProperty('--y', y); } } sceneLabel(); modeUi(); sceneBtn.blur(); }; sceneLabel();
   $('buildinfo').textContent = `Hover Racing - ${typeof __BUILD__ === 'string' ? __BUILD__ : 'dev'}`;
@@ -324,9 +324,13 @@ async function start() {
   $('savestate').textContent = save.savedAt ? 'Save loaded' : 'New game';
   readCloud().then((s) => { if (s && s.savedAt > save.savedAt && !dirty) { save = ensureWorld(s); refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); } });
 
+  // workshop frame-rate readout (a toggle in the dock): fps, frame time, draw calls and triangles of the last drawn frame
+  let wkFps = false, fpsN = 0, fpsT = 0; try { wkFps = localStorage.getItem('hover.wkfps') === '1'; } catch { /* optional */ }
+  const wkBtn = $('wkfps'), wkLine = $('wkfpsline'), wkShow = () => { wkBtn.setAttribute('aria-pressed', String(wkFps)); wkLine.hidden = !wkFps || view !== 'workshop'; };
+  wkBtn.onclick = () => { wkFps = !wkFps; try { localStorage.setItem('hover.wkfps', wkFps ? '1' : '0'); } catch { /* optional */ } fpsN = 0; fpsT = 0; wkShow(); wkBtn.blur(); }; wkShow();
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
     if (race) { race.frame(dt, paused); race.render(); return; }
     const showing = view === 'workshop';
     if (paused || !showing || !car) { if (showing && paused) renderer.render(scene, camera); return; }
@@ -343,6 +347,7 @@ async function start() {
     else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.15, 0, 0); car.group.rotation.y = carYaw; }
     stands.position.copy(car.group.position); stands.rotation.y = car.group.rotation.y;
     renderer.render(scene, camera);
+    if (wkFps) { fpsN++; fpsT += raw; if (fpsT > 0.5) { const i = renderer.info.render; wkLine.hidden = false; wkLine.textContent = `${Math.round(fpsN / fpsT)} fps  ·  ${((fpsT / fpsN) * 1000).toFixed(1)} ms  ·  ${i.calls} draws  ·  ${Math.round(i.triangles / 1000)}k tris`; fpsN = 0; fpsT = 0; } }
   });
 }
 start().catch((e) => { const l = $('loading'); l.hidden = false; l.textContent = 'The 3D view could not start. Check that hardware acceleration is on in your browser, then reload.'; console.error(e); });

@@ -186,3 +186,25 @@ export function cratesCutout(c: C, w: number, h: number) {
   put(c, w * 0.84, h * 0.6, 0, [[rr(-34, -10, 68, 20, 4), K.blue], [rr(-22, -6, 44, 12, 2), K.cream]], 4, sh, 1, [0, 8]);
   c.restore();
 }
+
+/** the strategy wall in the office: a season calendar (twelve rounds), a ladder of bars, sticky notes and empty sponsor slots. Decoration only: it holds no game data. */
+export function strategyBoard(c: C, w: number, h: number) {
+  const r = rng(41), ink = (lw = 5) => { c.strokeStyle = INK; c.lineWidth = lw; c.lineJoin = 'round'; };
+  c.fillStyle = '#efe9d8'; c.fillRect(0, 0, w, h); c.fillStyle = 'rgba(120,100,60,.06)'; for (let i = 0; i < 260; i++) c.fillRect(r() * w, r() * h, 30 + r() * 70, 2);
+  c.fillStyle = K.dark; c.font = '800 34px sans-serif'; c.textBaseline = 'middle'; c.fillText('SEASON PLAN', 36, 46); c.fillRect(36, 74, 250, 6);
+  // calendar: 4 x 3 round cells, the first one marked as the next race, a route line through them
+  const cw = 108, ch = 92, x0 = 36, y0 = 108; const cells: V2[] = [];
+  for (let i = 0; i < 12; i++) { const x = x0 + (i % 4) * (cw + 14), y = y0 + Math.floor(i / 4) * (ch + 14); cells.push([x + cw / 2, y + ch / 2]); c.fillStyle = i === 0 ? K.yel : '#fbf6e8'; ink(5); c.beginPath(); c.roundRect(x, y, cw, ch, 8); c.fill(); c.stroke(); c.fillStyle = K.dark; c.font = '800 38px sans-serif'; c.textAlign = 'center'; c.fillText(String(i + 1), x + cw / 2, y + 34); c.fillStyle = [K.teal, K.blue, K.red, K.green][i % 4]; c.fillRect(x + 14, y + ch - 28, cw - 28, 10); }
+  c.textAlign = 'left'; ink(4); c.setLineDash([12, 10]); c.strokeStyle = K.red; c.beginPath(); cells.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); c.setLineDash([]);
+  for (const [x, y] of cells.slice(0, 4)) { c.fillStyle = K.red; ink(3); c.beginPath(); c.arc(x + 30, y + 18, 9, 0, 7); c.fill(); c.stroke(); }
+  // ladder of standing bars (the team highlighted)
+  const lx = 560, ly = 104; c.fillStyle = K.dark; c.font = '800 28px sans-serif'; c.fillText('LADDER', lx, 60); c.fillRect(lx, 74, 150, 5);
+  for (let i = 0; i < 10; i++) { const bw = 330 - i * 24 - r() * 16, y = ly + i * 38; c.fillStyle = i === 6 ? K.yel : i < 3 ? K.teal : '#c9cfdb'; ink(4); c.beginPath(); c.roundRect(lx, y, bw, 28, 5); c.fill(); c.stroke(); c.fillStyle = K.dark; c.font = '700 20px sans-serif'; c.fillText(String(i + 1), lx + 10, y + 15); }
+  // sticky notes with scribbles
+  const note = (x: number, y: number, col: string, rot: number) => { c.save(); c.translate(x, y); c.rotate(rot); c.shadowColor = SHADOW; c.shadowBlur = 8; c.shadowOffsetX = 5; c.shadowOffsetY = 6; c.fillStyle = col; c.fillRect(0, 0, 112, 100); c.shadowColor = 'transparent'; ink(4); c.strokeRect(0, 0, 112, 100); c.fillStyle = 'rgba(40,40,60,.7)'; for (let k = 0; k < 4; k++) c.fillRect(14, 24 + k * 18, 40 + r() * 46, 5); c.restore(); };
+  note(905, 96, '#ffe27a', -0.05); note(905, 214, '#9fe3d8', 0.04); note(905, 332, '#ffb3a1', -0.03);
+  // sponsor slots: empty dashed frames waiting for a logo
+  c.fillStyle = K.dark; c.font = '800 24px sans-serif'; c.fillText('SPONSORS', 36, 438); ink(4); c.setLineDash([14, 9]);
+  for (let i = 0; i < 4; i++) { c.strokeStyle = '#5b6578'; c.beginPath(); c.roundRect(36 + i * 142, 462, 126, 74, 8); c.stroke(); c.fillStyle = '#9aa3b5'; c.font = '800 34px sans-serif'; c.textAlign = 'center'; c.fillText('?', 36 + i * 142 + 63, 500); c.textAlign = 'left'; }
+  c.setLineDash([]); c.strokeStyle = INK; c.lineWidth = 12; c.strokeRect(0, 0, w, h);
+}

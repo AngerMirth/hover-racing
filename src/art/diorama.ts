@@ -3,6 +3,7 @@ import { bake, toon } from './toon.ts';
 import { canvas, rng } from './kit.ts';
 import { benchTexture, cartCutout, cratesCutout, toolWall } from './clutter.ts';
 import { buildWing } from './wing.ts';
+import { buildOffice } from './office.ts';
 import { INK, PALETTE } from './tokens.ts';
 import { createMechanic, type ArmGoal } from './figure.ts';
 import { GESTURES, blink, flyby, glance, hash, idleGesture, gesturePose, lampSway, sun, type Gesture } from './life.ts';
@@ -112,12 +113,13 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   // engine on a stand against the right wall
   box(1.2, 0.1, 0.9, M.steel, 5.5, 0.55, 0.4 - 1.9); box(0.12, 0.55, 0.12, M.steel, 5.1, 0.28, -1.6 + 0.0); box(0.12, 0.55, 0.12, M.steel, 5.9, 0.28, -1.6);
   // ---------- floor props: tool chest, tyres, crates, cable, bay marking
-  const chest = box(0.85, 1.15, 1.0, M.red, -5.65, 0.58, 2.5); for (let i = 0; i < 4; i++) { box(0.02, 0.2, 0.85, M.steelL, -5.2, 0.2 + i * 0.26, 2.5); box(0.03, 0.04, 0.3, M.dark, -5.19, 0.2 + i * 0.26, 2.5); } box(0.9, 0.06, 1.05, M.steel, -5.65, 1.17, 2.5); void chest;
+  // the camera looks from the front-left, so detail goes on the FRONT (+z) face of a free-standing prop, never on the right (+x) or back faces
+  const CX = -5.65, CZ = 1.2; box(0.85, 1.15, 1.0, M.red, CX, 0.58, CZ); for (let i = 0; i < 4; i++) { box(0.72, 0.2, 0.02, M.steelL, CX, 0.2 + i * 0.26, CZ + 0.5); box(0.3, 0.04, 0.03, M.dark, CX, 0.2 + i * 0.26, CZ + 0.52); } box(0.9, 0.06, 1.05, M.steel, CX, 1.17, CZ);
   for (let i = 0; i < 4; i++) { const t = cylM(0.4, 0.4, 0.26, M.rubber, 5.2, 0.14 + i * 0.27, 3.0, room, 18); t.rotation.y = i; }
   box(0.8, 0.6, 0.8, M.wood, 5.4, 0.3, 1.6 + 0.0).rotation.y = 0.2; box(0.6, 0.5, 0.6, M.wood, -5.5, 0.25, -2.6).rotation.y = -0.3;
   const bay = canvas(1024, 512, (c, w, h) => { c.strokeStyle = '#ffb21e'; c.lineWidth = 14; c.setLineDash([60, 28]); c.strokeRect(14, 14, w - 28, h - 28); c.setLineDash([]); c.strokeStyle = 'rgba(255,255,255,.25)'; c.lineWidth = 4; c.strokeRect(34, 34, w - 68, h - 68); });
   const bayM = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 4.2), new THREE.MeshBasicMaterial({ map: bay, transparent: true, depthWrite: false, toneMapped: false })); bayM.rotation.x = -Math.PI / 2; bayM.position.set(DIO.car.x, 0.012, DIO.car.z); bayM.rotation.z = 0; room.add(bayM);
-  const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([v3(-2.7, 0.04, 1.0), v3(-3.6, 0.04, 2.2), v3(-4.3, 0.04, 2.5), v3(-5.0, 0.04, 2.0)]), 20, 0.035, 6), M.dark); room.add(cable);
+  const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([v3(-2.7, 0.04, 1.0), v3(-3.5, 0.04, 1.9), v3(-4.3, 0.04, 1.8), v3(-5.2, 0.04, 1.35)]), 20, 0.035, 6), M.dark); room.add(cable);
   // variable floor item (changes each visit): bucket, crate, coil or nothing
   const items = [0, 1, 2].map((k) => { const g = new THREE.Group(); g.position.set(-3.4 + k * 0.01, 0, -1.6 + 1.9 * k * 0.15); room.add(g); animated.add(g); if (k === 0) { cylM(0.2, 0.16, 0.34, M.blue, 0, 0.17, 0, g); } else if (k === 1) box(0.5, 0.3, 0.4, M.wood, 0, 0.15, 0, g); else { const t = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 6, 16), M.dark); t.rotation.x = Math.PI / 2; t.position.y = 0.06; g.add(t); } return g; });
   bake(room, new Set([...animated, ...flat, bayM, back, side, pegM, banM]));
@@ -125,6 +127,10 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   const wing = new THREE.Group(); wing.visible = false; root.add(wing);
   const wingInfo = buildWing({ wing, M, HD, HT, box: (w, h, d, m, x, y, z, uv) => box(w, h, d, m, x, y, z, wing, uv), cyl: (rt, rb, h, m, x, y, z, seg) => cylM(rt, rb, h, m, x, y, z, wing, seg), lit, skyTex, lamp: (x, z) => makeLamp(x, z, wing), flat });
   bake(wing, new Set([...animated, ...flat]));
+  // ---------- the office wing (facility level 2), left of the staff wing: same approach
+  const office = new THREE.Group(); office.visible = false; root.add(office);
+  const officeInfo = buildOffice({ wing: office, M, HD, HT, box: (w, h, d, m, x, y, z, uv) => box(w, h, d, m, x, y, z, office, uv), cyl: (rt, rb, h, m, x, y, z, seg) => cylM(rt, rb, h, m, x, y, z, office, seg), lit, skyTex, lamp: (x, z) => makeLamp(x, z, office), flat });
+  bake(office, new Set([...animated, ...flat]));
   // ---------- the animated parts left unbaked: lamps, the screen's backdrop plane, the flying craft, dust
   const craft = new THREE.Group(); { const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.35, 4, 8), toon({ color: '#c8402f' })); b.rotation.z = Math.PI / 2; craft.add(b); const gl = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), new THREE.MeshBasicMaterial({ color: '#7be0ff', toneMapped: false })); gl.position.x = -0.22; craft.add(gl); } craft.visible = false; room.add(craft);
   const N = 36, dp = new Float32Array(N * 3), dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(dp, 3)), new THREE.PointsMaterial({ color: '#fff2c4', size: 0.06, transparent: true, opacity: 0.55, depthWrite: false })); dust.frustumCulled = false; room.add(dust);
@@ -159,7 +165,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
       case 'tablet': return { l: { kind: 'tablet' }, r: { kind: 'tablet' }, lean: 0.04, look: hp.set(pos.x, 1.15, pos.z).addScaledVector(dir(pos.yaw), 0.6) };
       case 'inspect': { const sw = Math.sin(now * 0.4) * 1.1; return { l: { kind: 'cross' }, r: { kind: 'cross' }, lean: 0.03, look: v3(c.x + sw * 0.6, 0.9, c.z + sw) }; }
       case 'bench': return { l: { kind: 'tool' }, r: { kind: 'tool' }, lean: 0.22, look: v3(pos.x + Math.sin(now * 0.4) * 0.5, 1.0, -HD + 0.7) };
-      case 'chest': return { l: { kind: 'tool' }, r: { kind: 'tool' }, lean: 0.2, look: v3(-5.6, 0.9, 2.5) };
+      case 'chest': return { l: { kind: 'tool' }, r: { kind: 'tool' }, lean: 0.2, look: v3(-5.6, 0.9, 1.2) };
       case 'screen': return { l: { kind: 'hip' }, r: { kind: 'world', at: v3(HW - 0.35, 1.75 + Math.sin(now * 0.7) * 0.12, -2.4 + Math.sin(now * 0.45) * 0.5) }, lean: 0.03, look: v3(HW, 2.1, -2.4) };
       case 'watch': return { l: { kind: 'cross' }, r: { kind: 'cross' }, lean: 0, look: v3(-3.3, 2.0, -HD) };
       default: return { l: Math.sin(now * 0.05 + seed) > 0 ? { kind: 'cross' } : { kind: 'hip' }, r: Math.sin(now * 0.05 + seed) > 0 ? { kind: 'cross' } : { kind: 'hip' }, lean: 0, look: hash(Math.floor(now / 6.5) + seed) < 0.7 ? v3(c.x, 1, c.z) : null };
@@ -177,10 +183,10 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   // ---------- staff in the wing: each keeps a station and cycles through idle actions (no walking)
   let lvlT = 0, lvlV = 0; const tv = v3();
   type Station = { x: number; z: number; yaw: number; look: THREE.Vector3 };
-  const mkStaff = (look: Look, short: boolean, st: Station, sd: number, kind: 'table' | 'counter') => {
+  const mkStaff = (lvl: number, look: Look, short: boolean, st: Station, sd: number, kind: 'table' | 'counter') => {
     const fig = createMechanic({ look, short }); fig.group.scale.setScalar(figH); fig.group.position.set(st.x, 0, st.z); fig.group.rotation.y = st.yaw; fig.group.visible = false; root.add(fig.group);
     return {
-      fig,
+      fig, lvl,
       update(t: number, dt: number) {
         const slot = reduced ? 0 : Math.floor((t + sd * 3.1) / 9), h = hash(slot * 7 + sd), pose = h < 0.45 ? 0 : h < 0.75 ? 1 : 2;
         let l: ArmGoal = { kind: 'cross' }, r: ArmGoal = { kind: 'cross' }, lk: THREE.Vector3 | null = st.look, lean = 0;
@@ -191,8 +197,11 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     };
   };
   const staff = [
-    mkStaff({ skin: '#e2b48f', shade: '#c4946f', suit: '#46506a', suitD: '#343c52', hi: '#6fd3ff', hair: '#3a2a1c', hairD: '#5a4634', hairHi: '#c9ced8', iris: '#2f4f7a' }, true, wingInfo.engineer, 71, 'table'),
-    mkStaff({ skin: '#8a5a3c', shade: '#6e432b', suit: '#7a3f4a', suitD: '#5c2f38', hi: '#f2a900', hair: '#161420', hairD: '#2e2a3a', hairHi: '#c9ced8', iris: '#3a2a1c' }, false, wingInfo.barista, 113, 'counter'),
+    mkStaff(1, { skin: '#e2b48f', shade: '#c4946f', suit: '#46506a', suitD: '#343c52', hi: '#6fd3ff', hair: '#3a2a1c', hairD: '#5a4634', hairHi: '#c9ced8', iris: '#2f4f7a' }, true, wingInfo.engineer, 71, 'table'),
+    mkStaff(1, { skin: '#8a5a3c', shade: '#6e432b', suit: '#7a3f4a', suitD: '#5c2f38', hi: '#f2a900', hair: '#161420', hairD: '#2e2a3a', hairHi: '#c9ced8', iris: '#3a2a1c' }, false, wingInfo.barista, 113, 'counter'),
+    // the office: a manager behind the standing desk, a planner at the strategy wall (both table-style idles: tablet, arms crossed, hands on hips)
+    mkStaff(2, { skin: '#c68a62', shade: '#a86f4b', suit: '#2f5a66', suitD: '#234550', hi: '#f2a900', hair: '#2a2018', hairD: '#43362a', hairHi: '#c9ced8', iris: '#3a2a1c' }, true, officeInfo.manager, 151, 'table'),
+    mkStaff(2, { skin: '#f0c9a8', shade: '#d4a984', suit: '#5a3f7a', suitD: '#432e5c', hi: '#6fd3ff', hair: '#7a3a22', hairD: '#9a5236', hairHi: '#c9ced8', iris: '#2f6a4a' }, false, officeInfo.planner, 187, 'table'),
   ];
   const api = {
     root,
@@ -232,7 +241,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
       void gesturePose;
       // facility level: ease the camera out and show the wing and its staff
       lvlV += (lvlT - lvlV) * Math.min(1, dt * 2.5); if (Math.abs(lvlT - lvlV) < 0.002) lvlV = lvlT;
-      const wingOn = lvlV > 0.01 || lvlT > 0; wing.visible = wingOn; for (const sf of staff) { sf.fig.group.visible = wingOn; if (wingOn) { sf.fig.group.updateMatrixWorld(true); sf.update(t, dt); } }
+      const wingOn = lvlV > 0.01 || lvlT > 0; wing.visible = wingOn; office.visible = lvlV > 1.01 || lvlT > 1; for (const sf of staff) { const on = lvlV > sf.lvl - 0.99 || lvlT >= sf.lvl; sf.fig.group.visible = on; if (on) { sf.fig.group.updateMatrixWorld(true); sf.update(t, dt); } }
     },
     sun: (t: number) => sun(t),
     setMood(m: Mood) { mood = m; },
@@ -257,17 +266,18 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     setViewer(p: THREE.Vector3) { viewerPt.copy(p); },
     /** the fixed camera: near-isometric, from the front left; wider framing on narrow screens; `shift` pixels moves the picture left to make room for a panel */
     frame(camera: THREE.PerspectiveCamera, w: number, h: number, shift = 0) {
-      const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp) * (1 + 0.56 * lvlV), tx = DIO.target.x - 3.7 * lvlV, tz = DIO.target.z + 2.3 * lvlV;
+      const lerpL = (a: number, b: number, c: number) => (lvlV < 1 ? a + (b - a) * lvlV : b + (c - b) * (lvlV - 1));
+      const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp) * lerpL(1, 1.56, 1.98), tx = DIO.target.x - lerpL(0, 3.7, 9.4), tz = DIO.target.z + lerpL(0, 2.3, 3.0);
       camera.fov = DIO.fov; camera.aspect = asp; camera.near = 1; camera.far = 160;
       camera.position.set(tx + Math.sin(DIO.az) * Math.cos(DIO.elev) * d, DIO.target.y + Math.sin(DIO.elev) * d, tz + Math.cos(DIO.az) * Math.cos(DIO.elev) * d); camera.lookAt(tx, DIO.target.y, tz);
       if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
     },
     asideF: () => asideV,
-    /** facility level: 0 = the garage, 1 = the garage plus the staff wing (the camera pulls back to fit it) */
-    setLevel(n: number) { lvlT = n > 0 ? 1 : 0; if (lvlT) wing.visible = true; },
+    /** facility level: 0 = the garage, 1 = plus the staff wing, 2 = plus the office wing (the camera pulls back to fit) */
+    setLevel(n: number) { lvlT = Math.max(0, Math.min(2, Math.round(n))); if (lvlT) wing.visible = true; if (lvlT > 1) office.visible = true; },
     level: () => lvlT,
     /** half-width of the shadow volume the room needs */
-    shadowHalf: () => 10 + 6 * lvlV,
+    shadowHalf: () => 10 + 6 * Math.min(1, lvlV) + 7 * Math.max(0, lvlV - 1),
     bounds: { HW, HD },
   };
   void PALETTE; void GESTURES; void mugOn;
