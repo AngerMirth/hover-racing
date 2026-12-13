@@ -21,7 +21,7 @@ export function buildInventory(k: WingCtx) {
   const slab = canvas(512, 512, (c, w, h) => { c.fillStyle = '#8a92a2'; c.fillRect(0, 0, w, h); for (let i = 0; i < 1100; i++) { c.fillStyle = `rgba(${r() < 0.5 ? '230,236,248' : '30,36,52'},${0.04 + r() * 0.07})`; c.fillRect(r() * w, r() * h, 2 + r() * 9, 2); } c.strokeStyle = 'rgba(30,36,52,.4)'; c.lineWidth = 4; c.strokeRect(0, 0, w, h); });
   slab.wrapS = slab.wrapT = THREE.RepeatWrapping;
   const fl = box(len, 0.5, HD * 2, toon({ map: slab, color: '#ffffff', spec: 0 }), cx, -0.25, 0); { const a = (fl.geometry as THREE.BoxGeometry).attributes.uv; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * 2.5, a.getY(i) * 3.2); }
-  box(len + 0.15, 0.55, HD * 2 + 0.3, M.plinth, cx - 0.075, -0.8, 0); box(len + 0.19, 0.07, HD * 2 + 0.34, M.trim, cx - 0.095, -0.5, 0);
+  box(len + 0.15, 0.55, HD * 2 + 0.3, M.plinth, cx - 0.075, -0.8, 0); box(len + 0.19, 0.06, HD * 2 + 0.30, M.trim, cx - 0.095, -0.5, 0);
   box(len, HT, 0.3, M.wall, cx, HT / 2, -HD, true); box(len, 1.15, 0.34, M.wain, cx, 0.58, -HD + 0.04); box(len - 0.2, 0.08, 0.36, M.trim, cx - 0.1, 1.18, -HD + 0.06); box(len + 0.4, 0.14, 0.4, M.trim, cx - 0.2, HT + 0.07, -HD);
   for (const x of [-26.6, -22.6]) { box(0.28, 0.36, 1.7, M.steel, x, HT - 0.05, -HD + 0.85); box(0.3, 0.06, 1.7, M.trim, x, HT + 0.16, -HD + 0.85); }
   box(len - 0.2, 0.2, 0.18, M.steel, cx, HT - 0.4, -2.9); k.lamp(-25.8, -2.9); k.lamp(-22.2, -2.9);

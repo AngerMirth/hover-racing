@@ -111,7 +111,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   for (let i = 0; i < 3; i++) for (let k = 0; k < 2; k++) { box(0.5, 0.45, 0.4, (i + k) % 2 ? M.teal : M.blue, -6.0 + k * 0.7, 1.55 + i * 0.9, -HD + 0.4); }
   // right wall: telemetry screen on the wall (animated) and a parts cabinet
   const scrCan = document.createElement('canvas'); scrCan.width = 512; scrCan.height = 256; const scrTex = new THREE.CanvasTexture(scrCan); scrTex.colorSpace = THREE.SRGBColorSpace;
-  const scrM = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 1.35), new THREE.MeshBasicMaterial({ map: scrTex, toneMapped: false })); scrM.rotation.y = -Math.PI / 2; scrM.position.set(HW - 0.2, 2.4, -2.4); room.add(scrM); animated.add(scrM);
+  const scrM = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 1.35), new THREE.MeshBasicMaterial({ map: scrTex, toneMapped: false })); scrM.rotation.y = -Math.PI / 2; scrM.position.set(HW - 0.24, 2.4, -2.4); room.add(scrM); animated.add(scrM);
   box(0.12, 1.5, 2.85, M.dark, HW - 0.14, 2.4, -2.4); for (const z of [-3.7, -1.1]) box(0.14, 1.7, 0.14, M.steel, HW - 0.18, 0.85, z);
   box(0.8, 2.0, 1.1, M.steel, HW - 0.55, 1.0, 4.0 - 0.7 + 0.0); box(0.82, 0.06, 1.12, M.trim, HW - 0.55, 2.02, 3.3);
   // engine on a stand against the right wall
@@ -120,8 +120,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   for (let i = 0; i < 4; i++) { const t = cylM(0.4, 0.4, 0.26, M.rubber, 5.2, 0.14 + i * 0.27, 3.0, room, 18); t.rotation.y = i; }
   box(0.8, 0.6, 0.8, M.wood, 5.4, 0.3, 1.6 + 0.0).rotation.y = 0.2; box(0.6, 0.5, 0.6, M.wood, -5.5, 0.25, -2.6).rotation.y = -0.3;
   const bay = canvas(1024, 512, (c, w, h) => { c.strokeStyle = '#ffb21e'; c.lineWidth = 14; c.setLineDash([60, 28]); c.strokeRect(14, 14, w - 28, h - 28); c.setLineDash([]); c.strokeStyle = 'rgba(255,255,255,.25)'; c.lineWidth = 4; c.strokeRect(34, 34, w - 68, h - 68); });
-  const bayM = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 4.2), new THREE.MeshBasicMaterial({ map: bay, transparent: true, depthWrite: false, toneMapped: false })); bayM.rotation.x = -Math.PI / 2; bayM.position.set(DIO.car.x, 0.012, DIO.car.z); bayM.rotation.z = 0; room.add(bayM);
-  const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([v3(-2.7, 0.04, 1.0), v3(-3.4, 0.04, 1.8), v3(-4.1, 0.04, 2.0)]), 20, 0.035, 6), M.dark); room.add(cable);
+  const bayM = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 4.2), new THREE.MeshBasicMaterial({ map: bay, transparent: true, depthWrite: false, toneMapped: false })); bayM.rotation.x = -Math.PI / 2; bayM.position.set(DIO.car.x, 0.03, DIO.car.z); bayM.rotation.z = 0; room.add(bayM);
   // variable floor item (changes each visit): bucket, crate, coil or nothing
   const items = [0, 1, 2].map((k) => { const g = new THREE.Group(); g.position.set(-3.4 + k * 0.01, 0, -1.6 + 1.9 * k * 0.15); room.add(g); animated.add(g); if (k === 0) { cylM(0.2, 0.16, 0.34, M.blue, 0, 0.17, 0, g); } else if (k === 1) box(0.5, 0.3, 0.4, M.wood, 0, 0.15, 0, g); else { const t = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 6, 16), M.dark); t.rotation.x = Math.PI / 2; t.position.y = 0.06; g.add(t); } return g; });
   bake(room, new Set([...animated, ...flat, bayM, back, side, pegM, banM])); bake(rw, new Set());
@@ -311,8 +310,8 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
       const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp) * lerpL(2.25, 2.35, 2.45, 2.6, 2.85), tx = DIO.target.x - lerpL(0, 3.7, 2.4, 2.4, 2.4), tz = DIO.target.z + lerpL(6.6, 6.4, 6.4, 6.4, 6.6), ty = DIO.target.y + lerpL(0, 0.3, 1.2, 2.6, 4.0);
       let f = 1, ftx = tx, fty = ty, ftz = tz; void f;
       const fr = focusLast ? ROOMS.find((q) => q.id === focusLast) : undefined;
-      if (fr) { const k = fz * fz * (3 - 2 * fz), o = d / 1; ftx = tx + (fr.cam.tx - tx) * k; fty = ty + (fr.cam.ty - ty) * k; ftz = tz + (fr.cam.tz - tz) * k; const dd = o + (DIO.dist * Math.max(1, 1.62 / asp) * fr.cam.f - o) * k; camera.fov = DIO.fov; camera.aspect = asp; camera.near = 1; camera.far = 160; camera.position.set(ftx + Math.sin(DIO.az) * Math.cos(DIO.elev) * dd, fty + Math.sin(DIO.elev) * dd, ftz + Math.cos(DIO.az) * Math.cos(DIO.elev) * dd); camera.lookAt(ftx, fty, ftz); if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); return; }
-      camera.fov = DIO.fov; camera.aspect = asp; camera.near = 1; camera.far = 160;
+      if (fr) { const k = fz * fz * (3 - 2 * fz), o = d / 1; ftx = tx + (fr.cam.tx - tx) * k; fty = ty + (fr.cam.ty - ty) * k; ftz = tz + (fr.cam.tz - tz) * k; const dd = o + (DIO.dist * Math.max(1, 1.62 / asp) * fr.cam.f - o) * k; camera.fov = DIO.fov; camera.aspect = asp; camera.near = Math.max(1, dd * 0.3); camera.far = Math.max(160, dd * 3.5); camera.position.set(ftx + Math.sin(DIO.az) * Math.cos(DIO.elev) * dd, fty + Math.sin(DIO.elev) * dd, ftz + Math.cos(DIO.az) * Math.cos(DIO.elev) * dd); camera.lookAt(ftx, fty, ftz); if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); return; }
+      camera.fov = DIO.fov; camera.aspect = asp; camera.near = Math.max(1, d * 0.3); camera.far = Math.max(160, d * 3.5);
       camera.position.set(tx + Math.sin(DIO.az) * Math.cos(DIO.elev) * d, ty + Math.sin(DIO.elev) * d, tz + Math.cos(DIO.az) * Math.cos(DIO.elev) * d); camera.lookAt(tx, ty, tz);
       if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
     },

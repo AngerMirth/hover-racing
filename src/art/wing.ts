@@ -28,7 +28,7 @@ export function buildWing(k: WingCtx) {
   const floorTex = canvas(512, 512, (c, w, h) => { c.fillStyle = '#b58656'; c.fillRect(0, 0, w, h); for (let y = 0; y < h; y += 128) { c.fillStyle = 'rgba(60,34,12,.5)'; c.fillRect(0, y, w, 4); for (let i = 0; i < 4; i++) { c.fillStyle = 'rgba(60,34,12,.4)'; c.fillRect(((i * 131 + y * 3) % w), y, 3, 128); } } for (let i = 0; i < 380; i++) { c.fillStyle = `rgba(${r() < 0.5 ? '255,235,200' : '70,40,14'},${0.04 + r() * 0.08})`; c.fillRect(r() * w, r() * h, 20 + r() * 80, 2); } });
   floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
   const fl = box(len, 0.5, HD * 2, toon({ map: floorTex, color: '#ffffff', spec: 0 }), cx, -0.25, 0); { const a = (fl.geometry as THREE.BoxGeometry).attributes.uv; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * 3.5, a.getY(i) * 4.6); }
-  box(len + 0.15, 0.55, HD * 2 + 0.3, M.plinth, cx - 0.075, -0.8, 0); box(len + 0.19, 0.07, HD * 2 + 0.34, M.trim, cx - 0.095, -0.5, 0);
+  box(len + 0.15, 0.55, HD * 2 + 0.3, M.plinth, cx - 0.075, -0.8, 0); box(len + 0.19, 0.06, HD * 2 + 0.30, M.trim, cx - 0.095, -0.5, 0);
   box(len, HT, 0.3, M.wall, cx, HT / 2, -HD, true); box(len, 1.15, 0.34, M.wain, cx, 0.58, -HD + 0.04); box(len - 0.2, 0.08, 0.36, M.trim, cx - 0.1, 1.18, -HD + 0.06); box(len + 0.4, 0.14, 0.4, M.trim, cx - 0.2, HT + 0.07, -HD);
   const win = plane(3.0, 1.45, new THREE.MeshBasicMaterial({ map: k.skyTex, toneMapped: false }), -11.2, 2.9, -HD + 0.17);
   for (const y of [2.9 - 0.77, 2.9 + 0.77]) box(3.2, 0.1, 0.14, M.steel, -11.2, y, -HD + 0.2); for (const x of [-11.2 - 1.55, -11.2 + 1.55, -11.2]) box(0.1, 1.55, 0.14, M.steel, x, 2.9, -HD + 0.2); void win;
