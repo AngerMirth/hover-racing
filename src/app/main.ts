@@ -106,6 +106,22 @@ async function start() {
   tap('hot-configure', () => openPanel('configure')); tap('dk-configure', () => openPanel('configure')); tap('hot-report', () => openPanel('report')); tap('dk-report', () => openPanel('report')); tap('drawer-x', () => openPanel(panel));
   tap('hot-track', () => { openPanel(null); route('season'); });
 
+  // ---- room focus (3D diorama): the facility is seen whole; clicking a room frames it and brings up its hotspots. Back button, Esc or a click on empty ground pulls out again.
+  type RoomId = NonNullable<ReturnType<typeof dio.focusedRoom>>;
+  let roomNow: RoomId | null = null, roomHover: RoomId | null = null; const chipEls = new Map<string, HTMLButtonElement>();
+  function setFocus(id: RoomId | null) {
+    if (!d3) id = null;
+    dio.focusRoom(id); roomNow = dio.focusedRoom(); $('shop').dataset.focus = roomNow ?? '';
+    if (roomNow !== 'garage' && panel) openPanel(null);
+    const info = dio.rooms().find((r) => r.id === roomNow); $('roomtitle').textContent = info?.name ?? ''; $('roomback').hidden = !roomNow;
+  }
+  function buildChips() {
+    const box = $('roomchips'); box.textContent = ''; chipEls.clear();
+    for (const r of dio.rooms()) { const b = document.createElement('button'); b.className = 'roomchip'; b.textContent = r.name; b.onclick = () => { setFocus(r.id); b.blur(); }; b.onmouseenter = () => (roomHover = r.id); b.onmouseleave = () => (roomHover = null); chipEls.set(r.id, b); box.append(b); }
+  }
+  tap('roomback', () => setFocus(null));
+  addEventListener('keydown', (e) => { if (e.code !== 'Escape' || view !== 'workshop' || !d3 || inspect || paused || !roomNow) return; e.stopPropagation(); e.preventDefault(); if (panel) openPanel(null); else setFocus(null); }, true);
+
   // ---- camera: the workshop pose (drag to turn the car on its cradles) or the free Inspect camera (drag to orbit, wheel to zoom, car hovers)
   const el = renderer.domElement;
   let drag: { x: number; y: number } | null = null;
@@ -118,8 +134,16 @@ async function start() {
   let downAt: { x: number; y: number } | null = null; const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   const overMech = (e: PointerEvent) => { if (!d3 || inspect || view !== 'workshop') return false; const b = el.getBoundingClientRect(); ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(ndc, camera); return dio.pick(ray); };
   el.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY }; });
-  el.addEventListener('pointermove', (e) => { if (!drag) el.style.cursor = overMech(e) ? 'pointer' : ''; });
-  el.addEventListener('pointerup', (e) => { if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 5 && overMech(e) && !paused) say(chatter.poke(), { look: 'viewer' }); downAt = null; drag = null; });
+  const rayAt = (e: PointerEvent) => { const b = el.getBoundingClientRect(); ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(ndc, camera); return ray; };
+  const roomAt = (e: PointerEvent): RoomId | null => (d3 && !inspect && view === 'workshop' ? dio.pickRoom(rayAt(e)) : null);
+  el.addEventListener('pointermove', (e) => { if (drag) return; const rm = roomAt(e); roomHover = rm; el.style.cursor = overMech(e) || (rm && rm !== roomNow) ? 'pointer' : ''; });
+  el.addEventListener('pointerup', (e) => {
+    if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 5 && !paused) {
+      const mech = overMech(e), rm = roomAt(e); if (mech) say(chatter.poke(), { look: 'viewer' });
+      if (d3 && !inspect) { if (rm && rm !== roomNow) setFocus(rm); else if (!rm && !mech && roomNow) setFocus(null); }
+    }
+    downAt = null; drag = null;
+  });
   el.addEventListener('pointercancel', () => (drag = null));
   el.addEventListener('wheel', (e) => { if (view !== 'workshop' || paused || !inspect) return; e.preventDefault(); dist = Math.min(18, Math.max(6, dist + e.deltaY * 0.008)); }, { passive: false });
   const angleSets = {
@@ -131,9 +155,10 @@ async function start() {
     angles.textContent = '';
     for (const a of inspect ? angleSets.free : angleSets.shop) { const b = document.createElement('button'); b.textContent = a[0]; b.onclick = () => { if (inspect) { yaw = a[1]; pitch = (a as [string, number, number])[2]; spin = false; } else carYaw = a[1]; b.blur(); }; angles.append(b); }
     if (inspect) { const b = document.createElement('button'); b.textContent = 'Turntable'; b.onclick = () => { spin = !spin; b.blur(); }; angles.append(b); }
+    $('shop').dataset.gate = d3 ? '1' : '0'; if (!d3) setFocus(null); buildChips(); if (roomNow && !dio.rooms().some((r) => r.id === roomNow)) setFocus(null);
     $('ridegrp').hidden = !inspect; $('inspgrp').hidden = !inspect; $('hint').hidden = !inspect; $('shop').classList.toggle('inspect', inspect); $('hot-inspect').setAttribute('aria-pressed', String(inspect));
     $('hint').innerHTML = 'Drag to orbit, scroll to zoom. <kbd data-key="forward">W</kbd> <kbd data-key="reverse">S</kbd> thrust, <kbd data-key="left">A</kbd> <kbd data-key="right">D</kbd> steer, <kbd data-key="ride">Space</kbd> ride height.';
-    stage.hangar.visible = inspect; stage.catcher.visible = !inspect && !d3; stands.visible = !inspect; dio.show(d3 && !inspect); $('shop').classList.toggle('d3', d3); const sc = stage.key.shadow.camera as THREE.OrthographicCamera, sz = d3 && !inspect ? ([10, 16, 19, 20, 22][dio.level()]) : 6; Object.assign(sc, { left: -sz, right: sz, top: sz, bottom: -sz }); sc.updateProjectionMatrix(); stage.key.position.copy(LIGHT_DIR).multiplyScalar(d3 && !inspect && dio.level() > 2 ? 36 : 11); stage.key.shadow.map?.dispose(); stage.key.shadow.map = null; resize();
+    stage.hangar.visible = inspect; stage.catcher.visible = !inspect && !d3; stands.visible = !inspect; dio.show(d3 && !inspect); $('shop').classList.toggle('d3', d3); const sc = stage.key.shadow.camera as THREE.OrthographicCamera, sz = d3 && !inspect ? ([14, 17, 20, 22, 24][dio.level()]) : 6; Object.assign(sc, { left: -sz, right: sz, top: sz, bottom: -sz }); sc.updateProjectionMatrix(); stage.key.position.copy(LIGHT_DIR).multiplyScalar(d3 && !inspect && dio.level() > 2 ? 36 : 11); stage.key.shadow.map?.dispose(); stage.key.shadow.map = null; resize();
   }
   const toggleInspect = () => { inspect = !inspect; shop.focus(false, true); if (inspect) spin = true; modeUi(); };
   tap('hot-inspect', toggleInspect); tap('dk-exit', toggleInspect);
@@ -191,7 +216,7 @@ async function start() {
   /** Garage stages: the car can be changed, then approved. */
   function weekendUi() {
     const stage = stageNow(), garage = stage === 'garageQ' || stage === 'garageR';
-    dio.setContext({ garage }); $('wkgrp').hidden = !garage; if (garage) { $('approve').textContent = stage === 'garageQ' ? 'Approve the car for qualifying' : 'Approve the car for the race'; $('wk-note').textContent = stage === 'garageQ' ? 'Inspect, change anything you like, then sign it off. One flying lap, no practice.' : 'Qualifying is done and the grid is set. Final changes, then sign it off.'; }
+    dio.setContext({ garage }); $('wkgrp').hidden = !garage; if (garage) setFocus('garage'); if (garage) { $('approve').textContent = stage === 'garageQ' ? 'Approve the car for qualifying' : 'Approve the car for the race'; $('wk-note').textContent = stage === 'garageQ' ? 'Inspect, change anything you like, then sign it off. One flying lap, no practice.' : 'Qualifying is done and the grid is set. Final changes, then sign it off.'; }
   }
   $('approve').onclick = () => { if (!stageNow()) return; save.world = advance(save.world!, { type: 'approveCar' }).world; markDirty(); weekendUi(); say({ text: stageNow() === 'qualifying' ? 'Signed off. Go and find your lap.' : 'Signed off. Good luck out there.', mood: 'pleased', gesture: 'nod' }, { look: 'viewer' }); route('season'); };
   /** Records the player's qualifying lap (null = no time), works out every rival's lap, and sets the grid. Only ever once per weekend. */
@@ -342,6 +367,7 @@ async function start() {
     else if (d3) {
       car.group.position.copy(DIO.car); car.group.rotation.y = carYaw + DIO.az; dio.setCar(car.group); dio.setViewer(camera.position);
       const cw = el.clientWidth, ch = el.clientHeight; if (cw && ch) dio.frame(camera, cw, ch, dio.asideF() * drawer.offsetWidth / 2);
+      if (!roomNow) for (const r of dio.rooms()) { const c = chipEls.get(r.id); if (c) { const q = dio.project(camera, r.anchor); c.style.setProperty('--x', q.x.toFixed(2)); c.style.setProperty('--y', q.y.toFixed(2)); c.classList.toggle('hov', roomHover === r.id); } }
       const A = dio.anchors(); for (const [id, k] of [['hot-track', 'track'], ['hot-inspect', 'inspect'], ['hot-configure', 'configure'], ['hot-report', 'report']] as const) { const q = dio.project(camera, A[k]), h = $(id); h.style.setProperty('--x', q.x.toFixed(2)); h.style.setProperty('--y', q.y.toFixed(2)); }
     }
     else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.15, 0, 0); car.group.rotation.y = carYaw; }

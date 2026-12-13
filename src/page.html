@@ -49,7 +49,7 @@ dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-tran
 #vignette { position:absolute; inset:0; pointer-events:none; opacity:0; background:radial-gradient(ellipse at 50% 55%, transparent 52%, rgba(4,6,12,.62) 100%); }
 #ridebar span.pend { animation:blink .35s steps(2) infinite; } @keyframes blink { 50% { background:var(--accent); color:#17110a; } }
 #fpsline { font-size:13px; color:var(--dim); }
-#wkfpsline { position:absolute; left:1.2%; top:2%; z-index:5; pointer-events:none; color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 12px var(--display); letter-spacing:.08em; }
+#wkfpsline { position:absolute; left:1.2%; top:calc(2% + 3em); z-index:5; pointer-events:none; color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 12px var(--display); letter-spacing:.08em; }
 #tower { margin-top:8px; font:600 13px/1.5 ui-monospace,Menlo,Consolas,monospace; white-space:pre; background:rgba(16,20,27,.55); padding:4px 8px; border-left:3px solid var(--line); } #tower .me { color:var(--accent); }
 #banner { position:absolute; top:24%; left:0; right:0; text-align:center; font:italic 700 46px var(--display); text-shadow:0 3px 10px #000; pointer-events:none; }
 #s-table { width:100%; border-collapse:collapse; font-size:13px; } #s-table th, #s-table td { padding:3px 6px; text-align:left; border-bottom:1px solid rgba(255,255,255,.12); } #s-table th { font-weight:600; letter-spacing:.08em; text-transform:uppercase; font-size:11px; opacity:.7; } #s-table td:nth-child(n+4), #s-table th:nth-child(n+4) { text-align:right; } #s-table tr.me td { color:var(--accent); font-weight:700; }
@@ -99,6 +99,15 @@ body { background:#0c0f14; }
 .hot[aria-pressed=true]::before { animation:none; }
 @keyframes ping { 0% { box-shadow:0 0 0 0 rgba(226,163,54,.55); } 80%,100% { box-shadow:0 0 0 .6em rgba(226,163,54,0); } }
 #shop.inspect .hot { display:none; }
+#roombar { position:absolute; left:1.2%; top:2%; z-index:6; display:flex; gap:.7em; align-items:center; }
+#roombar #roomtitle { color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 13px var(--display); letter-spacing:.1em; text-transform:uppercase; pointer-events:none; }
+#shop.inspect #roomback, #shop.inspect #roomtitle { display:none; }
+.roomchip { position:absolute; left:calc(var(--x) * 1%); top:calc(var(--y) * 1%); translate:-50% -50%; padding:.34em .9em !important; white-space:nowrap; background:rgba(12,15,20,.8) !important; border-color:rgba(236,230,214,.7) !important; font-size:.88em !important; letter-spacing:.06em; transition:opacity .3s; }
+.roomchip:hover, .roomchip.hov { background:rgba(226,163,54,.92) !important; color:#14161c !important; }
+#shop:not([data-gate="1"]) #roomchips, #shop:not([data-gate="1"]) #roomback, #shop:not([data-gate="1"]) #roomtitle { display:none; }
+#shop[data-focus]:not([data-focus=""]) #roomchips { display:none; }
+#shop[data-gate="1"]:not([data-focus="garage"]):not(.inspect) .hot, #shop[data-gate="1"]:not([data-focus="garage"]):not(.inspect) #dock, #shop[data-gate="1"]:not([data-focus="garage"]):not(.inspect) #talk { display:none; }
+
 #ui #talk { position:absolute; left:67%; top:18%; width:22%; height:80%; padding:0; border:0; border-radius:40% 40% 0 0; background:none; box-shadow:none; cursor:pointer; transition:left .5s ease; opacity:.0; }
 #ui #talk:hover, #ui #talk:active { background:none; transform:none; box-shadow:none; } #shop.aside #talk { left:50%; } #shop.inspect #talk { display:none; }
 #dock { position:absolute; left:50%; bottom:2.4%; translate:-50% 0; display:flex; flex-wrap:wrap; gap:.5em 1.3em; align-items:center; justify-content:center; max-width:62%; padding:.5em .9em; border-radius:2px; background:rgba(12,15,20,.9); box-shadow:0 6px 20px rgba(0,0,0,.4); }
@@ -191,6 +200,8 @@ body { background:#0c0f14; }
     <div id="wkfpsline" hidden></div>
     <div id="bubble" role="status" aria-live="polite"></div>
     <div id="ui">
+      <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="wkfps" role="switch" aria-pressed="false" title="Show frame rate and draw calls for this screen">FPS</button></div>
+      <div id="roomchips"></div>
       <button class="hot" id="hot-track" style="--x:14.5;--y:33;--d:0s">To the season</button>
       <button class="hot" id="hot-configure" style="--x:27;--y:73;--d:.6s">Configure car</button>
       <button class="hot" id="hot-inspect" style="--x:34;--y:37;--d:1.2s">Inspect</button>
@@ -201,7 +212,6 @@ body { background:#0c0f14; }
         <div class="grp"><span class="lab">View</span><div id="angles" class="chips"></div></div>
         <div class="grp" id="ridegrp" hidden><span class="lab">Ride height <b id="ride"></b></span><div id="rides" class="chips"></div></div>
         <button id="damage" role="switch" aria-pressed="false">Show damage</button>
-        <button id="wkfps" role="switch" aria-pressed="false" title="Show frame rate and draw calls for this screen">FPS</button>
         <div class="grp" id="inspgrp" hidden><button id="dk-exit">Back to workshop</button><button id="dk-configure">Configure</button><button id="dk-report">Build report</button></div>
         <p id="hint" class="hint" hidden></p>
       </div>

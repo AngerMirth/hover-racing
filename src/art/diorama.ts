@@ -6,6 +6,7 @@ import { buildWing } from './wing.ts';
 import { buildOffice } from './office.ts';
 import { buildInventory } from './inventory.ts';
 import { buildLab } from './lab.ts';
+import { buildSite, buildYard } from './site.ts';
 import { INK, PALETTE } from './tokens.ts';
 import { createMechanic, type ArmGoal } from './figure.ts';
 import { GESTURES, blink, flyby, glance, hash, idleGesture, gesturePose, lampSway, sun, type Gesture } from './life.ts';
@@ -134,6 +135,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   const ctxFor = (g: THREE.Group): Parameters<typeof buildOffice>[0] => ({ wing: g, M, HD, HT, box: (w, h, d, m, x, y, z, uv) => box(w, h, d, m, x, y, z, g, uv), cyl: (rt, rb, h, m, x, y, z, seg) => cylM(rt, rb, h, m, x, y, z, g, seg), lit, skyTex, lamp: (x, z) => makeLamp(x, z, g), flat });
   const mkWing = <T,>(build: (k: Parameters<typeof buildOffice>[0]) => T, dx: number, dy: number) => { const g = new THREE.Group(); g.visible = false; root.add(g); const info = build(ctxFor(g)); bake(g, new Set([...animated, ...flat])); g.position.set(dx, dy, 0); return { g, info }; };
   const officeW = mkWing(buildOffice, 7, UP), stores = mkWing(buildInventory, 34, 0), labW = mkWing(buildLab, 0, UP);
+  const siteW = mkWing(buildSite, 0, 0), yardW = mkWing(buildYard, 0, 0); siteW.g.visible = true;
   const office = officeW.g, storesG = stores.g, lab = labW.g;
   // glass lifts outside the left end of the staff stack and the right end of the inventory stack, reaching the upper floors (static cabs for now)
   const mkLift = (x: number, z: number) => {
@@ -226,6 +228,18 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     mkStaff(4, { skin: '#9a6a48', shade: '#7d5236', suit: '#e8e4da', suitD: '#c2bdb0', hi: '#14c4b8', hair: '#1a1620', hairD: '#322a3a', hairHi: '#c9ced8', iris: '#3a2a1c' }, false, place(labW.info.lead, 0, UP), 263, 'table'),
     mkStaff(4, { skin: '#f0c9a8', shade: '#d4a984', suit: '#dcd6c8', suitD: '#b8b2a2', hi: '#f2a900', hair: '#3a2a1c', hairD: '#5a4634', hairHi: '#c9ced8', iris: '#2f4f7a' }, true, place(labW.info.tech, 0, UP), 281, 'table'),
   ];
+  // ---------- rooms: click a room to give it focus (camera frames it; its hotspots appear). Boxes are for picking only.
+  type RoomId = 'garage' | 'staff' | 'inventory' | 'office' | 'lab';
+  const B3 = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => new THREE.Box3(v3(x0, y0, z0), v3(x1, y1, z1));
+  const ROOMS: { id: RoomId; name: string; lvl: number; box: THREE.Box3; chip: THREE.Vector3; cam: { tx: number; ty: number; tz: number; f: number } }[] = [
+    { id: 'garage', name: 'Garage', lvl: 0, box: B3(-HW, -0.5, -HD, HW, HT, HD), chip: v3(3.2, 4.3, 3.6), cam: { tx: DIO.target.x, ty: DIO.target.y, tz: DIO.target.z, f: 1 } },
+    { id: 'staff', name: 'Staff room', lvl: 1, box: B3(-13.5, -0.5, -HD, -HW, HT, HD), chip: v3(-10, 4.2, 3.6), cam: { tx: -10, ty: 1.7, tz: 0.2, f: 0.72 } },
+    { id: 'inventory', name: 'Inventory', lvl: 2, box: B3(HW, -0.5, -HD, 13.5, HT, HD), chip: v3(10, 4.2, 3.6), cam: { tx: 10, ty: 1.7, tz: 0.2, f: 0.72 } },
+    { id: 'office', name: 'Office', lvl: 3, box: B3(-13.5, UP - 0.4, -HD, -HW, UP + 4.6, -0.2), chip: v3(-10, UP + 3.6, -0.6), cam: { tx: -10, ty: UP + 1.5, tz: -2.2, f: 0.7 } },
+    { id: 'lab', name: 'R&D lab', lvl: 4, box: B3(HW, UP - 0.4, -HD, 13.5, UP + 4.6, -0.2), chip: v3(10, UP + 3.6, -0.6), cam: { tx: 10, ty: UP + 1.5, tz: -2.2, f: 0.7 } },
+  ];
+  let focusId: RoomId | null = null, focusLast: RoomId | null = null, fz = 0; const hitP = v3();
+  const roomOn = (r: (typeof ROOMS)[number]) => r.lvl <= lvlT;
   const api = {
     root,
     /** the car the room is built around (the spots and the walking route are relative to it) */
@@ -265,6 +279,8 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
       // facility level: ease the camera out and show the wing and its staff
       lvlV += (lvlT - lvlV) * Math.min(1, dt * 2.5); if (Math.abs(lvlT - lvlV) < 0.002) lvlV = lvlT;
       const wingOn = lvlV > 0.01 || lvlT > 0; wing.visible = wingOn; storesG.visible = lvlV > 1.01 || lvlT > 1; office.visible = lvlV > 2.01 || lvlT > 2; lab.visible = lvlV > 3.01 || lvlT > 3; liftL.visible = office.visible; liftR.visible = lab.visible;
+      fz = reduced ? (focusId ? 1 : 0) : fz + ((focusId ? 1 : 0) - fz) * Math.min(1, dt * 3.2); if (Math.abs((focusId ? 1 : 0) - fz) < 0.002) fz = focusId ? 1 : 0; if (!focusId && fz === 0) focusLast = null;
+      yardW.g.visible = lvlV < 1 && lvlT < 1; siteW.g.visible = true;
       const rightOpen = lvlT >= 2 || lvlV > 1.5; rw.visible = !rightOpen; side.visible = !rightOpen;
       for (const sf of staff) { const on = lvlV > sf.lvl - 0.99 || lvlT >= sf.lvl; sf.fig.group.visible = on; if (on) { sf.fig.group.updateMatrixWorld(true); sf.update(t, dt); } }
     },
@@ -292,12 +308,22 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     /** the fixed camera: near-isometric, from the front left; wider framing on narrow screens; `shift` pixels moves the picture left to make room for a panel */
     frame(camera: THREE.PerspectiveCamera, w: number, h: number, shift = 0) {
       const lerpL = (...v: number[]) => { const i = Math.min(v.length - 2, Math.floor(lvlV)); return v[i] + (v[i + 1] - v[i]) * (lvlV - i); };
-      const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp) * lerpL(1, 1.56, 2.0, 2.2, 2.5), tx = DIO.target.x - lerpL(0, 3.7, 2.4, 2.4, 2.4), tz = DIO.target.z + lerpL(0, 2.3, 2.4, 2.5, 2.5), ty = DIO.target.y + lerpL(0, 0, 1.0, 2.6, 4.0);
+      const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp) * lerpL(2.25, 2.35, 2.45, 2.6, 2.85), tx = DIO.target.x - lerpL(0, 3.7, 2.4, 2.4, 2.4), tz = DIO.target.z + lerpL(6.6, 6.4, 6.4, 6.4, 6.6), ty = DIO.target.y + lerpL(0, 0.3, 1.2, 2.6, 4.0);
+      let f = 1, ftx = tx, fty = ty, ftz = tz; void f;
+      const fr = focusLast ? ROOMS.find((q) => q.id === focusLast) : undefined;
+      if (fr) { const k = fz * fz * (3 - 2 * fz), o = d / 1; ftx = tx + (fr.cam.tx - tx) * k; fty = ty + (fr.cam.ty - ty) * k; ftz = tz + (fr.cam.tz - tz) * k; const dd = o + (DIO.dist * Math.max(1, 1.62 / asp) * fr.cam.f - o) * k; camera.fov = DIO.fov; camera.aspect = asp; camera.near = 1; camera.far = 160; camera.position.set(ftx + Math.sin(DIO.az) * Math.cos(DIO.elev) * dd, fty + Math.sin(DIO.elev) * dd, ftz + Math.cos(DIO.az) * Math.cos(DIO.elev) * dd); camera.lookAt(ftx, fty, ftz); if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); return; }
       camera.fov = DIO.fov; camera.aspect = asp; camera.near = 1; camera.far = 160;
       camera.position.set(tx + Math.sin(DIO.az) * Math.cos(DIO.elev) * d, ty + Math.sin(DIO.elev) * d, tz + Math.cos(DIO.az) * Math.cos(DIO.elev) * d); camera.lookAt(tx, ty, tz);
       if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
     },
     asideF: () => asideV,
+    /** the rooms that exist at the current facility level, with a world point for each name chip */
+    rooms: () => ROOMS.filter(roomOn).map((r) => ({ id: r.id, name: r.name, anchor: r.chip })),
+    /** which room (if any) is under a world ray; the nearest wins */
+    pickRoom(ray: THREE.Raycaster): RoomId | null { let best: RoomId | null = null, bd = Infinity; for (const r of ROOMS) { if (!roomOn(r)) continue; const h = ray.ray.intersectBox(r.box, hitP); if (h) { const dd = h.distanceTo(ray.ray.origin); if (dd < bd) { bd = dd; best = r.id; } } } return best; },
+    /** focus a room (or null to pull back to the whole facility) */
+    focusRoom(id: RoomId | null) { if (id && !ROOMS.find((r) => r.id === id && roomOn(r))) id = null; focusId = id; if (id) focusLast = id; },
+    focusedRoom: (): RoomId | null => focusId,
     /** facility level: 0 = the garage, 1 = plus the staff wing (left), 2 = plus the inventory (right), 3 = plus the office (upper left), 4 = plus the R&D lab (upper right) (the camera pulls back to fit) */
     setLevel(n: number) { lvlT = Math.max(0, Math.min(4, Math.round(n))); if (lvlT) wing.visible = true; if (lvlT > 1) storesG.visible = true; if (lvlT > 2) office.visible = true; if (lvlT > 3) lab.visible = true; },
     level: () => lvlT,
