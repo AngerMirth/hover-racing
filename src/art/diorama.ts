@@ -4,6 +4,7 @@ import { canvas, rng } from './kit.ts';
 import { benchTexture, cartCutout, cratesCutout, toolWall } from './clutter.ts';
 import { buildWing } from './wing.ts';
 import { buildOffice } from './office.ts';
+import { buildInventory } from './inventory.ts';
 import { INK, PALETTE } from './tokens.ts';
 import { createMechanic, type ArmGoal } from './figure.ts';
 import { GESTURES, blink, flyby, glance, hash, idleGesture, gesturePose, lampSway, sun, type Gesture } from './life.ts';
@@ -112,14 +113,12 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   box(0.8, 2.0, 1.1, M.steel, HW - 0.55, 1.0, 4.0 - 0.7 + 0.0); box(0.82, 0.06, 1.12, M.trim, HW - 0.55, 2.02, 3.3);
   // engine on a stand against the right wall
   box(1.2, 0.1, 0.9, M.steel, 5.5, 0.55, 0.4 - 1.9); box(0.12, 0.55, 0.12, M.steel, 5.1, 0.28, -1.6 + 0.0); box(0.12, 0.55, 0.12, M.steel, 5.9, 0.28, -1.6);
-  // ---------- floor props: tool chest, tyres, crates, cable, bay marking
-  // the camera looks from the front-left, so detail goes on the FRONT (+z) face of a free-standing prop, never on the right (+x) or back faces
-  const CX = -5.65, CZ = 1.2; box(0.85, 1.15, 1.0, M.red, CX, 0.58, CZ); for (let i = 0; i < 4; i++) { box(0.72, 0.2, 0.02, M.steelL, CX, 0.2 + i * 0.26, CZ + 0.5); box(0.3, 0.04, 0.03, M.dark, CX, 0.2 + i * 0.26, CZ + 0.52); } box(0.9, 0.06, 1.05, M.steel, CX, 1.17, CZ);
+  // ---------- floor props: tyres, crates, cable, bay marking
   for (let i = 0; i < 4; i++) { const t = cylM(0.4, 0.4, 0.26, M.rubber, 5.2, 0.14 + i * 0.27, 3.0, room, 18); t.rotation.y = i; }
   box(0.8, 0.6, 0.8, M.wood, 5.4, 0.3, 1.6 + 0.0).rotation.y = 0.2; box(0.6, 0.5, 0.6, M.wood, -5.5, 0.25, -2.6).rotation.y = -0.3;
   const bay = canvas(1024, 512, (c, w, h) => { c.strokeStyle = '#ffb21e'; c.lineWidth = 14; c.setLineDash([60, 28]); c.strokeRect(14, 14, w - 28, h - 28); c.setLineDash([]); c.strokeStyle = 'rgba(255,255,255,.25)'; c.lineWidth = 4; c.strokeRect(34, 34, w - 68, h - 68); });
   const bayM = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 4.2), new THREE.MeshBasicMaterial({ map: bay, transparent: true, depthWrite: false, toneMapped: false })); bayM.rotation.x = -Math.PI / 2; bayM.position.set(DIO.car.x, 0.012, DIO.car.z); bayM.rotation.z = 0; room.add(bayM);
-  const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([v3(-2.7, 0.04, 1.0), v3(-3.5, 0.04, 1.9), v3(-4.3, 0.04, 1.8), v3(-5.2, 0.04, 1.35)]), 20, 0.035, 6), M.dark); room.add(cable);
+  const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([v3(-2.7, 0.04, 1.0), v3(-3.4, 0.04, 1.8), v3(-4.1, 0.04, 2.0)]), 20, 0.035, 6), M.dark); room.add(cable);
   // variable floor item (changes each visit): bucket, crate, coil or nothing
   const items = [0, 1, 2].map((k) => { const g = new THREE.Group(); g.position.set(-3.4 + k * 0.01, 0, -1.6 + 1.9 * k * 0.15); room.add(g); animated.add(g); if (k === 0) { cylM(0.2, 0.16, 0.34, M.blue, 0, 0.17, 0, g); } else if (k === 1) box(0.5, 0.3, 0.4, M.wood, 0, 0.15, 0, g); else { const t = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 6, 16), M.dark); t.rotation.x = Math.PI / 2; t.position.y = 0.06; g.add(t); } return g; });
   bake(room, new Set([...animated, ...flat, bayM, back, side, pegM, banM]));
@@ -131,6 +130,10 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   const office = new THREE.Group(); office.visible = false; root.add(office);
   const officeInfo = buildOffice({ wing: office, M, HD, HT, box: (w, h, d, m, x, y, z, uv) => box(w, h, d, m, x, y, z, office, uv), cyl: (rt, rb, h, m, x, y, z, seg) => cylM(rt, rb, h, m, x, y, z, office, seg), lit, skyTex, lamp: (x, z) => makeLamp(x, z, office), flat });
   bake(office, new Set([...animated, ...flat]));
+  // ---------- the inventory wing (facility level 3), left of the office
+  const stores = new THREE.Group(); stores.visible = false; root.add(stores);
+  const storesInfo = buildInventory({ wing: stores, M, HD, HT, box: (w, h, d, m, x, y, z, uv) => box(w, h, d, m, x, y, z, stores, uv), cyl: (rt, rb, h, m, x, y, z, seg) => cylM(rt, rb, h, m, x, y, z, stores, seg), lit, skyTex, lamp: (x, z) => makeLamp(x, z, stores), flat });
+  bake(stores, new Set([...animated, ...flat]));
   // ---------- the animated parts left unbaked: lamps, the screen's backdrop plane, the flying craft, dust
   const craft = new THREE.Group(); { const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.35, 4, 8), toon({ color: '#c8402f' })); b.rotation.z = Math.PI / 2; craft.add(b); const gl = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), new THREE.MeshBasicMaterial({ color: '#7be0ff', toneMapped: false })); gl.position.x = -0.22; craft.add(gl); } craft.visible = false; room.add(craft);
   const N = 36, dp = new Float32Array(N * 3), dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(dp, 3)), new THREE.PointsMaterial({ color: '#fff2c4', size: 0.06, transparent: true, opacity: 0.55, depthWrite: false })); dust.frustumCulled = false; room.add(dust);
@@ -202,6 +205,9 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     // the office: a manager behind the standing desk, a planner at the strategy wall (both table-style idles: tablet, arms crossed, hands on hips)
     mkStaff(2, { skin: '#c68a62', shade: '#a86f4b', suit: '#2f5a66', suitD: '#234550', hi: '#f2a900', hair: '#2a2018', hairD: '#43362a', hairHi: '#c9ced8', iris: '#3a2a1c' }, true, officeInfo.manager, 151, 'table'),
     mkStaff(2, { skin: '#f0c9a8', shade: '#d4a984', suit: '#5a3f7a', suitD: '#432e5c', hi: '#6fd3ff', hair: '#7a3a22', hairD: '#9a5236', hairHi: '#c9ced8', iris: '#2f6a4a' }, false, officeInfo.planner, 187, 'table'),
+    // the inventory: a stores clerk behind the counter facing the camera, a loader at the pallets with his back to it
+    mkStaff(3, { skin: '#7a5236', shade: '#5f3e28', suit: '#5a6a3a', suitD: '#445129', hi: '#f2a900', hair: '#14101a', hairD: '#2a2432', hairHi: '#c9ced8', iris: '#3a2a1c' }, false, storesInfo.clerk, 211, 'table'),
+    mkStaff(3, { skin: '#e8b890', shade: '#c9966c', suit: '#8a5a2a', suitD: '#6c4420', hi: '#6fd3ff', hair: '#5a4634', hairD: '#7a6248', hairHi: '#c9ced8', iris: '#2f4f7a' }, true, storesInfo.loader, 241, 'table'),
   ];
   const api = {
     root,
@@ -241,7 +247,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
       void gesturePose;
       // facility level: ease the camera out and show the wing and its staff
       lvlV += (lvlT - lvlV) * Math.min(1, dt * 2.5); if (Math.abs(lvlT - lvlV) < 0.002) lvlV = lvlT;
-      const wingOn = lvlV > 0.01 || lvlT > 0; wing.visible = wingOn; office.visible = lvlV > 1.01 || lvlT > 1; for (const sf of staff) { const on = lvlV > sf.lvl - 0.99 || lvlT >= sf.lvl; sf.fig.group.visible = on; if (on) { sf.fig.group.updateMatrixWorld(true); sf.update(t, dt); } }
+      const wingOn = lvlV > 0.01 || lvlT > 0; wing.visible = wingOn; office.visible = lvlV > 1.01 || lvlT > 1; stores.visible = lvlV > 2.01 || lvlT > 2; for (const sf of staff) { const on = lvlV > sf.lvl - 0.99 || lvlT >= sf.lvl; sf.fig.group.visible = on; if (on) { sf.fig.group.updateMatrixWorld(true); sf.update(t, dt); } }
     },
     sun: (t: number) => sun(t),
     setMood(m: Mood) { mood = m; },
@@ -266,18 +272,18 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     setViewer(p: THREE.Vector3) { viewerPt.copy(p); },
     /** the fixed camera: near-isometric, from the front left; wider framing on narrow screens; `shift` pixels moves the picture left to make room for a panel */
     frame(camera: THREE.PerspectiveCamera, w: number, h: number, shift = 0) {
-      const lerpL = (a: number, b: number, c: number) => (lvlV < 1 ? a + (b - a) * lvlV : b + (c - b) * (lvlV - 1));
-      const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp) * lerpL(1, 1.56, 1.98), tx = DIO.target.x - lerpL(0, 3.7, 9.4), tz = DIO.target.z + lerpL(0, 2.3, 3.0);
+      const lerpL = (...v: number[]) => { const i = Math.min(v.length - 2, Math.floor(lvlV)); return v[i] + (v[i + 1] - v[i]) * (lvlV - i); };
+      const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp) * lerpL(1, 1.56, 1.98, 2.15), tx = DIO.target.x - lerpL(0, 3.7, 9.4, 15.2), tz = DIO.target.z + lerpL(0, 2.3, 3.0, 3.3);
       camera.fov = DIO.fov; camera.aspect = asp; camera.near = 1; camera.far = 160;
       camera.position.set(tx + Math.sin(DIO.az) * Math.cos(DIO.elev) * d, DIO.target.y + Math.sin(DIO.elev) * d, tz + Math.cos(DIO.az) * Math.cos(DIO.elev) * d); camera.lookAt(tx, DIO.target.y, tz);
       if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
     },
     asideF: () => asideV,
-    /** facility level: 0 = the garage, 1 = plus the staff wing, 2 = plus the office wing (the camera pulls back to fit) */
-    setLevel(n: number) { lvlT = Math.max(0, Math.min(2, Math.round(n))); if (lvlT) wing.visible = true; if (lvlT > 1) office.visible = true; },
+    /** facility level: 0 = the garage, 1 = plus the staff wing, 2 = plus the office wing, 3 = plus the inventory wing (the camera pulls back to fit) */
+    setLevel(n: number) { lvlT = Math.max(0, Math.min(3, Math.round(n))); if (lvlT) wing.visible = true; if (lvlT > 1) office.visible = true; if (lvlT > 2) stores.visible = true; },
     level: () => lvlT,
     /** half-width of the shadow volume the room needs */
-    shadowHalf: () => 10 + 6 * Math.min(1, lvlV) + 7 * Math.max(0, lvlV - 1),
+    shadowHalf: () => 10 + 6 * Math.min(1, lvlV) + 7 * Math.max(0, Math.min(1, lvlV - 1)) + 8 * Math.max(0, lvlV - 2),
     bounds: { HW, HD },
   };
   void PALETTE; void GESTURES; void mugOn;
