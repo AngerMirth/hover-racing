@@ -28,9 +28,16 @@ export function settleTerms(save: SaveGame): number {
       const key = `${s.year}:${t.id}`;
       if (a.charged.includes(key) || !t.rounds.every((r) => s.results[r])) continue;
       const amount = per * t.rounds.length; a.cash -= amount; a.charged.push(key); n++;
-      a.ledger.push({ day: w.day, text: `Season ${s.year} ${t.name}: running costs (${t.rounds.length} races)`, amount: -amount });
+      a.ledger.push({ day: w.day, text: `Season ${s.year} ${t.name}: running costs (${t.rounds.length} races)`, amount: -amount, kind: 'running' });
     }
   }
   if (a.ledger.length > 60) a.ledger.splice(0, a.ledger.length - 60);
   return n;
+}
+
+/** the next quarterly bill: the first term not yet charged, how many of its rounds are done, and what it will cost at the car's current spec */
+export function nextBill(save: SaveGame): { name: string; done: number; total: number; estimate: number } | null {
+  const w = save.world; if (!w) return null; const a = ensureAssets(save), per = runningPerRace(save.career.team.entries[0].build, (id) => ENGINES[id as keyof typeof ENGINES].teuPerEngine);
+  for (const s of w.seasons) for (const t of configOf(w, s).terms) { if (a.charged.includes(`${s.year}:${t.id}`)) continue; return { name: `Season ${s.year} ${t.name}`, done: t.rounds.filter((r) => s.results[r]).length, total: t.rounds.length, estimate: per * t.rounds.length }; }
+  return null;
 }

@@ -99,7 +99,32 @@ body { background:#0c0f14; }
 .hot[aria-pressed=true]::before { animation:none; }
 @keyframes ping { 0% { box-shadow:0 0 0 0 rgba(226,163,54,.55); } 80%,100% { box-shadow:0 0 0 .6em rgba(226,163,54,0); } }
 #shop.inspect .hot { display:none; }
-#cashnow { color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 13px var(--display); letter-spacing:.06em; pointer-events:none; } #cashnow.neg { color:#ff8a7a; }
+#cashnow { color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 13px var(--display); letter-spacing:.06em; background:none !important; border:0 !important; padding:2px 4px !important; cursor:pointer; text-transform:none; } #cashnow:hover { color:var(--k-accent); } #cashnow.neg { color:#ff8a7a; }
+#hot-fin { display:none; } #shop[data-gate="1"][data-focus="office"]:not(.inspect) #hot-fin { display:block; }
+/* part comparison card */
+#cmp { position:fixed; z-index:80; width:min(300px,86vw); padding:12px 14px; background:rgba(17,21,28,.98); border:1px solid var(--k-line2); border-left:3px solid var(--k-accent); box-shadow:0 10px 30px rgba(0,0,0,.55); color:var(--k-text); font:13px/1.35 var(--body,system-ui); pointer-events:none; } #cmp[hidden] { display:none; }
+#cmp h4 { margin:0 0 4px; font:700 13px var(--display); letter-spacing:.08em; text-transform:uppercase; color:var(--k-accent); } #cmp .note { margin:0 0 8px; color:var(--k-dim); font-size:12px; } #cmp .eq { margin:6px 0 0; color:var(--k-dim); }
+#cmp .srow { display:grid; grid-template-columns:92px 1fr 48px; align-items:center; gap:8px; padding:2px 0; } #cmp .sn { color:var(--k-dim); }
+#cmp .bar { position:relative; height:8px; background:#222a37; border-radius:1px; } #cmp .bar::after { content:''; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background:var(--k-line2); }
+#cmp .bar i { position:absolute; top:0; bottom:0; left:50%; } #cmp .bar i.dn { left:auto; right:50%; background:#e5604f; } #cmp .bar i.up { background:#4fc27a; }
+#cmp .sv { text-align:right; font-variant-numeric:tabular-nums; color:var(--k-dim); } #cmp .sv.up, #cmp b.up { color:#6fe09a; } #cmp .sv.dn, #cmp b.dn { color:#ff8a7a; }
+#cmp .crow { display:flex; justify-content:space-between; gap:10px; margin-top:6px; padding-top:6px; border-top:1px solid var(--k-line); } #cmp .crow + .crow { border-top:0; margin-top:2px; padding-top:0; }
+/* finances window */
+#finwin { position:fixed; inset:0; z-index:70; display:grid; place-items:center; background:rgba(6,8,12,.62); } #finwin[hidden] { display:none; }
+#finwin .fw { width:min(1240px,80vw); height:min(780px,74vh); min-width:0; display:flex; flex-direction:column; padding:14px 18px; }
+#finwin .fh { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; } #finwin .fh h2 { margin:0; font-size:18px; }
+#finwin .fbody { flex:1; min-height:0; overflow:auto; display:grid; gap:12px; align-content:start; }
+#finwin .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; } #finwin .kpi { padding:10px 12px; background:#141a24; border:1px solid var(--k-line); display:grid; gap:2px; }
+#finwin .kl { font:700 11px var(--display); letter-spacing:.14em; text-transform:uppercase; color:var(--k-dim); } #finwin .kv { font:700 26px var(--display); color:var(--k-text); } #finwin .kpi.neg .kv { color:#ff8a7a; } #finwin .ks { font-size:12px; color:var(--k-dim); }
+#finwin .fcols { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); gap:12px; align-items:start; } @media (max-width:820px) { #finwin .fcols { grid-template-columns:1fr; } }
+#finwin .fcol { display:grid; gap:12px; min-width:0; } #finwin .fcard { padding:10px 12px; background:#141a24; border:1px solid var(--k-line); min-width:0; } #finwin .fcard h3 { margin:0 0 8px; font:700 11.5px var(--display); letter-spacing:.14em; text-transform:uppercase; color:var(--k-accent); }
+#finwin .dim { margin:6px 0 0; color:var(--k-dim); font-size:13px; } #finwin .soft { opacity:.8; }
+#finwin .chart { width:100%; height:150px; display:block; } #finwin .chart .zero { stroke:var(--k-line2); stroke-dasharray:4 4; fill:none; vector-effect:non-scaling-stroke; } #finwin .chart .ln { stroke:var(--k-accent); fill:none; stroke-width:2; vector-effect:non-scaling-stroke; } #finwin .chart .area { fill:rgba(226,163,54,.12); stroke:none; }
+#finwin .ltable { max-height:300px; overflow:auto; } #finwin .lrow { display:grid; grid-template-columns:44px 1fr 110px 92px; gap:8px; padding:4px 0; border-bottom:1px solid #1f2733; font-size:13px; } #finwin .lhead { color:var(--k-dim); font:700 11px var(--display); letter-spacing:.12em; text-transform:uppercase; position:sticky; top:0; background:#141a24; }
+#finwin .amt { text-align:right; font-variant-numeric:tabular-nums; } #finwin .up { color:#6fe09a; } #finwin .dn { color:#ff8a7a; } #finwin .ty { color:var(--k-dim); }
+#finwin .hb { display:grid; grid-template-columns:minmax(120px,1.2fr) 1.4fr 62px; gap:8px; align-items:center; padding:3px 0; font-size:13px; } #finwin .hb small { display:block; color:var(--k-dim); font-size:11px; } #finwin .hb b { text-align:right; font-variant-numeric:tabular-nums; }
+#finwin .hbars .bar { height:10px; background:#222a37; display:block; } #finwin .hbars .bar i { display:block; height:100%; background:var(--k-accent); } #finwin .hbars .bar i.up { background:#4fc27a; } #finwin .hbars .bar i.dn { background:#e5604f; } #finwin .hbars .bar i.sp { background:#6b8cc9; }
+#finwin .spares { margin:8px 0 0; padding-left:18px; color:var(--k-dim); font-size:13px; }
 #hot-store { display:none; } #shop[data-gate="1"][data-focus="inventory"]:not(.inspect) #hot-store { display:block; }
 .buy { margin-top:1em; padding-top:.8em; border-top:1px solid var(--k-line); display:grid; gap:.5em; } .buy .lines { display:grid; gap:.15em; font-size:.85em; color:var(--k-text); } .buy .lines span { display:flex; justify-content:space-between; gap:1em; } .buy .warn { font-size:.85em; color:#ffcf6b; } .buy .ok { font-size:.85em; color:#8fe3a8; } .buy .run { font-size:.8em; color:var(--k-dim,#9aa3b2); }
 #storebody h3 { margin:1em 0 .4em; font-size:.8em; letter-spacing:.12em; text-transform:uppercase; color:var(--k-accent); } #storebody .prow { display:grid; grid-template-columns:1fr auto auto; gap:.6em; align-items:center; padding:.35em 0; border-bottom:1px solid var(--k-line); font-size:.85em; } #storebody .prow small { display:block; color:var(--k-dim,#9aa3b2); } #storebody .cash { font-weight:700; } #storebody .ledger { font-size:.8em; display:grid; gap:.2em; }
@@ -206,11 +231,12 @@ body { background:#0c0f14; }
     <div id="wkfpsline" hidden></div>
     <div id="bubble" role="status" aria-live="polite"></div>
     <div id="ui">
-      <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="wkfps" role="switch" aria-pressed="false" title="Show frame rate and draw calls for this screen">FPS</button><span id="cashnow" title="Team cash"></span><button id="wkcash" title="Testing only: add $100,000,000 to the team's cash">+ $100M (testing)</button></div>
+      <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="wkfps" role="switch" aria-pressed="false" title="Show frame rate and draw calls for this screen">FPS</button><button id="cashnow" title="Open the finances">$0</button><button id="wkcash" title="Testing only: add $100,000,000 to the team's cash">+ $100M (testing)</button></div>
       <div id="roomchips"></div>
       <button class="hot" id="hot-track" style="--x:14.5;--y:33;--d:0s">To the season</button>
       <button class="hot" id="hot-configure" style="--x:27;--y:73;--d:.6s">Configure car</button>
       <button class="hot" id="hot-inspect" style="--x:34;--y:37;--d:1.2s">Inspect</button>
+      <button class="hot" id="hot-fin" style="--x:30;--y:50;--d:.8s">Finances</button>
       <button class="hot" id="hot-store" style="--x:60;--y:40;--d:.4s">Parts store</button>
       <button class="hot" id="hot-report" style="--x:16.5;--y:67;--d:1.8s">Build report</button>
       <button id="talk" aria-label="Talk to the mechanic" title="Have a word with the mechanic"></button>

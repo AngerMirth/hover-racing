@@ -1,5 +1,6 @@
 import type { CarBuild } from '../core/types.ts';
 import { CHASSIS, CONTROLS, ENGINES, LIVERIES, MOUNTS, PRESETS, clone } from '../core/build.ts';
+import type { createCompare } from './compare.ts';
 import { CATALOGUE, gradesOf, money, type Grade, type EmitterGrade, type Part, type Slot } from '../core/parts.ts';
 
 /**
@@ -13,6 +14,8 @@ export interface GarageHooks {
   /** what the current build still needs buying, and whether the team can afford it */
   plan(): { lines: { text: string; cost: number }[]; cost: number; cash: number; ready: boolean; running: number };
   buy(): void;
+  /** the part comparison card (shared with the parts store) */
+  cmp: ReturnType<typeof createCompare>;
 }
 export type ChangeKind = 'preset' | 'chassis' | 'mount' | 'engine' | 'emitters' | 'control' | 'finish' | 'livery' | 'aero';
 type Kind = ChangeKind;
@@ -21,6 +24,9 @@ interface Field { id: string; label: string; kind: Kind; opts: [string, string][
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 
 export function buildGarage(root: HTMLElement, h: GarageHooks) {
+  /** the comparison for trying one change on the car as it is now (null when it would change nothing) */
+  const cmpFor = (title: string, mut: (c: CarBuild) => void, note = '') => { const cur = h.build(), cand = clone(cur); mut(cand); return { title, note, cur, cand: JSON.stringify(cand) === JSON.stringify(cur) ? null : cand }; };
+  const CMP_KINDS = new Set<string>(['chassis', 'engine', 'control', 'emitters']);
   const engineOpts = Object.entries(ENGINES).map(([k, v]) => [k, v.name] as [string, string]);
   const FIELDS: Record<'body' | 'power', Field[]> = {
     body: [
@@ -60,7 +66,7 @@ export function buildGarage(root: HTMLElement, h: GarageHooks) {
   // ---- option rows
   for (const tab of ['body', 'power'] as const) for (const f of FIELDS[tab]) {
     const row = el('div', 'field'), lab = el('span', 'lab', f.label), chips = el('div', 'chips'); row.append(lab, chips); paneOf[tab].append(row);
-    const buttons = f.opts.map(([v, name]) => { const b = el('button', '', name); b.onclick = () => { f.set(h.build(), v); h.changed(name, f.kind, v); }; chips.append(b); return [v, b] as const; });
+    const buttons = f.opts.map(([v, name]) => { const b = el('button', '', name); b.onclick = () => { f.set(h.build(), v); h.changed(name, f.kind, v); }; if (CMP_KINDS.has(f.kind)) h.cmp.attach(b, () => cmpFor(name, (c) => f.set(c, v))); chips.append(b); return [v, b] as const; });
     syncs.push(() => {
       const cur = f.get(h.build()); for (const [v, b] of buttons) b.setAttribute('aria-pressed', String(v === cur));
       if (f.id === 'eng0') lab.textContent = h.build().mount === 'stacked' ? 'Lower engine' : 'Left engine';
@@ -80,7 +86,7 @@ export function buildGarage(root: HTMLElement, h: GarageHooks) {
   ];
   for (const r of GRADE_ROWS) {
     const row = el('div', 'field'), lab = el('span', 'lab', r.label), chips = el('div', 'chips'); row.append(lab, chips); paneOf[r.tab].append(row);
-    const buttons = r.list.map((g) => { const b = el('button'); b.onclick = () => { const bd = h.build(), p = r.part(bd, g); r.set(bd, g); h.changed(p?.name ?? g, r.kind, `grade:${g}`); }; chips.append(b); return [g, b] as const; });
+    const buttons = r.list.map((g) => { const b = el('button'); b.onclick = () => { const bd = h.build(), p = r.part(bd, g); r.set(bd, g); h.changed(p?.name ?? g, r.kind, `grade:${g}`); }; h.cmp.attach(b, () => cmpFor(r.part(h.build(), g)?.name ?? g, (c) => r.set(c, g), r.part(h.build(), g)?.note ?? '')); chips.append(b); return [g, b] as const; });
     syncs.push(() => {
       const bd = h.build(), cur = r.get(bd);
       if (r.id === 'g-e0') lab.textContent = bd.mount === 'stacked' ? 'Lower engine grade' : 'Left engine grade';
@@ -94,7 +100,7 @@ export function buildGarage(root: HTMLElement, h: GarageHooks) {
   const aero = el('div', 'chips'); paneOf.aero.append(aero);
   for (const [k, name] of AERO) {
     const b = el('button', '', name); b.setAttribute('role', 'switch');
-    b.onclick = () => { const a = h.build().aero; a[k] = !a[k]; h.changed(`${name} ${a[k] ? 'fitted' : 'removed'}`, 'aero', `${k}:${a[k] ? 'on' : 'off'}`); }; aero.append(b);
+    b.onclick = () => { const a = h.build().aero; a[k] = !a[k]; h.changed(`${name} ${a[k] ? 'fitted' : 'removed'}`, 'aero', `${k}:${a[k] ? 'on' : 'off'}`); }; h.cmp.attach(b, () => cmpFor(`${name} ${h.build().aero[k] ? 'removed' : 'fitted'}`, (c) => { c.aero[k] = !c.aero[k]; })); aero.append(b);
     syncs.push(() => b.setAttribute('aria-pressed', String(h.build().aero[k])));
   }
 

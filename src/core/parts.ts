@@ -97,11 +97,16 @@ export const costOf = (list: { part: Part; qty: number }[]) => list.reduce((s, x
 /** Thermal Exchanger Units on the car (set by the engines) */
 export const teuUnits = (b: CarBuild, teuPerEngine: (id: string) => number) => teuPerEngine(b.engines[0]) + teuPerEngine(b.engines[1]);
 
-/** what one race costs to run: emitter and TEU replacements spread over their life, plus the engines' servicing kits */
-export function runningPerRace(b: CarBuild, teuPerEngine: (id: string) => number): number {
-  const em = emitterPart(b);
-  return Math.round((b.emitters * em.price) / (em.life ?? 1) + (teuUnits(b, teuPerEngine) * TEU.price) / TEU.life + (enginePart(b, 0).service ?? 0) + (enginePart(b, 1).service ?? 0));
+/** what one race costs to run, itemised: emitter and TEU replacements spread over their life, plus the engines' servicing kits */
+export function runningBreakdown(b: CarBuild, teuPerEngine: (id: string) => number): { label: string; amount: number; note: string }[] {
+  const em = emitterPart(b), e0 = enginePart(b, 0), e1 = enginePart(b, 1), t = teuUnits(b, teuPerEngine);
+  return [
+    { label: 'Emitters', amount: Math.round((b.emitters * em.price) / (em.life ?? 1)), note: `${b.emitters} x ${em.name}, replaced every ${em.life ?? 1} races` },
+    { label: 'Cooling units', amount: Math.round((t * TEU.price) / TEU.life), note: `${t} thermal exchanger units, replaced every ${TEU.life} races` },
+    { label: 'Engine servicing', amount: (e0.service ?? 0) + (e1.service ?? 0), note: `${e0.name} and ${e1.name}: gaskets, seals, filters` },
+  ];
 }
+export const runningPerRace = (b: CarBuild, teuPerEngine: (id: string) => number): number => runningBreakdown(b, teuPerEngine).reduce((s, x) => s + x.amount, 0);
 
 /** the combined stat changes of a build's parts */
 export function modsOf(b: CarBuild) {
@@ -120,7 +125,9 @@ export function money(n: number): string {
 }
 
 /** The team's money and stock. Owned counts are by part id; spares are whatever is owned beyond what the car uses. */
-export interface Assets { cash: number; owned: Record<string, number>; ledger: { day: number; text: string; amount: number }[]; charged: string[] }
+export type LedgerKind = 'parts' | 'running' | 'test' | 'repair';
+export interface LedgerLine { day: number; text: string; amount: number; kind?: LedgerKind }
+export interface Assets { cash: number; owned: Record<string, number>; ledger: LedgerLine[]; charged: string[] }
 /** placeholder opening balance: there is no income yet (sponsors and prize money come with the finance system), so money only goes down until then */
 export const START_CASH = 2 * M;
 export const TEST_CASH = 100 * M;
@@ -134,11 +141,11 @@ export function buyMissing(a: Assets, b: CarBuild, day = 0): { ok: boolean; cost
   if (!list.length) return { ok: true, cost: 0, short: 0, bought: 0 };
   if (cost > a.cash) return { ok: false, cost, short: cost - a.cash, bought: 0 };
   for (const { part, qty } of list) a.owned[part.id] = (a.owned[part.id] ?? 0) + qty;
-  a.cash -= cost; a.ledger.push({ day, text: `Bought ${list.map((x) => `${x.qty}x ${x.part.name}`).join(', ')}`, amount: -cost });
+  a.cash -= cost; a.ledger.push({ day, text: `Bought ${list.map((x) => `${x.qty}x ${x.part.name}`).join(', ')}`, amount: -cost, kind: 'parts' });
   return { ok: true, cost, short: 0, bought: list.reduce((s, x) => s + x.qty, 0) };
 }
 /** buy a single unit of one part (from the parts store) */
 export function buyOne(a: Assets, id: string, day = 0): boolean {
   const p = CATALOGUE[id]; if (!p || p.price > a.cash) return false;
-  a.owned[id] = (a.owned[id] ?? 0) + 1; a.cash -= p.price; a.ledger.push({ day, text: `Bought ${p.name}`, amount: -p.price }); return true;
+  a.owned[id] = (a.owned[id] ?? 0) + 1; a.cash -= p.price; a.ledger.push({ day, text: `Bought ${p.name}`, amount: -p.price, kind: 'parts' }); return true;
 }

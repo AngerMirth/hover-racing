@@ -302,7 +302,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     /** screen position (percent of the scene) of a world point, for hotspots and the speech bubble */
     project(camera: THREE.Camera, p: THREE.Vector3) { const q = p.clone().project(camera as THREE.PerspectiveCamera); return { x: (q.x * 0.5 + 0.5) * 100, y: (-q.y * 0.5 + 0.5) * 100 }; },
     headWorld() { return mech.head().getWorldPosition(new THREE.Vector3()).add(v3(0, 0.3, 0)); },
-    anchors() { const c = C(); return { store: v3(12.0, 2.0, 0.7), track: v3(-3.3, 2.0, -HD + 0.1), inspect: v3(c.x, 1.9, c.z), configure: v3(-5.4, 1.5, 2.5), report: v3(HW - 0.3, 2.4, -2.4) }; },
+    anchors() { const c = C(); return { fin: v3(-10, UP + 2.2, -1.2), store: v3(12.0, 2.0, 0.7), track: v3(-3.3, 2.0, -HD + 0.1), inspect: v3(c.x, 1.9, c.z), configure: v3(-5.4, 1.5, 2.5), report: v3(HW - 0.3, 2.4, -2.4) }; },
     /** is a world ray over the mechanic? */
     pick(ray: THREE.Raycaster) { return ray.intersectObjects(clickable, false).length > 0; },
     setViewer(p: THREE.Vector3) { viewerPt.copy(p); },

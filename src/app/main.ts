@@ -22,7 +22,9 @@ import { createAi } from '../race/ai.ts';
 const CIRCUITS = [KESTREL, PROVING];
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
-import { ensureAssets, settleTerms } from '../world/finance.ts';
+import { ensureAssets, nextBill, settleTerms } from '../world/finance.ts';
+import { createCompare, withPart } from './compare.ts';
+import { createFinance } from './financeWin.ts';
 import { CATALOGUE, TEST_CASH, required, buyMissing, buyOne, chassisPart, controlPart, costOf, emitterPart, enginePart, money, runningPerRace, shortfall } from '../core/parts.ts';
 import { forfeitRound, playRound } from '../world/simulate.ts';
 import { completeTransition, playerOffer, prepareTransition } from '../world/transition.ts';
@@ -63,7 +65,7 @@ async function start() {
   function markDirty() { dirty = true; $('savestate').textContent = 'Unsaved changes'; settleTerms(save); showCash(); }
   const assets = () => ensureAssets(save), teu = (id: string) => ENGINES[id as keyof typeof ENGINES].teuPerEngine;
   const partsReady = () => shortfall(build(), assets().owned).length === 0;
-  function showCash() { const c = assets().cash, e = $('cashnow'); e.textContent = money(c); e.classList.toggle('neg', c < 0); if (panel === 'store') renderStore(); }
+  function showCash() { const c = assets().cash, e = $('cashnow'); e.textContent = money(c); e.classList.toggle('neg', c < 0); if (panel === 'store') renderStore(); if (fin.isOpen()) fin.render(); }
   /** the car can only be approved once every part on it is owned; the configurator shows what is missing */
   function updateApprove() { const ok = partsReady(); $<HTMLButtonElement>('approve').disabled = !ok; $('wk-note').textContent = ok ? wkBase : 'Not ready: this car has parts that are not bought yet. Open Configure car and press Buy and fit.'; }
   let wkBase = '';
@@ -90,8 +92,10 @@ async function start() {
     shop.setMood(l.mood); shop.gesture(l.gesture); if (o.look) shop.look(o.look, t); if (o.talk && !panel && !inspect) shop.focus(true); bubble.textContent = l.text; bubble.style.right = `${Math.max(2, 100 - shop.headX() + 8).toFixed(1)}%`; bubble.classList.add('show');
     clearTimeout(bubbleTimer); bubbleTimer = window.setTimeout(() => { bubble.classList.remove('show'); shop.setMood('focused'); shop.focus(false); }, Math.min(9000, 3800 + l.text.length * 45));
   };
+  const cmp = createCompare((b) => ({ cost: costOf(shortfall(b, assets().owned)), running: runningPerRace(b, teu) }));
+  const fin = createFinance({ assets, build: () => build(), teu, bill: () => nextBill(save) });
   const garage = buildGarage($('garage'), {
-    build,
+    cmp, build,
     replace(b, label, id) { save.career.team.entries[0].build = b; markDirty(); refresh(); say(chatter.react('preset', label, id), { look: 'car' }); },
     changed(label, kind, value) { markDirty(); refresh(); say(chatter.react(kind, label, value), { look: 'car' }); },
     plan() {
@@ -122,13 +126,14 @@ async function start() {
   }
   const tap = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
   tap('hot-configure', () => openPanel('configure')); tap('dk-configure', () => openPanel('configure')); tap('hot-report', () => openPanel('report')); tap('dk-report', () => openPanel('report')); tap('drawer-x', () => openPanel(panel));
-  tap('hot-track', () => { openPanel(null); route('season'); }); tap('hot-store', () => openPanel('store'));
+  tap('hot-track', () => { openPanel(null); route('season'); }); tap('hot-store', () => openPanel('store')); tap('hot-fin', () => fin.open()); $('cashnow').onclick = () => { fin.toggle(); $('cashnow').blur(); };
+  addEventListener('keydown', (e) => { if (e.code !== 'Escape' || !fin.isOpen()) return; e.stopImmediatePropagation(); e.preventDefault(); fin.close(); }, true);
 
   /** the parts store (inventory room): the whole catalogue with what the team owns and what each part costs; also the recent money log */
   function renderStore() {
     const a = assets(), box = $('storebody'), b = build(), used = (id: string) => (id in required(b) ? required(b)[id] : 0); box.textContent = '';
     const mk = <K extends keyof HTMLElementTagNameMap>(t: K, c = '', x = '') => { const e = document.createElement(t); if (c) e.className = c; if (x) e.textContent = x; return e; };
-    const head = mk('p', 'cash', `Cash ${money(a.cash)}. Running cost about ${money(runningPerRace(b, teu))} per race, billed each quarter.`); box.append(head);
+    const head = mk('p', 'cash', `Cash ${money(a.cash)}. Running cost about ${money(runningPerRace(b, teu))} per race, billed each quarter. `); const fb = mk('button', '', 'Open finances'); fb.onclick = () => fin.open(); head.append(fb); box.append(head);
     const SLOTS: [string, string][] = [['chassis', 'Chassis'], ['engine', 'Engines'], ['control', 'Control surfaces'], ['emitter', 'Emitters'], ['aero', 'Aero']];
     for (const [slot, title] of SLOTS) {
       box.append(mk('h3', '', title));
@@ -136,7 +141,7 @@ async function start() {
         const row = mk('div', 'prow'), nm = mk('span'), own = a.owned[p.id] ?? 0, fit = used(p.id);
         nm.append(document.createTextNode(p.name)); const sm = mk('small', '', `${money(p.price)}${slot === 'emitter' ? ' each' : ''} \u00b7 owned ${own}${fit ? `, ${fit} on the car` : ''}${p.life ? ` \u00b7 lasts ${p.life} races` : ''}`); nm.append(sm);
         const bt = mk('button', '', 'Buy 1'); bt.disabled = p.price > a.cash; bt.onclick = () => { if (buyOne(a, p.id, save.world?.day ?? 0)) { markDirty(); refresh(); updateApprove(); } bt.blur(); };
-        row.append(nm, mk('span'), bt); box.append(row);
+        row.append(nm, mk('span'), bt); cmp.attach(row, () => { const cur = build(); return { title: p.name + (slot === 'engine' ? ' (as the left engine)' : ''), note: p.note, cur, cand: withPart(cur, p) }; }); box.append(row);
       }
     }
     box.append(mk('h3', '', 'Recent money'));
@@ -261,7 +266,7 @@ async function start() {
       clearTimeout(armed); reset(); save.world = forfeitRound(save.world!, save.career.driver.id).world; markDirty(); setFocus(null); weekendUi();
       say({ text: 'We sat this one out. The season moves on.', mood: 'focused', gesture: 'nod' }, { look: 'viewer' });
     }; }
-  $('wkcash').onclick = () => { const a = assets(); a.cash += TEST_CASH; a.ledger.push({ day: save.world?.day ?? 0, text: 'Testing: cash added', amount: TEST_CASH }); markDirty(); refresh(); $('wkcash').blur(); };
+  $('wkcash').onclick = () => { const a = assets(); a.cash += TEST_CASH; a.ledger.push({ day: save.world?.day ?? 0, text: 'Testing: cash added', amount: TEST_CASH, kind: 'test' }); markDirty(); refresh(); $('wkcash').blur(); };
   $('approve').onclick = () => { if (!stageNow()) return; save.world = advance(save.world!, { type: 'approveCar' }).world; markDirty(); weekendUi(); say({ text: stageNow() === 'qualifying' ? 'Signed off. Go and find your lap.' : 'Signed off. Good luck out there.', mood: 'pleased', gesture: 'nod' }, { look: 'viewer' }); route('season'); };
   /** Records the player's qualifying lap (null = no time), works out every rival's lap, and sets the grid. Only ever once per weekend. */
   function recordQuali(time: number | null): string {
@@ -413,7 +418,7 @@ async function start() {
       car.group.position.copy(DIO.car); car.group.rotation.y = carYaw + DIO.az; dio.setCar(car.group); dio.setViewer(camera.position);
       const cw = el.clientWidth, ch = el.clientHeight; if (cw && ch) dio.frame(camera, cw, ch, dio.asideF() * drawer.offsetWidth / 2);
       if (!roomNow) for (const r of dio.rooms()) { const c = chipEls.get(r.id); if (c) { const q = dio.project(camera, r.anchor); c.style.setProperty('--x', q.x.toFixed(2)); c.style.setProperty('--y', q.y.toFixed(2)); c.classList.toggle('hov', roomHover === r.id); } }
-      const A = dio.anchors(); for (const [id, k] of [['hot-track', 'track'], ['hot-inspect', 'inspect'], ['hot-configure', 'configure'], ['hot-report', 'report'], ['hot-store', 'store']] as const) { const q = dio.project(camera, A[k]), h = $(id); h.style.setProperty('--x', q.x.toFixed(2)); h.style.setProperty('--y', q.y.toFixed(2)); }
+      const A = dio.anchors(); for (const [id, k] of [['hot-track', 'track'], ['hot-inspect', 'inspect'], ['hot-configure', 'configure'], ['hot-report', 'report'], ['hot-store', 'store'], ['hot-fin', 'fin']] as const) { const q = dio.project(camera, A[k]), h = $(id); h.style.setProperty('--x', q.x.toFixed(2)); h.style.setProperty('--y', q.y.toFixed(2)); }
     }
     else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.15, 0, 0); car.group.rotation.y = carYaw; }
     stands.position.copy(car.group.position); stands.rotation.y = car.group.rotation.y;
