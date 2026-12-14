@@ -99,6 +99,11 @@ body { background:#0c0f14; }
 .hot[aria-pressed=true]::before { animation:none; }
 @keyframes ping { 0% { box-shadow:0 0 0 0 rgba(226,163,54,.55); } 80%,100% { box-shadow:0 0 0 .6em rgba(226,163,54,0); } }
 #shop.inspect .hot { display:none; }
+#cashnow { color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 13px var(--display); letter-spacing:.06em; pointer-events:none; } #cashnow.neg { color:#ff8a7a; }
+#hot-store { display:none; } #shop[data-gate="1"][data-focus="inventory"]:not(.inspect) #hot-store { display:block; }
+.buy { margin-top:1em; padding-top:.8em; border-top:1px solid var(--k-line); display:grid; gap:.5em; } .buy .lines { display:grid; gap:.15em; font-size:.85em; color:var(--k-text); } .buy .lines span { display:flex; justify-content:space-between; gap:1em; } .buy .warn { font-size:.85em; color:#ffcf6b; } .buy .ok { font-size:.85em; color:#8fe3a8; } .buy .run { font-size:.8em; color:var(--k-dim,#9aa3b2); }
+#storebody h3 { margin:1em 0 .4em; font-size:.8em; letter-spacing:.12em; text-transform:uppercase; color:var(--k-accent); } #storebody .prow { display:grid; grid-template-columns:1fr auto auto; gap:.6em; align-items:center; padding:.35em 0; border-bottom:1px solid var(--k-line); font-size:.85em; } #storebody .prow small { display:block; color:var(--k-dim,#9aa3b2); } #storebody .cash { font-weight:700; } #storebody .ledger { font-size:.8em; display:grid; gap:.2em; }
+
 #roombar { position:absolute; left:1.2%; top:2%; z-index:6; display:flex; gap:.7em; align-items:center; }
 #roombar #roomtitle { color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 13px var(--display); letter-spacing:.1em; text-transform:uppercase; pointer-events:none; }
 #shop.inspect #roomback, #shop.inspect #roomtitle { display:none; }
@@ -201,11 +206,12 @@ body { background:#0c0f14; }
     <div id="wkfpsline" hidden></div>
     <div id="bubble" role="status" aria-live="polite"></div>
     <div id="ui">
-      <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="wkfps" role="switch" aria-pressed="false" title="Show frame rate and draw calls for this screen">FPS</button></div>
+      <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="wkfps" role="switch" aria-pressed="false" title="Show frame rate and draw calls for this screen">FPS</button><span id="cashnow" title="Team cash"></span><button id="wkcash" title="Testing only: add $100,000,000 to the team's cash">+ $100M (testing)</button></div>
       <div id="roomchips"></div>
       <button class="hot" id="hot-track" style="--x:14.5;--y:33;--d:0s">To the season</button>
       <button class="hot" id="hot-configure" style="--x:27;--y:73;--d:.6s">Configure car</button>
       <button class="hot" id="hot-inspect" style="--x:34;--y:37;--d:1.2s">Inspect</button>
+      <button class="hot" id="hot-store" style="--x:60;--y:40;--d:.4s">Parts store</button>
       <button class="hot" id="hot-report" style="--x:16.5;--y:67;--d:1.8s">Build report</button>
       <button id="talk" aria-label="Talk to the mechanic" title="Have a word with the mechanic"></button>
       <div id="dock" class="panel">
@@ -220,6 +226,7 @@ body { background:#0c0f14; }
         <div class="dh"><h2 id="drawer-title">Configure car</h2><button id="drawer-x" aria-label="Close panel">Close</button></div>
         <div id="garage"></div>
         <div id="reportbody" hidden><dl id="facts"></dl></div>
+        <div id="storebody" hidden></div>
       </aside>
     </div>
   </div>

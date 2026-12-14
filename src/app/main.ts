@@ -22,6 +22,8 @@ import { createAi } from '../race/ai.ts';
 const CIRCUITS = [KESTREL, PROVING];
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
+import { ensureAssets, settleTerms } from '../world/finance.ts';
+import { CATALOGUE, TEST_CASH, required, buyMissing, buyOne, chassisPart, controlPart, costOf, emitterPart, enginePart, money, runningPerRace, shortfall } from '../core/parts.ts';
 import { forfeitRound, playRound } from '../world/simulate.ts';
 import { completeTransition, playerOffer, prepareTransition } from '../world/transition.ts';
 import { advance, configOf, currentSeason, nextRound, playerLeague, startSeason, weekendOf } from '../world/advance.ts';
@@ -58,15 +60,21 @@ async function start() {
   const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: !inspect });
 
   function setPause(v: boolean) { paused = v; race?.pause(v); $('quit').hidden = !race; $('pause').hidden = !v; input.clear(); document.body.classList.toggle('paused', v); if (v) $('resume').focus(); else (document.activeElement as HTMLElement | null)?.blur(); }
-  function markDirty() { dirty = true; $('savestate').textContent = 'Unsaved changes'; }
+  function markDirty() { dirty = true; $('savestate').textContent = 'Unsaved changes'; settleTerms(save); showCash(); }
+  const assets = () => ensureAssets(save), teu = (id: string) => ENGINES[id as keyof typeof ENGINES].teuPerEngine;
+  const partsReady = () => shortfall(build(), assets().owned).length === 0;
+  function showCash() { const c = assets().cash, e = $('cashnow'); e.textContent = money(c); e.classList.toggle('neg', c < 0); if (panel === 'store') renderStore(); }
+  /** the car can only be approved once every part on it is owned; the configurator shows what is missing */
+  function updateApprove() { const ok = partsReady(); $<HTMLButtonElement>('approve').disabled = !ok; $('wk-note').textContent = ok ? wkBase : 'Not ready: this car has parts that are not bought yet. Open Configure car and press Buy and fit.'; }
+  let wkBase = '';
   function hud() {
     const b = build(), p = PANELS[b.mount];
     $('ride').textContent = save.settings.rideHeight === 'medium' ? 'mid' : save.settings.rideHeight; document.querySelectorAll<HTMLButtonElement>('#rides button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.r === save.settings.rideHeight)));
     $('facts').innerHTML = '';
     const aeroOn = Object.entries(b.aero).filter(([, on]) => on).map(([k]) => k.replace(/([A-Z])/g, ' $1').toLowerCase());
     for (const [k, v] of [
-      ['Car', `#${b.number}, ${CHASSIS[b.chassis]}`], ['Finish', b.finish === 'league1' ? 'League One' : 'Feeder league'], ['Livery', LIVERIES[b.livery]?.name ?? b.livery], ['Engine mount', MOUNTS[b.mount]],
-      ['Engines', b.engines.map((e) => ENGINES[e].name.replace(/\s*\(.*\)/, '')).join(' and ')], ['Emitters', `${b.emitters} fitted`], ['Control surfaces', CONTROLS[b.control]], ['Aero', aeroOn.length ? aeroOn.join(', ') : 'None fitted'],
+      ['Car', `#${b.number}, ${chassisPart(b).name} (${CHASSIS[b.chassis]})`], ['Finish', b.finish === 'league1' ? 'League One' : 'Feeder league'], ['Livery', LIVERIES[b.livery]?.name ?? b.livery], ['Engine mount', MOUNTS[b.mount]],
+      ['Engines', [enginePart(b, 0), enginePart(b, 1)].map((p) => p.name).join(' and ')], ['Emitters', `${b.emitters} x ${emitterPart(b).name}`], ['Control surfaces', controlPart(b).name], ['Aero', aeroOn.length ? aeroOn.join(', ') : 'None fitted'],
       ['Side protection', p.text], ['Cooling', `${ENGINES[b.engines[0]].teuPerEngine + ENGINES[b.engines[1]].teuPerEngine} Thermal Exchanger Units fitted`], ['Lift', `${b.emitters} matched emitters`],
     ]) {
       const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v; $('facts').append(dt, dd);
@@ -75,7 +83,7 @@ async function start() {
 
   // ---- workshop: the scene is the interface. Hotspots in the room open slide-out panels; the mechanic reacts.
   const bubble = $('bubble'), chatter = createChatter(); let bubbleTimer = 0;
-  let nextMutter = 40, panel: 'configure' | 'report' | null = null;
+  let nextMutter = 40, panel: 'configure' | 'report' | 'store' | null = null;
   const rm = matchMedia('(prefers-reduced-motion: reduce)'); shop.reduce(rm.matches); rm.addEventListener('change', () => shop.reduce(rm.matches));
   /** `look`: what the mechanic glances at while she speaks; `talk`: reserved for a true interactive conversation (the scene pushes in on her). Nothing uses it yet: one-liners and mutters never take over the scene. */
   const say = (l: Line, o: { look?: LookTarget; talk?: boolean } = {}) => {
@@ -86,8 +94,17 @@ async function start() {
     build,
     replace(b, label, id) { save.career.team.entries[0].build = b; markDirty(); refresh(); say(chatter.react('preset', label, id), { look: 'car' }); },
     changed(label, kind, value) { markDirty(); refresh(); say(chatter.react(kind, label, value), { look: 'car' }); },
+    plan() {
+      const a = assets(), list = shortfall(build(), a.owned);
+      return { lines: list.map((x) => ({ text: `${x.qty} x ${x.part.name}`, cost: x.part.price * x.qty })), cost: costOf(list), cash: a.cash, ready: list.length === 0, running: runningPerRace(build(), teu) };
+    },
+    buy() {
+      const r = buyMissing(assets(), build(), save.world?.day ?? 0);
+      if (!r.ok) { say({ text: `We are ${money(r.short)} short for that lot.`, mood: 'unimpressed', gesture: 'nod' }, { look: 'viewer' }); return; }
+      markDirty(); refresh(); updateApprove(); if (r.bought) say({ text: 'Ordered and fitted. The car is ready to go.', mood: 'pleased', gesture: 'nod' }, { look: 'car' });
+    },
   });
-  const refresh = () => { garage.sync(); hud(); rebuild(); };
+  const refresh = () => { garage.sync(); hud(); rebuild(); showCash(); if (stageNow() === 'garageQ' || stageNow() === 'garageR') updateApprove(); };
   const damage = $<HTMLButtonElement>('damage');
   damage.onclick = () => { damaged = !damaged; damage.setAttribute('aria-pressed', String(damaged)); rebuild(); damage.blur(); say(chatter.damage(damaged), { look: 'car' }); };
   $('talk').onclick = () => { say(chatter.poke(), { look: 'viewer' }); $('talk').blur(); };
@@ -97,22 +114,41 @@ async function start() {
   function openPanel(p: typeof panel) {
     panel = panel === p ? null : p; shop.focus(false);
     drawer.classList.toggle('open', !!panel); drawer.toggleAttribute('inert', !panel); $('shop').classList.toggle('aside', !!panel); shop.aside(!!panel);
-    $('garage').hidden = panel !== 'configure'; $('reportbody').hidden = panel !== 'report'; $('drawer-title').textContent = panel === 'report' ? 'Build report' : 'Configure car';
+    $('garage').hidden = panel !== 'configure'; $('reportbody').hidden = panel !== 'report'; $('storebody').hidden = panel !== 'store'; $('drawer-title').textContent = panel === 'report' ? 'Build report' : panel === 'store' ? 'Parts store' : 'Configure car'; if (panel === 'store') renderStore();
+    $('hot-store').setAttribute('aria-pressed', String(panel === 'store'));
     resize();
     for (const id of ['hot-configure', 'dk-configure']) $(id).setAttribute('aria-pressed', String(panel === 'configure'));
     for (const id of ['hot-report', 'dk-report']) $(id).setAttribute('aria-pressed', String(panel === 'report'));
   }
   const tap = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
   tap('hot-configure', () => openPanel('configure')); tap('dk-configure', () => openPanel('configure')); tap('hot-report', () => openPanel('report')); tap('dk-report', () => openPanel('report')); tap('drawer-x', () => openPanel(panel));
-  tap('hot-track', () => { openPanel(null); route('season'); });
+  tap('hot-track', () => { openPanel(null); route('season'); }); tap('hot-store', () => openPanel('store'));
 
+  /** the parts store (inventory room): the whole catalogue with what the team owns and what each part costs; also the recent money log */
+  function renderStore() {
+    const a = assets(), box = $('storebody'), b = build(), used = (id: string) => (id in required(b) ? required(b)[id] : 0); box.textContent = '';
+    const mk = <K extends keyof HTMLElementTagNameMap>(t: K, c = '', x = '') => { const e = document.createElement(t); if (c) e.className = c; if (x) e.textContent = x; return e; };
+    const head = mk('p', 'cash', `Cash ${money(a.cash)}. Running cost about ${money(runningPerRace(b, teu))} per race, billed each quarter.`); box.append(head);
+    const SLOTS: [string, string][] = [['chassis', 'Chassis'], ['engine', 'Engines'], ['control', 'Control surfaces'], ['emitter', 'Emitters'], ['aero', 'Aero']];
+    for (const [slot, title] of SLOTS) {
+      box.append(mk('h3', '', title));
+      for (const p of Object.values(CATALOGUE).filter((x) => x.slot === slot)) {
+        const row = mk('div', 'prow'), nm = mk('span'), own = a.owned[p.id] ?? 0, fit = used(p.id);
+        nm.append(document.createTextNode(p.name)); const sm = mk('small', '', `${money(p.price)}${slot === 'emitter' ? ' each' : ''} \u00b7 owned ${own}${fit ? `, ${fit} on the car` : ''}${p.life ? ` \u00b7 lasts ${p.life} races` : ''}`); nm.append(sm);
+        const bt = mk('button', '', 'Buy 1'); bt.disabled = p.price > a.cash; bt.onclick = () => { if (buyOne(a, p.id, save.world?.day ?? 0)) { markDirty(); refresh(); updateApprove(); } bt.blur(); };
+        row.append(nm, mk('span'), bt); box.append(row);
+      }
+    }
+    box.append(mk('h3', '', 'Recent money'));
+    const led = mk('div', 'ledger'); for (const l of a.ledger.slice(-6).reverse()) led.append(mk('span', '', `${l.text}: ${money(l.amount)}`)); if (!a.ledger.length) led.append(mk('span', '', 'Nothing yet.')); box.append(led);
+  }
   // ---- room focus (3D diorama): the facility is seen whole; clicking a room frames it and brings up its hotspots. Back button, Esc or a click on empty ground pulls out again.
   type RoomId = NonNullable<ReturnType<typeof dio.focusedRoom>>;
   let roomNow: RoomId | null = null, roomHover: RoomId | null = null; const chipEls = new Map<string, HTMLButtonElement>();
   function setFocus(id: RoomId | null) {
     if (!d3) id = null;
     dio.focusRoom(id); roomNow = dio.focusedRoom(); $('shop').dataset.focus = roomNow ?? '';
-    if (roomNow !== 'garage' && panel) openPanel(null);
+    if (panel && roomNow !== (panel === 'store' ? 'inventory' : 'garage')) openPanel(null);
     const info = dio.rooms().find((r) => r.id === roomNow); $('roomtitle').textContent = info?.name ?? ''; $('roomback').hidden = !roomNow;
   }
   function buildChips() {
@@ -216,7 +252,7 @@ async function start() {
   /** Garage stages: the car can be changed, then approved. */
   function weekendUi() {
     const stage = stageNow(), garage = stage === 'garageQ' || stage === 'garageR';
-    { const was = dio.venue(); dio.setVenue(garage ? 'circuit' : 'hq'); if (dio.venue() !== was) modeUi(); } dio.setContext({ garage }); $('wkgrp').hidden = !garage; if (garage) setFocus('garage'); if (garage) { $('approve').textContent = stage === 'garageQ' ? 'Approve the car for qualifying' : 'Approve the car for the race'; $('wk-note').textContent = stage === 'garageQ' ? 'Inspect, change anything you like, then sign it off. One flying lap, no practice.' : 'Qualifying is done and the grid is set. Final changes, then sign it off.'; }
+    { const was = dio.venue(); dio.setVenue(garage ? 'circuit' : 'hq'); if (dio.venue() !== was) modeUi(); } dio.setContext({ garage }); $('wkgrp').hidden = !garage; if (garage) setFocus('garage'); if (garage) { $('approve').textContent = stage === 'garageQ' ? 'Approve the car for qualifying' : 'Approve the car for the race'; wkBase = stage === 'garageQ' ? 'Inspect, change anything you like, then sign it off. One flying lap, no practice.' : 'Qualifying is done and the grid is set. Final changes, then sign it off.'; updateApprove(); }
   }
   { let armed = 0; const lv = $('wkleave'), reset = () => { armed = 0; lv.textContent = 'Abandon the weekend'; lv.classList.remove('armed'); };
     lv.onclick = () => {
@@ -225,6 +261,7 @@ async function start() {
       clearTimeout(armed); reset(); save.world = forfeitRound(save.world!, save.career.driver.id).world; markDirty(); setFocus(null); weekendUi();
       say({ text: 'We sat this one out. The season moves on.', mood: 'focused', gesture: 'nod' }, { look: 'viewer' });
     }; }
+  $('wkcash').onclick = () => { const a = assets(); a.cash += TEST_CASH; a.ledger.push({ day: save.world?.day ?? 0, text: 'Testing: cash added', amount: TEST_CASH }); markDirty(); refresh(); $('wkcash').blur(); };
   $('approve').onclick = () => { if (!stageNow()) return; save.world = advance(save.world!, { type: 'approveCar' }).world; markDirty(); weekendUi(); say({ text: stageNow() === 'qualifying' ? 'Signed off. Go and find your lap.' : 'Signed off. Good luck out there.', mood: 'pleased', gesture: 'nod' }, { look: 'viewer' }); route('season'); };
   /** Records the player's qualifying lap (null = no time), works out every rival's lap, and sets the grid. Only ever once per weekend. */
   function recordQuali(time: number | null): string {
@@ -241,6 +278,7 @@ async function start() {
     recordQuali(c.finished ? c.lapTimes[0] : null);
   }
   function simulateWeekend() {
+    if (!partsReady()) { $('s-note').textContent = 'This car has parts that are not bought yet. Buy them in the workshop (Configure car) first.'; return; }
     for (let i = 0; i < 3; i++) { const st = stageNow(); if (st === 'garageQ' || st === 'garageR') save.world = advance(save.world!, { type: 'approveCar' }).world; else if (st === 'qualifying') simulateQualifying(); }
     markDirty(); renderSeason(); simulateRound();
   }
@@ -375,7 +413,7 @@ async function start() {
       car.group.position.copy(DIO.car); car.group.rotation.y = carYaw + DIO.az; dio.setCar(car.group); dio.setViewer(camera.position);
       const cw = el.clientWidth, ch = el.clientHeight; if (cw && ch) dio.frame(camera, cw, ch, dio.asideF() * drawer.offsetWidth / 2);
       if (!roomNow) for (const r of dio.rooms()) { const c = chipEls.get(r.id); if (c) { const q = dio.project(camera, r.anchor); c.style.setProperty('--x', q.x.toFixed(2)); c.style.setProperty('--y', q.y.toFixed(2)); c.classList.toggle('hov', roomHover === r.id); } }
-      const A = dio.anchors(); for (const [id, k] of [['hot-track', 'track'], ['hot-inspect', 'inspect'], ['hot-configure', 'configure'], ['hot-report', 'report']] as const) { const q = dio.project(camera, A[k]), h = $(id); h.style.setProperty('--x', q.x.toFixed(2)); h.style.setProperty('--y', q.y.toFixed(2)); }
+      const A = dio.anchors(); for (const [id, k] of [['hot-track', 'track'], ['hot-inspect', 'inspect'], ['hot-configure', 'configure'], ['hot-report', 'report'], ['hot-store', 'store']] as const) { const q = dio.project(camera, A[k]), h = $(id); h.style.setProperty('--x', q.x.toFixed(2)); h.style.setProperty('--y', q.y.toFixed(2)); }
     }
     else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.15, 0, 0); car.group.rotation.y = carYaw; }
     stands.position.copy(car.group.position); stands.rotation.y = car.group.rotation.y;

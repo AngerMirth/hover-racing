@@ -1,6 +1,8 @@
 // Career-first data contracts. Racing code receives a RaceEntry and returns a RaceReport;
 // it never reads or writes career state directly.
 
+import type { Assets, Grades } from './parts.ts';
+
 export type Mount = 'stacked' | 'central' | 'spaced';
 export type ChassisId = 'needle' | 'maul' | 'warden';
 export type EngineId = 'cyclone' | 'lance';
@@ -22,6 +24,8 @@ export interface CarBuild {
   control: ControlId;            // always a matched pair
   aero: Aero;
   finish: Finish;
+  /** purchasable grade of each part (absent = standard); see core/parts.ts */
+  grades?: Grades;
   livery: string;
   number: number;
 }
@@ -79,4 +83,6 @@ export interface SaveGame {
   settings: { rideHeight: RideHeight };
   /** the persistent sporting world (added in version 2; older saves get one on load, see world/save.ts) */
   world?: import('../world/types.ts').World;
+  /** the team's money and parts stock (added with the parts system; older saves get one seeded from their car) */
+  assets?: Assets;
 }
