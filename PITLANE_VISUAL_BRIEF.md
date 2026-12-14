@@ -20,19 +20,19 @@ The user has explicitly rejected the current independent experiment as visually 
 
 ### Observations from the actual reference
 
-_To be completed only after inspecting the committed image._
+The image has been inspected. It is a wide, elevated three-quarter/isometric view of a busy, premium race-team paddock. Game UI overlays in the screenshot are not part of the 3D scene.
 
-- Composition:
-- Main architectural forms:
-- Garage / pit working area:
-- Car placement and presentation:
-- Staff / activity:
-- Background and surrounding venue:
-- Lighting, palette and atmosphere:
-- Camera angle and visual hierarchy:
-- Distinctive details that make the image recognisable:
+- **Composition:** A large central Raven Motorsport garage dominates, viewed from above and slightly in front. The apron fills most of the view; the pit lane crosses the foreground/right, with neighbouring teams and grandstands receding behind.
+- **Architecture:** A substantial multi-level team facility with a broad dark fascia, vivid orange panels, upper deck/roofline, railings, equipment rooms and visible structural depth. The garage is open to the apron, not a flat façade.
+- **Working area:** A broad tiled/concrete apron transitions clearly to the trackside pit lane. Tool cabinets, carts, barriers, tyre stacks, screens and service stations form purposeful clusters and lanes.
+- **Car:** One large, highly visible hovercar is the focal object, positioned on the apron directly outside the open garage with clear space around its silhouette.
+- **Staff:** Numerous team members perform varied tasks: working around the car, consulting equipment, moving between stations, talking in pairs and monitoring the pit lane. Activity is organised, not random crowd clutter.
+- **Venue:** A neighbouring garage with its own identity and awning sits to the right; grandstands, spectators, track infrastructure, flags, lighting masts and distant structures establish a race-weekend setting.
+- **Palette and atmosphere:** Bright warm daylight and strong graphic contrast. Black/charcoal and vivid orange team identity balanced by cool concrete, steel and blue-grey shadows. Rich illustrated/comic-book finish with crisp outlines, layered detail and warm highlights.
+- **Camera and hierarchy:** Fixed elevated three-quarter view, wide enough to include the team facility, apron, pit lane and venue. Garage branding and hovercar first; working apron and staff second; pit lane and wider event context third.
+- **Recognisable details:** Large team crest/signage and garage number; orange-and-black architecture; deep open garage interior; hero hovercar; orderly equipment clusters; canopy areas; tyre stacks; trackside pit-wall desks and monitors; neighbouring team and grandstand.
 
-## Game and art-direction context
+Game and art-direction context
 
 The wider game is a management simulation. The 3D racing experience is its visual hook, but pit-lane and other management environments are one part of a larger game.
 
