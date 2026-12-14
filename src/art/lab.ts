@@ -23,7 +23,7 @@ export function buildLab(k: WingCtx) {
   epoxy.wrapS = epoxy.wrapT = THREE.RepeatWrapping;
   const fl = box(len, 0.5, DEP, toon({ map: epoxy, color: '#ffffff', spec: 0.1 }), cx, -0.25, zc); { const a = (fl.geometry as THREE.BoxGeometry).attributes.uv; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * 3, a.getY(i) * 3); }
   box(len + 0.15, 0.55, DEP + 0.3, M.plinth, cx - 0.075, -0.8, zc); box(len + 0.19, 0.07, DEP + 0.34, M.trim, cx - 0.095, -0.5, zc);
-  box(len, HT, 0.3, M.wall, cx, HT / 2, -HD, true); box(len, 1.15, 0.34, M.wain, cx, 0.58, -HD + 0.04); box(len - 0.2, 0.08, 0.36, M.trim, cx - 0.1, 1.18, -HD + 0.06); box(len + 0.4, 0.14, 0.4, M.trim, cx - 0.2, HT + 0.07, -HD);
+  box(len, HT, 0.3, M.wall, cx, HT / 2, -HD, true); box(len - 0.1, 1.15, 0.34, M.wain, cx + 0.03, 0.58, -HD + 0.04); box(len - 0.2, 0.08, 0.36, M.trim, cx - 0.06, 1.18, -HD + 0.06); box(len + 0.4, 0.14, 0.4, M.trim, cx - 0.22, HT + 0.07, -HD);
   for (const x of [7.8, 11.6]) { box(0.28, 0.36, 1.7, M.steel, x, HT - 0.05, -HD + 0.85); box(0.3, 0.06, 1.7, M.trim, x, HT + 0.16, -HD + 0.85); }
   box(len - 0.2, 0.2, 0.18, M.steel, cx, HT - 0.4, -2.9); k.lamp(8.6, -2.9); k.lamp(11.8, -2.9);
   const wx = 12.5; plane(1.3, 1.3, new THREE.MeshBasicMaterial({ map: k.skyTex, toneMapped: false }), wx, 3.0, -HD + 0.17); box(1.5, 0.1, 0.14, M.steel, wx, 2.3, -HD + 0.2); box(1.5, 0.1, 0.14, M.steel, wx, 3.7, -HD + 0.2); for (const x of [wx - 0.7, wx + 0.7]) box(0.1, 1.5, 0.14, M.steel, x, 3.0, -HD + 0.2);

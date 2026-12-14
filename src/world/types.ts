@@ -40,7 +40,7 @@ export interface SeasonRec {
 }
 /** Race weekend stages in the championship's order: approve the car, qualify (one flying lap), review and approve again, race. The player chooses when each is done; the order is fixed. */
 export type WeekendStage = 'garageQ' | 'qualifying' | 'garageR' | 'race';
-export interface Weekend { round: string; stage: WeekendStage; quali?: { /** driver ids, pole first; a car with no time starts behind everyone with one */ order: string[]; /** lap times in seconds; absent = no time set */ times: Record<string, number> } }
+export interface Weekend { round: string; stage: WeekendStage; /** the date before travelling, so abandoning the weekend can put it back */ fromDay?: number; quali?: { /** driver ids, pole first; a car with no time starts behind everyone with one */ order: string[]; /** lap times in seconds; absent = no time set */ times: Record<string, number> } }
 /** Where an offer came from: the promotion pathways are modular (see `PATHWAYS` in transition.ts). */
 export interface PromotionOffer { leagueId: string; teamId: string; pathway: string; rank: number }
 export interface Transition {

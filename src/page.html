@@ -176,6 +176,7 @@ body { background:#0c0f14; }
 #shop.d3{background:radial-gradient(120% 90% at 50% 42%,#343c4d 0%,#1a1e29 68%,#0f1117 100%)} #shop.d3 > .layer{display:none} #shop.d3 #talk{display:none}
 #wkgrp[hidden]{display:none}
 #wkgrp{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#wkleave.armed{background:#7a2a22;border-color:#e0604f;color:#fff}
 </style>
 <div class="wrap">
 <header>
@@ -208,7 +209,7 @@ body { background:#0c0f14; }
       <button class="hot" id="hot-report" style="--x:16.5;--y:67;--d:1.8s">Build report</button>
       <button id="talk" aria-label="Talk to the mechanic" title="Have a word with the mechanic"></button>
       <div id="dock" class="panel">
-        <div class="grp" id="wkgrp" hidden><button id="approve" class="primary"></button><span id="wk-note" class="hint"></span></div>
+        <div class="grp" id="wkgrp" hidden><button id="approve" class="primary"></button><button id="wkleave">Abandon the weekend</button><span id="wk-note" class="hint"></span></div>
         <div class="grp"><span class="lab">View</span><div id="angles" class="chips"></div></div>
         <div class="grp" id="ridegrp" hidden><span class="lab">Ride height <b id="ride"></b></span><div id="rides" class="chips"></div></div>
         <button id="damage" role="switch" aria-pressed="false">Show damage</button>

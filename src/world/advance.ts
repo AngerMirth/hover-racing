@@ -47,6 +47,7 @@ export function startSeason(w: World): WorldEvent[] {
 export type Action =
   | { type: 'travelToNext' }
   | { type: 'approveCar' }
+  | { type: 'abandonWeekend' }
   | { type: 'recordQualifying'; roundId: string; order: string[]; times: Record<string, number> }
   | { type: 'recordRound'; roundId: string; results: Record<string, LeagueRound> };
 
@@ -59,10 +60,15 @@ export function advance(world: World, action: Action): { world: World; events: W
   const nr = nextRound(w);
   if (action.type === 'travelToNext') {
     if (!nr) throw new Error('no event left on the calendar'); if (s.phase !== 'between') throw new Error('already at the event');
-    w.day = Math.max(w.day, nr.day); s.phase = 'atEvent'; s.weekend = { round: nr.round.id, stage: 'garageQ' }; emit(w, out, 'RoundStarted', { round: nr.round.id });
+    const fromDay = w.day; w.day = Math.max(w.day, nr.day); s.phase = 'atEvent'; s.weekend = { round: nr.round.id, stage: 'garageQ', fromDay }; emit(w, out, 'RoundStarted', { round: nr.round.id });
     return { world: w, events: out };
   }
   if (!nr || s.phase !== 'atEvent') throw new Error('not at an event');
+  if (action.type === 'abandonWeekend') {
+    // leave the event without racing or simulating anything: no results, the round stays on the calendar, any qualifying lap is discarded, and the date goes back to before the trip
+    const fd = s.weekend?.round === nr.round.id ? s.weekend.fromDay : undefined; if (fd !== undefined && fd < w.day) w.day = fd;
+    s.phase = 'between'; delete s.weekend; return { world: w, events: out };
+  }
   const wk = weekendOf(s, nr.round.id)!;
   if (action.type === 'approveCar') {
     if (wk.stage === 'garageQ') s.weekend = { ...wk, stage: 'qualifying' }; else if (wk.stage === 'garageR') s.weekend = { ...wk, stage: 'race' }; else throw new Error('the car is not in the garage');

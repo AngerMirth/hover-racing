@@ -24,7 +24,7 @@ export function buildOffice(k: WingCtx) {
   carpet.wrapS = carpet.wrapT = THREE.RepeatWrapping; const carpetC = toon({ map: carpet, color: '#ffffff', spec: 0 });
   const DEP = UZ1 + HD, zc = (UZ1 - HD) / 2; const fl = box(len, 0.5, DEP, carpetC, cx, -0.25, zc); { const a = (fl.geometry as THREE.BoxGeometry).attributes.uv; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * 3.5, a.getY(i) * 3.0); }
   box(len + 0.15, 0.55, DEP + 0.3, M.plinth, cx - 0.075, -0.8, zc); box(len + 0.19, 0.07, DEP + 0.34, M.trim, cx - 0.095, -0.5, zc);
-  box(len, HT, 0.3, M.wall, cx, HT / 2, -HD, true); box(len, 1.15, 0.34, M.wain, cx, 0.58, -HD + 0.04); box(len - 0.2, 0.08, 0.36, M.trim, cx - 0.1, 1.18, -HD + 0.06); box(len + 0.4, 0.14, 0.4, M.trim, cx - 0.2, HT + 0.07, -HD);
+  box(len, HT, 0.3, M.wall, cx, HT / 2, -HD, true); box(len - 0.1, 1.15, 0.34, M.wain, cx + 0.03, 0.58, -HD + 0.04); box(len - 0.2, 0.08, 0.36, M.trim, cx - 0.06, 1.18, -HD + 0.06); box(len + 0.4, 0.14, 0.4, M.trim, cx - 0.22, HT + 0.07, -HD);
   const wx = -19.3; plane(2.1, 1.5, new THREE.MeshBasicMaterial({ map: k.skyTex, toneMapped: false }), wx, 2.9, -HD + 0.17);
   for (const y of [2.9 - 0.8, 2.9 + 0.8]) box(2.3, 0.1, 0.14, M.steel, wx, y, -HD + 0.2); for (const x of [wx - 1.1, wx + 1.1, wx]) box(0.1, 1.6, 0.14, M.steel, x, 2.9, -HD + 0.2);
   for (const x of [-19.4, -15.8]) { box(0.28, 0.36, 1.7, M.steel, x, HT - 0.05, -HD + 0.85); box(0.3, 0.06, 1.7, M.trim, x, HT + 0.16, -HD + 0.85); }

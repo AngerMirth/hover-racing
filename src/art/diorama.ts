@@ -239,7 +239,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     { id: 'lab', name: 'R&D lab', lvl: 4, box: B3(HW, UP - 0.4, -HD, 13.5, UP + 4.6, -0.2), chip: v3(10, UP + 3.6, -0.6), cam: { tx: 10, ty: UP + 1.5, tz: -2.2, f: 0.7 } },
   ];
   let venue: 'hq' | 'circuit' = 'hq', lvlBase = 0;
-  let focusId: RoomId | null = null, focusLast: RoomId | null = null, fz = 0; const hitP = v3();
+  let focusId: RoomId | null = null, focusLast: RoomId | null = null, fz = 0, fzHold: number | null = null; const hitP = v3();
   const roomOn = (r: (typeof ROOMS)[number]) => r.lvl <= lvlT;
   const api = {
     root,
@@ -280,7 +280,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
       // facility level: ease the camera out and show the wing and its staff
       lvlV += (lvlT - lvlV) * Math.min(1, dt * 2.5); if (Math.abs(lvlT - lvlV) < 0.002) lvlV = lvlT;
       const wingOn = lvlV > 0.01 || lvlT > 0; wing.visible = wingOn; storesG.visible = lvlV > 1.01 || lvlT > 1; office.visible = lvlV > 2.01 || lvlT > 2; lab.visible = lvlV > 3.01 || lvlT > 3; liftL.visible = office.visible; liftR.visible = lab.visible;
-      fz = reduced ? (focusId ? 1 : 0) : fz + ((focusId ? 1 : 0) - fz) * Math.min(1, dt * 3.2); if (Math.abs((focusId ? 1 : 0) - fz) < 0.002) fz = focusId ? 1 : 0; if (!focusId && fz === 0) focusLast = null;
+      fz = reduced ? (focusId ? 1 : 0) : fz + ((focusId ? 1 : 0) - fz) * Math.min(1, dt * 3.2); if (Math.abs((focusId ? 1 : 0) - fz) < 0.002) fz = focusId ? 1 : 0; if (!focusId && fz === 0) focusLast = null; if (fzHold !== null) fz = fzHold;
       yardW.g.visible = venue === 'hq' && lvlV < 1 && lvlT < 1; siteW.g.visible = venue === 'hq'; pitsW.g.visible = venue === 'circuit';
       const rightOpen = lvlT >= 2 || lvlV > 1.5; rw.visible = !rightOpen; side.visible = !rightOpen;
       for (const sf of staff) { const on = lvlV > sf.lvl - 0.99 || lvlT >= sf.lvl; sf.fig.group.visible = on; if (on) { sf.fig.group.updateMatrixWorld(true); sf.update(t, dt); } }
@@ -309,7 +309,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     /** the fixed camera: near-isometric, from the front left; wider framing on narrow screens; `shift` pixels moves the picture left to make room for a panel */
     frame(camera: THREE.PerspectiveCamera, w: number, h: number, shift = 0) {
       const lerpL = (...v: number[]) => { const i = Math.min(v.length - 2, Math.floor(lvlV)); return v[i] + (v[i + 1] - v[i]) * (lvlV - i); };
-      const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp) * lerpL(2.25, 2.35, 2.45, 2.6, 2.85), tx = DIO.target.x - lerpL(0, 3.7, 2.4, 2.4, 2.4), tz = DIO.target.z + lerpL(6.6, 6.4, 6.4, 6.4, 6.6), ty = DIO.target.y + lerpL(0, 0.3, 1.2, 2.6, 4.0);
+      const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp) * lerpL(2.25, 2.35, 2.45, 2.6, 2.85) * (venue === 'circuit' ? 1.23 : 1), tx = DIO.target.x - lerpL(0, 3.7, 2.4, 2.4, 2.4), tz = DIO.target.z + lerpL(6.6, 6.4, 6.4, 6.4, 6.6) + (venue === 'circuit' ? 4.2 : 0), ty = DIO.target.y + lerpL(0, 0.3, 1.2, 2.6, 4.0);
       let f = 1, ftx = tx, fty = ty, ftz = tz; void f;
       const fr = focusLast ? ROOMS.find((q) => q.id === focusLast) : undefined;
       if (fr) { const k = fz * fz * (3 - 2 * fz), o = d / 1; ftx = tx + (fr.cam.tx - tx) * k; fty = ty + (fr.cam.ty - ty) * k; ftz = tz + (fr.cam.tz - tz) * k; const dd = o + (DIO.dist * Math.max(1, 1.62 / asp) * fr.cam.f - o) * k; camera.fov = DIO.fov; camera.aspect = asp; camera.near = Math.max(1, dd * 0.3); camera.far = Math.max(160, dd * 3.5); camera.position.set(ftx + Math.sin(DIO.az) * Math.cos(DIO.elev) * dd, fty + Math.sin(DIO.elev) * dd, ftz + Math.cos(DIO.az) * Math.cos(DIO.elev) * dd); camera.lookAt(ftx, fty, ftz); if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); return; }
@@ -325,11 +325,13 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     /** focus a room (or null to pull back to the whole facility) */
     focusRoom(id: RoomId | null) { if (id && !ROOMS.find((r) => r.id === id && roomOn(r))) id = null; focusId = id; if (id) focusLast = id; },
     focusedRoom: (): RoomId | null => focusId,
+    /** test hook: freeze the focus blend at a value (0..1) */
+    _fz(v: number | null) { fzHold = v; },
     /** facility level: 0 = the garage, 1 = plus the staff wing (left), 2 = plus the inventory (right), 3 = plus the office (upper left), 4 = plus the R&D lab (upper right) (the camera pulls back to fit) */
     setLevel(n: number) { lvlBase = Math.max(0, Math.min(4, Math.round(n))); lvlT = venue === 'circuit' ? 0 : lvlBase; if (lvlT) wing.visible = true; if (lvlT > 1) storesG.visible = true; if (lvlT > 2) office.visible = true; if (lvlT > 3) lab.visible = true; },
     level: () => lvlT,
     /** where the scene is set: the team facility, or the trackside garage and pit lane of a race weekend (the facility is not shown there) */
-    setVenue(v: 'hq' | 'circuit') { if (v === venue) return; venue = v; lvlT = v === 'circuit' ? 0 : lvlBase; lvlV = lvlT; ROOMS[0].cam = v === 'circuit' ? { tx: 0.1, ty: 1.3, tz: 3.2, f: 1.55 } : { tx: DIO.target.x, ty: DIO.target.y, tz: DIO.target.z, f: 1 }; wing.visible = lvlT > 0; storesG.visible = lvlT > 1; office.visible = lvlT > 2; lab.visible = lvlT > 3; },
+    setVenue(v: 'hq' | 'circuit') { if (v === venue) return; venue = v; lvlT = v === 'circuit' ? 0 : lvlBase; lvlV = lvlT; ROOMS[0].cam = v === 'circuit' ? { tx: 0.1, ty: 1.3, tz: 5.0, f: 1.8 } : { tx: DIO.target.x, ty: DIO.target.y, tz: DIO.target.z, f: 1 }; wing.visible = lvlT > 0; storesG.visible = lvlT > 1; office.visible = lvlT > 2; lab.visible = lvlT > 3; },
     venue: () => venue,
     /** half-width of the shadow volume the room needs */
     shadowHalf: () => 10 + 6 * Math.min(1, lvlV) + 4 * Math.max(0, Math.min(1, lvlV - 1)) + 3 * Math.max(0, lvlV - 2),
