@@ -27,10 +27,14 @@ export function buildPitLaneExperiment(k: WingCtx) {
   const red = toon({ color: '#c8402f', spec: 0.2 });
   const pale = toon({ color: '#eef0f4', spec: 0.12 });
   const rubber = M.rubber ?? toon({ color: '#25252b', spec: 0 });
-  const addBox = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = W) =>
-    box(w, h, d, m, x, y, z, parent as THREE.Group);
-  const addCylinder = (r: number, h: number, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = W) =>
-    cyl(r, r, h, m, x, y, z, parent as THREE.Group);
+  const addBox = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = W) => {
+    const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o;
+  };
+  const addCylinder = (r: number, h: number, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = W) => {
+    const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 12), m);
+    o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o;
+  };
 
   // A bold, shallow service canopy makes the team's garage/apron read as the focal
   // point instead of letting the viewer's eye disappear into empty pit-lane asphalt.
@@ -108,7 +112,7 @@ export function buildPitLaneExperiment(k: WingCtx) {
     { x: -1.9, z: 6.55, yaw: Math.PI * 0.78, seed: 417, suit: '#e84a36', hi: '#f2a900' },
     { x: 2.15, z: 7.1, yaw: -Math.PI * 0.72, seed: 829, suit: '#344c70', hi: '#7ff3e8' },
   ].map((p, i) => {
-    const fig = createMechanic({
+    const fig = createMechanic({ look: {
       skin: i === 0 ? '#d59b75' : '#8a5a3c',
       shade: i === 0 ? '#b87c5b' : '#6e432b',
       suit: p.suit,
@@ -118,7 +122,7 @@ export function buildPitLaneExperiment(k: WingCtx) {
       hairD: '#43352e',
       hairHi: '#c9ced8',
       iris: '#2f4f7a',
-    });
+    } });
     fig.group.position.set(p.x, -0.48, p.z);
     fig.group.rotation.y = p.yaw;
     fig.group.scale.setScalar(0.94);
