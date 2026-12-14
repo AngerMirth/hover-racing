@@ -7,7 +7,7 @@ import { buildOffice } from './office.ts';
 import { buildInventory } from './inventory.ts';
 import { buildLab } from './lab.ts';
 import { buildSite, buildYard } from './site.ts';
-import { buildPits } from './pits.ts';
+import { buildPitLaneExperiment } from './pits_experiment.ts';
 import { INK, PALETTE } from './tokens.ts';
 import { createMechanic, type ArmGoal } from './figure.ts';
 import { GESTURES, blink, flyby, glance, hash, idleGesture, gesturePose, lampSway, sun, type Gesture } from './life.ts';
@@ -135,7 +135,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   const ctxFor = (g: THREE.Group): Parameters<typeof buildOffice>[0] => ({ wing: g, M, HD, HT, box: (w, h, d, m, x, y, z, uv) => box(w, h, d, m, x, y, z, g, uv), cyl: (rt, rb, h, m, x, y, z, seg) => cylM(rt, rb, h, m, x, y, z, g, seg), lit, skyTex, lamp: (x, z) => makeLamp(x, z, g), flat });
   const mkWing = <T,>(build: (k: Parameters<typeof buildOffice>[0]) => T, dx: number, dy: number) => { const g = new THREE.Group(); g.visible = false; root.add(g); const info = build(ctxFor(g)); bake(g, new Set([...animated, ...flat])); g.position.set(dx, dy, 0); return { g, info }; };
   const officeW = mkWing(buildOffice, 7, UP), stores = mkWing(buildInventory, 34, 0), labW = mkWing(buildLab, 0, UP);
-  const siteW = mkWing(buildSite, 0, 0), yardW = mkWing(buildYard, 0, 0), pitsW = mkWing(buildPits, 0, 0); siteW.g.visible = true;
+  const siteW = mkWing(buildSite, 0, 0), yardW = mkWing(buildYard, 0, 0), pitsW = mkWing(buildPitLaneExperiment, 0, 0); siteW.g.visible = true;
   const office = officeW.g, storesG = stores.g, lab = labW.g;
   // glass lifts outside the left end of the staff stack and the right end of the inventory stack, reaching the upper floors (static cabs for now)
   const mkLift = (x: number, z: number) => {
