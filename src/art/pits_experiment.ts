@@ -19,7 +19,7 @@ export function buildPitLaneExperiment(k: WingCtx) {
   // neighbouring garages and circuit dressing as the compatibility foundation.
   buildPits(k);
 
-  const { box, cyl, M, wing: W } = k;
+  const { M, wing: W } = k;
   const ink = toon({ color: '#252638', spec: 0.05 });
   const canopy = toon({ color: '#20283b', spec: 0.15 });
   const canopyTop = toon({ color: '#e8e2d5', spec: 0.12 });
