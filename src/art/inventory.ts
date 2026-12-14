@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { toon } from './toon.ts';
+import { arch } from './toon.ts';
 import { canvas, rng } from './kit.ts';
 import { INK } from './tokens.ts';
 import type { WingCtx } from './wing.ts';
@@ -13,14 +13,14 @@ const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
 export function buildInventory(k: WingCtx) {
   const { M, HD, HT, box, cyl } = k, W = k.wing, cx = (INV_X0 + INV_X1) / 2, len = INV_X1 - INV_X0, r = rng(83);
-  const drum = toon({ color: '#2f6fe0', spec: 0.3 }), drumR = toon({ color: '#c8402f', spec: 0.3 }), cardboard = toon({ color: '#c99a5e', spec: 0.1 }), cardboardD = toon({ color: '#a97a42', spec: 0.1 }), crateT = toon({ color: '#14c4b8', spec: 0.15 }), crateY = toon({ color: '#f2a900', spec: 0.15 }), crateB = toon({ color: '#6a7fa8', spec: 0.15 });
+  const drum = arch({ color: '#2f6fe0', spec: 0.3 }), drumR = arch({ color: '#c8402f', spec: 0.3 }), cardboard = arch({ color: '#c99a5e', spec: 0.1 }), cardboardD = arch({ color: '#a97a42', spec: 0.1 }), crateT = arch({ color: '#14c4b8', spec: 0.15 }), crateY = arch({ color: '#f2a900', spec: 0.15 }), crateB = arch({ color: '#6a7fa8', spec: 0.15 });
   const boxMats = [cardboard, cardboard, cardboardD, crateT, crateY, crateB, M.cream];
   const plane = (w: number, h: number, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(x, y, z); m.rotation.set(rx, ry, 0); m.receiveShadow = true; W.add(m); return m; };
 
   // ---------- floor (sealed concrete), plinth, back wall with a small window
   const slab = canvas(512, 512, (c, w, h) => { c.fillStyle = '#8a92a2'; c.fillRect(0, 0, w, h); for (let i = 0; i < 1100; i++) { c.fillStyle = `rgba(${r() < 0.5 ? '230,236,248' : '30,36,52'},${0.04 + r() * 0.07})`; c.fillRect(r() * w, r() * h, 2 + r() * 9, 2); } c.strokeStyle = 'rgba(30,36,52,.4)'; c.lineWidth = 4; c.strokeRect(0, 0, w, h); });
   slab.wrapS = slab.wrapT = THREE.RepeatWrapping;
-  const fl = box(len, 0.5, HD * 2, toon({ map: slab, color: '#ffffff', spec: 0 }), cx, -0.25, 0); { const a = (fl.geometry as THREE.BoxGeometry).attributes.uv; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * 2.5, a.getY(i) * 3.2); }
+  const fl = box(len, 0.5, HD * 2, arch({ map: slab, color: '#ffffff', spec: 0 }), cx, -0.25, 0); { const a = (fl.geometry as THREE.BoxGeometry).attributes.uv; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * 2.5, a.getY(i) * 3.2); }
   box(len + 0.15, 0.55, HD * 2 + 0.3, M.plinth, cx - 0.075, -0.8, 0); box(len + 0.19, 0.06, HD * 2 + 0.30, M.trim, cx - 0.095, -0.5, 0);
   box(len, HT, 0.3, M.wall, cx, HT / 2, -HD, true); box(len - 0.1, 1.15, 0.34, M.wain, cx + 0.03, 0.58, -HD + 0.04); box(len - 0.2, 0.08, 0.36, M.trim, cx - 0.06, 1.18, -HD + 0.06); box(len + 0.4, 0.14, 0.4, M.trim, cx - 0.22, HT + 0.07, -HD);
   for (const x of [-26.6, -22.6]) { box(0.28, 0.36, 1.7, M.steel, x, HT - 0.05, -HD + 0.85); box(0.3, 0.06, 1.7, M.trim, x, HT + 0.16, -HD + 0.85); }

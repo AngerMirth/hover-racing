@@ -5,6 +5,7 @@ import { DEFAULT_CONFIG } from '../src/world/config.ts';
 import { createWorld } from '../src/world/generate.ts';
 import { advance, currentSeason, nextRound, playerLeague, weekendOf } from '../src/world/advance.ts';
 import { gridFromTimes, rivalQualifying } from '../src/world/qualifying.ts';
+import { forfeitRound } from '../src/world/simulate.ts';
 import { fieldFromWorld } from '../src/world/field.ts';
 import { KESTREL } from '../src/race/kestrel.ts';
 import { createTrack } from '../src/race/track.ts';
@@ -61,14 +62,13 @@ test('a qualifying lap is a flying lap: timed from the line, one lap, close to t
   const par = parLap(track, build); assert.ok(c.lapTimes[0] > par * 0.93 && c.lapTimes[0] < par * 1.08, `flying lap ${c.lapTimes[0]} vs par ${par}`);
 });
 
-test('abandoning the weekend leaves the event: no results, same round next, the date and any qualifying lap undone', () => {
-  const w0 = make(), day0 = w0.day, id0 = nextRound(w0)!.round.id;
-  assert.throws(() => advance(w0, { type: 'abandonWeekend' }), /not at an event/);
-  let w = atEvent(w0); const id = nextRound(w)!.round.id; assert.equal(id, id0);
-  const grid = currentSeason(w).grids.feeder, times = Object.fromEntries(grid.map((g, i) => [g, 60 + i]));
+test('forfeiting the weekend records the round with the player not starting, moves the season on, and leaves the other leagues racing', () => {
+  const w0 = make(), id = nextRound(w0)!.round.id, driver = me(w0);
+  let w = atEvent(w0); const day = w.day, grid = currentSeason(w).grids.feeder, times = Object.fromEntries(grid.map((g, i) => [g, 60 + i]));
   w = advance(w, { type: 'approveCar' }).world; w = advance(w, { type: 'recordQualifying', roundId: id, order: gridFromTimes(grid, times), times }).world;
-  w = advance(w, { type: 'abandonWeekend' }).world; const s = currentSeason(w);
-  assert.equal(s.phase, 'between'); assert.equal(s.weekend, undefined); assert.equal(s.next, 0); assert.deepEqual(s.results, {}); assert.equal(w.day, day0);
-  assert.equal(nextRound(w)!.round.id, id, 'the same round is still next');
-  w = atEvent(w); assert.equal(weekendOf(currentSeason(w), id)!.stage, 'garageQ', 'a fresh weekend starts at the first garage');
+  w = forfeitRound(w, driver).world; const s = currentSeason(w);
+  assert.equal(s.phase, 'between'); assert.equal(s.weekend, undefined); assert.equal(s.next, 1); assert.equal(w.day, day, 'the date stays at the round');
+  const r = s.results[id].feeder; assert.ok(!r.order.includes(driver) && r.dnf[r.dnf.length - 1] === driver, 'the player did not start');
+  assert.equal(r.order.length + r.dnf.length, grid.length); assert.ok(Object.keys(s.results[id]).length > 1, 'the other leagues raced');
+  assert.notEqual(nextRound(w)?.round.id, id);
 });

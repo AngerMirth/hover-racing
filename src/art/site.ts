@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { toon } from './toon.ts';
+import { arch } from './toon.ts';
 import { canvas, rng } from './kit.ts';
 import { INK } from './tokens.ts';
 import type { WingCtx } from './wing.ts';
@@ -16,9 +16,9 @@ const G = -0.5; // ground level
 
 export function buildSite(k: WingCtx) {
   const { M, box, cyl } = k, W = k.wing, r = rng(61);
-  const leaf = toon({ color: '#3f9a58', spec: 0.1 }), leafL = toon({ color: '#6cc47a', spec: 0.1 }), leafD = toon({ color: '#2c7444', spec: 0.1 }), bark = toon({ color: '#7a5233', spec: 0.1 });
-  const pave = toon({ color: '#9aa2b2', spec: 0 }), paveD = toon({ color: '#7d8596', spec: 0 }), orange = toon({ color: '#f07a24', spec: 0.3 }), white = toon({ color: '#eef0f4', spec: 0.3 }), safety = toon({ color: '#f2a900', spec: 0.3 });
-  const body = toon({ color: '#e9edf3', spec: 0.5 }), teal = toon({ color: '#14a99e', spec: 0.4 }), redM = toon({ color: '#c8402f', spec: 0.4 });
+  const leaf = arch({ color: '#3f9a58', spec: 0.1 }), leafL = arch({ color: '#6cc47a', spec: 0.1 }), leafD = arch({ color: '#2c7444', spec: 0.1 }), bark = arch({ color: '#7a5233', spec: 0.1 });
+  const pave = arch({ color: '#9aa2b2', spec: 0 }), paveD = arch({ color: '#7d8596', spec: 0 }), orange = arch({ color: '#f07a24', spec: 0.3 }), white = arch({ color: '#eef0f4', spec: 0.3 }), safety = arch({ color: '#f2a900', spec: 0.3 });
+  const body = arch({ color: '#e9edf3', spec: 0.5 }), teal = arch({ color: '#14a99e', spec: 0.4 }), redM = arch({ color: '#c8402f', spec: 0.4 });
   const glow = new THREE.MeshBasicMaterial({ color: '#7ff3e8', toneMapped: false }), lampM = new THREE.MeshBasicMaterial({ color: '#ffe9a8', toneMapped: false });
   const mesh = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, cast = true) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = cast; o.receiveShadow = true; W.add(o); return o; };
   const wheel = (x: number, y: number, z: number, rad = 0.5, w = 0.34) => { const g = new THREE.CylinderGeometry(rad, rad, w, 16); g.rotateX(Math.PI / 2); mesh(g, M.rubber, x, y, z); const h = new THREE.CylinderGeometry(rad * 0.5, rad * 0.5, w + 0.04, 12); h.rotateX(Math.PI / 2); mesh(h, M.steelL, x, y, z, false); };
@@ -27,7 +27,7 @@ export function buildSite(k: WingCtx) {
   const slabTex = canvas(512, 512, (c, w, h) => { c.fillStyle = '#9aa2b2'; c.fillRect(0, 0, w, h); for (let i = 0; i < 700; i++) { c.fillStyle = `rgba(${r() < 0.5 ? '255,255,255' : '40,46,64'},${0.03 + r() * 0.05})`; c.fillRect(r() * w, r() * h, 2 + r() * 8, 2 + r() * 3); } c.strokeStyle = 'rgba(40,46,64,.35)'; c.lineWidth = 3; for (let i = 0; i <= 4; i++) { c.beginPath(); c.moveTo(i * w / 4, 0); c.lineTo(i * w / 4, h); c.moveTo(0, i * h / 4); c.lineTo(w, i * h / 4); c.stroke(); } });
   slabTex.wrapS = slabTex.wrapT = THREE.RepeatWrapping;
   const sw = SITE.x1 - SITE.x0, sd = SITE.z1 - SITE.z0, scx = (SITE.x0 + SITE.x1) / 2, scz = (SITE.z0 + SITE.z1) / 2;
-  const slab = box(sw, 1.2, sd, toon({ map: slabTex, color: '#ffffff', spec: 0 }), scx, G - 0.6, scz); { const a = (slab.geometry as THREE.BoxGeometry).attributes.uv; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * 4, a.getY(i) * 2); }
+  const slab = box(sw, 1.2, sd, arch({ map: slabTex, color: '#ffffff', spec: 0 }), scx, G - 0.6, scz); { const a = (slab.geometry as THREE.BoxGeometry).attributes.uv; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * 4, a.getY(i) * 2); }
   box(sw + 0.2, 0.14, 0.3, M.steelL, scx, G + 0.04, SITE.z1 - 0.15); box(0.3, 0.14, sd, M.steelL, SITE.x0 + 0.15, G + 0.04, scz); // kerb along the two edges the camera sees
   box(sw, 0.1, 0.12, M.trim, scx, G - 0.55, SITE.z1 + 0.02); box(0.12, 0.1, sd, M.trim, SITE.x0 - 0.02, G - 0.55, scz); // yellow band down the slab's edge
 
@@ -66,13 +66,13 @@ export function buildSite(k: WingCtx) {
   // ---------- the garage ramp: the bay floor (0) falls to the forecourt (-0.5) in front of where the car stands
   const prof = new THREE.Shape(); prof.moveTo(0, 0); prof.lineTo(2.4, G); prof.lineTo(0, G); prof.closePath();
   const rg = new THREE.ExtrudeGeometry(prof, { depth: 7.6, bevelEnabled: false }); rg.rotateY(-Math.PI / 2); rg.translate(2.2, 0, 4.78);
-  mesh(rg, toon({ color: '#aab2c2', spec: 0.1 }), 0, 0, 0);
+  mesh(rg, arch({ color: '#aab2c2', spec: 0.1 }), 0, 0, 0);
   for (const x of [2.3, -5.5]) box(0.16, 0.12, 2.4, M.trim, x, -0.2, 6.0);
   for (const x of [2.7, -5.9]) { cyl(0.12, 0.12, 0.85, safety, x, G + 0.43, 7.6); cyl(0.125, 0.125, 0.12, white, x, G + 0.55, 7.6); }
 
   // ---------- the loading trailer: a low-loader with its rear ramp down, tie-downs and a headboard, and the tractor unit
   const TX0 = 3.6, TX1 = 13.6, TZ = 10.45, DY = 0.95, tl = TX1 - TX0, tcx = (TX0 + TX1) / 2;
-  box(tl, 0.2, 2.6, M.dark, tcx, DY, TZ); box(tl, 0.06, 2.4, toon({ color: '#5a6376', spec: 0.3 }), tcx, DY + 0.13, TZ);
+  box(tl, 0.2, 2.6, M.dark, tcx, DY, TZ); box(tl, 0.06, 2.4, arch({ color: '#5a6376', spec: 0.3 }), tcx, DY + 0.13, TZ);
   for (const dz of [-0.75, 0.75]) box(tl - 0.4, 0.32, 0.26, M.steel, tcx, DY - 0.26, TZ + dz);
   for (const x of [TX0 + 0.5, tcx, TX1 - 0.9]) box(0.2, 0.2, 2.5, M.steel, x, DY - 0.15, TZ);
   box(tl, 0.46, 0.1, teal, tcx, DY + 0.38, TZ + 1.3); box(tl - 0.1, 0.1, 0.12, white, tcx, DY + 0.66, TZ + 1.3); box(tl, 0.46, 0.1, teal, tcx, DY + 0.38, TZ - 1.3);
@@ -85,7 +85,7 @@ export function buildSite(k: WingCtx) {
   for (const x of [TX0 + 1.0]) for (const dz of [-1.0, 1.0]) wheel(x, 0.34, TZ + dz, 0.3, 0.2);
   // rear ramp: a plank from the deck down to the forecourt, with side rails
   const rl = Math.hypot(2.7, DY - G), ang = Math.atan2(DY - G, 2.7);
-  const ramp = box(rl, 0.1, 2.3, toon({ color: '#8b94a6', spec: 0.3 }), TX0 - 1.35, (DY + G) / 2 + 0.08, TZ); ramp.rotation.z = ang;
+  const ramp = box(rl, 0.1, 2.3, arch({ color: '#8b94a6', spec: 0.3 }), TX0 - 1.35, (DY + G) / 2 + 0.08, TZ); ramp.rotation.z = ang;
   for (const dz of [-1.2, 1.2]) { const rail = box(rl, 0.12, 0.1, safety, TX0 - 1.35, (DY + G) / 2 + 0.2, TZ + dz); rail.rotation.z = ang; }
   for (let i = 1; i < 6; i++) { const t = i / 6, b = box(0.06, 0.05, 2.2, M.dark, TX0 - 2.7 * t, DY + (G - DY) * t + 0.15, TZ); b.rotation.z = ang; }
   // tractor unit
@@ -101,7 +101,7 @@ export function buildSite(k: WingCtx) {
     box(1.9, 1.25, long, tint, x, 0.55, z); box(1.9, 0.8, long * 0.34, tint, x, 0.2, z + long * 0.5 + long * 0.17 - 0.0); box(1.92, 0.5, long * 0.5, M.glass, x, 1.0, z - long * 0.05).castShadow = false; box(1.94, 0.16, long * 0.9, M.dark, x, -0.2, z);
     box(1.5, 0.05, long * 0.84, glow, x, -0.34, z); box(1.4, 0.4, 0.06, M.red, x, 0.55, z - long / 2);
   };
-  van(-14.6, 10.6, 3.6, body); van(-9.0, 10.5, 3.3, toon({ color: '#2f6fe0', spec: 0.4 })); van(-6.2, 10.6, 3.3, orange);
+  van(-14.6, 10.6, 3.6, body); van(-9.0, 10.5, 3.3, arch({ color: '#2f6fe0', spec: 0.4 })); van(-6.2, 10.6, 3.3, orange);
 
   // ---------- hedges and a kerb along the street edge, with a gate gap; the gate booth and barrier
   const hedge = (x0: number, x1: number) => { const l = x1 - x0, cx = (x0 + x1) / 2; box(l, 0.16, 0.6, paveD, cx, G + 0.08, 15.3); box(l, 0.55, 0.46, leafD, cx, G + 0.42, 15.3); box(l - 0.1, 0.14, 0.4, leaf, cx, G + 0.78, 15.3); };
@@ -138,7 +138,7 @@ export function buildSite(k: WingCtx) {
 /** The yard beside the garage (left), shown only until the staff wing is built there. */
 export function buildYard(k: WingCtx) {
   const { M, box, cyl } = k, W = k.wing;
-  const leaf = toon({ color: '#3f9a58', spec: 0.1 }), leafL = toon({ color: '#6cc47a', spec: 0.1 }), leafD = toon({ color: '#2c7444', spec: 0.1 }), bark = toon({ color: '#7a5233', spec: 0.1 }), paveD = toon({ color: '#7d8596', spec: 0 });
+  const leaf = arch({ color: '#3f9a58', spec: 0.1 }), leafL = arch({ color: '#6cc47a', spec: 0.1 }), leafD = arch({ color: '#2c7444', spec: 0.1 }), bark = arch({ color: '#7a5233', spec: 0.1 }), paveD = arch({ color: '#7d8596', spec: 0 });
   const mesh = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; W.add(o); };
   const tree = (x: number, z: number, s: number) => { cyl(0.14 * s, 0.2 * s, 1.5 * s, bark, x, G + 0.75 * s, z, 8); for (const [dx, dy, dz, rad, m] of [[0, 2.0, 0, 1.0, leaf], [0.55, 1.7, 0.2, 0.75, leafD], [-0.45, 2.45, -0.15, 0.7, leafL]] as [number, number, number, number, THREE.Material][]) mesh(new THREE.IcosahedronGeometry(rad * s, 1), m, x + dx * s, G + dy * s, z + dz * s); box(0.7 * s, 0.14, 0.7 * s, paveD, x, G + 0.07, z); };
   tree(-10.6, -2.2, 1.2); tree(-8.2, -3.3, 1.0); tree(-12.4, 1.2, 0.9);

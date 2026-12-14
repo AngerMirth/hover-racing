@@ -80,6 +80,8 @@ export function attachFade(root: THREE.Object3D, state: FadeState) {
     m.onAfterRender = () => { fadeUniforms.uFade.value = 1; };
   });
 }
+/** Materials for buildings, floors and furniture: no rim light. The rim is a hard step on how edge-on a surface is to the camera, and on a big flat wall that edge-on line sweeps across it as the camera zooms. */
+export const arch = (o: ToonOptions = {}) => toon({ rim: 0, ...o });
 export function toon({ spec = 0.3, size = 0.955, rim = 0.22, scenery, ...p }: ToonOptions = {}) {
   const m = new THREE.MeshToonMaterial({ gradientMap: gradient(), ...p });
   m.customProgramCacheKey = () => (scenery ? 'toon-v3-scn' : 'toon-v3'); m.defines = { ...m.defines, FAR_SHADOW: '', ...(scenery ? { SCENERY: '' } : {}) };

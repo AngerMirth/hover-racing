@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { toon } from './toon.ts';
+import { arch } from './toon.ts';
 import { canvas, rng } from './kit.ts';
 import type { WingCtx } from './wing.ts';
 import { strategyBoard } from './clutter.ts';
@@ -16,12 +16,12 @@ const UZ1 = -0.2;
 
 export function buildOffice(k: WingCtx) {
   const { M, HD, HT, box, cyl } = k, W = k.wing, cx = (OFFICE_X0 + OFFICE_X1) / 2, len = OFFICE_X1 - OFFICE_X0, r = rng(61);
-  const leaf = toon({ color: '#3f9a58', spec: 0.1 }), leafL = toon({ color: '#6cc47a', spec: 0.1 }), pot = toon({ color: '#2f6fe0', spec: 0.2 }), blueGlass = toon({ color: '#9fd8ff', spec: 0.4 });
+  const leaf = arch({ color: '#3f9a58', spec: 0.1 }), leafL = arch({ color: '#6cc47a', spec: 0.1 }), pot = arch({ color: '#2f6fe0', spec: 0.2 }), blueGlass = arch({ color: '#9fd8ff', spec: 0.4 });
   const plane = (w: number, h: number, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(x, y, z); m.rotation.set(rx, ry, 0); m.receiveShadow = true; W.add(m); return m; };
 
   // ---------- floor (slate-blue carpet), plinth, back wall with a window
   const carpet = canvas(512, 512, (c, w, h) => { c.fillStyle = '#4a5a7a'; c.fillRect(0, 0, w, h); for (let i = 0; i < 900; i++) { c.fillStyle = `rgba(${r() < 0.5 ? '200,215,240' : '16,24,44'},${0.05 + r() * 0.08})`; c.fillRect(r() * w, r() * h, 3 + r() * 10, 2); } c.strokeStyle = 'rgba(16,24,44,.3)'; c.lineWidth = 3; for (let x = 0; x < w; x += 128) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); } for (let y = 0; y < h; y += 128) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); } });
-  carpet.wrapS = carpet.wrapT = THREE.RepeatWrapping; const carpetC = toon({ map: carpet, color: '#ffffff', spec: 0 });
+  carpet.wrapS = carpet.wrapT = THREE.RepeatWrapping; const carpetC = arch({ map: carpet, color: '#ffffff', spec: 0 });
   const DEP = UZ1 + HD, zc = (UZ1 - HD) / 2; const fl = box(len, 0.5, DEP, carpetC, cx, -0.25, zc); { const a = (fl.geometry as THREE.BoxGeometry).attributes.uv; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * 3.5, a.getY(i) * 3.0); }
   box(len + 0.15, 0.55, DEP + 0.3, M.plinth, cx - 0.075, -0.8, zc); box(len + 0.19, 0.07, DEP + 0.34, M.trim, cx - 0.095, -0.5, zc);
   box(len, HT, 0.3, M.wall, cx, HT / 2, -HD, true); box(len - 0.1, 1.15, 0.34, M.wain, cx + 0.03, 0.58, -HD + 0.04); box(len - 0.2, 0.08, 0.36, M.trim, cx - 0.06, 1.18, -HD + 0.06); box(len + 0.4, 0.14, 0.4, M.trim, cx - 0.22, HT + 0.07, -HD);

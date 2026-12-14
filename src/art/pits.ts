@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { toon } from './toon.ts';
+import { arch } from './toon.ts';
 import { canvas, rng } from './kit.ts';
 import { INK } from './tokens.ts';
 import type { WingCtx } from './wing.ts';
@@ -15,8 +15,8 @@ const FX0 = -21.6, FX1 = 21.6, FZ0 = 4.95, FZ1 = 23.8;
 
 export function buildPits(k: WingCtx) {
   const { M, box, cyl } = k, W = k.wing, r = rng(97);
-  const pave = toon({ color: '#9aa2b2', spec: 0 }), paveD = toon({ color: '#7d8596', spec: 0 }), concrete = toon({ color: '#b9bfcc', spec: 0.1 }), orange = toon({ color: '#f07a24', spec: 0.3 }), white = toon({ color: '#eef0f4', spec: 0.3 });
-  const redM = toon({ color: '#c8402f', spec: 0.4 }), cobalt = toon({ color: '#2f6fe0', spec: 0.4 }), plum = toon({ color: '#6a3fa0', spec: 0.4 }), safety = toon({ color: '#f2a900', spec: 0.3 }), tent = toon({ color: '#f1e4c4', spec: 0.1 });
+  const pave = arch({ color: '#9aa2b2', spec: 0 }), paveD = arch({ color: '#7d8596', spec: 0 }), concrete = arch({ color: '#b9bfcc', spec: 0.1 }), orange = arch({ color: '#f07a24', spec: 0.3 }), white = arch({ color: '#eef0f4', spec: 0.3 });
+  const redM = arch({ color: '#c8402f', spec: 0.4 }), cobalt = arch({ color: '#2f6fe0', spec: 0.4 }), plum = arch({ color: '#6a3fa0', spec: 0.4 }), safety = arch({ color: '#f2a900', spec: 0.3 }), tent = arch({ color: '#f1e4c4', spec: 0.1 });
   const glow = new THREE.MeshBasicMaterial({ color: '#7ff3e8', toneMapped: false }), lampM = new THREE.MeshBasicMaterial({ color: '#ffe9a8', toneMapped: false });
   const mesh = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, cast = true) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = cast; o.receiveShadow = true; W.add(o); return o; };
   const plane = (w: number, h: number, mat: THREE.Material, x: number, y: number, z: number) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(x, y, z); m.castShadow = false; m.receiveShadow = true; W.add(m); k.flat.push(m); return m; };
@@ -54,7 +54,7 @@ export function buildPits(k: WingCtx) {
   // ---------- the garage ramp (bay floor falls to the pit lane)
   const prof = new THREE.Shape(); prof.moveTo(0, 0); prof.lineTo(2.4, G); prof.lineTo(0, G); prof.closePath();
   const rg = new THREE.ExtrudeGeometry(prof, { depth: 7.6, bevelEnabled: false }); rg.rotateY(-Math.PI / 2); rg.translate(2.2, 0, 4.78);
-  mesh(rg, toon({ color: '#aab2c2', spec: 0.1 }), 0, 0, 0);
+  mesh(rg, arch({ color: '#aab2c2', spec: 0.1 }), 0, 0, 0);
   for (const x of [2.3, -5.5]) box(0.16, 0.12, 2.4, M.trim, x, -0.2, 6.0);
 
   // ---------- pit wall with sponsor panel, glass screen, and the team's timing post

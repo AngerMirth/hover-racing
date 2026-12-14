@@ -22,7 +22,7 @@ import { createAi } from '../race/ai.ts';
 const CIRCUITS = [KESTREL, PROVING];
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
-import { playRound } from '../world/simulate.ts';
+import { forfeitRound, playRound } from '../world/simulate.ts';
 import { completeTransition, playerOffer, prepareTransition } from '../world/transition.ts';
 import { advance, configOf, currentSeason, nextRound, playerLeague, startSeason, weekendOf } from '../world/advance.ts';
 import { gridFromTimes, rivalQualifying } from '../world/qualifying.ts';
@@ -221,9 +221,9 @@ async function start() {
   { let armed = 0; const lv = $('wkleave'), reset = () => { armed = 0; lv.textContent = 'Abandon the weekend'; lv.classList.remove('armed'); };
     lv.onclick = () => {
       if (!stageNow()) return;
-      if (!armed) { armed = window.setTimeout(reset, 5000); lv.textContent = 'Really leave? Nothing is raced or recorded'; lv.classList.add('armed'); return; }
-      clearTimeout(armed); reset(); save.world = advance(save.world!, { type: 'abandonWeekend' }).world; markDirty(); setFocus(null); weekendUi();
-      say({ text: 'Back at the workshop. The round is still on the calendar whenever you want to go.', mood: 'focused', gesture: 'nod' }, { look: 'viewer' });
+      if (!armed) { armed = window.setTimeout(reset, 5000); lv.textContent = 'Really forfeit this round? No points; the season moves on a week'; lv.classList.add('armed'); return; }
+      clearTimeout(armed); reset(); save.world = forfeitRound(save.world!, save.career.driver.id).world; markDirty(); setFocus(null); weekendUi();
+      say({ text: 'We sat this one out. The season moves on.', mood: 'focused', gesture: 'nod' }, { look: 'viewer' });
     }; }
   $('approve').onclick = () => { if (!stageNow()) return; save.world = advance(save.world!, { type: 'approveCar' }).world; markDirty(); weekendUi(); say({ text: stageNow() === 'qualifying' ? 'Signed off. Go and find your lap.' : 'Signed off. Good luck out there.', mood: 'pleased', gesture: 'nod' }, { look: 'viewer' }); route('season'); };
   /** Records the player's qualifying lap (null = no time), works out every rival's lap, and sets the grid. Only ever once per weekend. */

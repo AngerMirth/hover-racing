@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { bake, toon } from './toon.ts';
+import { arch, bake } from './toon.ts';
 import { canvas, rng } from './kit.ts';
 import { benchTexture, cartCutout, cratesCutout, toolWall } from './clutter.ts';
 import { buildWing } from './wing.ts';
@@ -36,10 +36,10 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   const floorTex = tile((c, w, h) => { c.fillStyle = '#6f7684'; c.fillRect(0, 0, w, h); for (let i = 0; i < 900; i++) { c.fillStyle = `rgba(${r() < 0.5 ? '255,255,255' : '20,24,40'},${0.03 + r() * 0.05})`; c.fillRect(r() * w, r() * h, 2 + r() * 6, 2 + r() * 4); } c.strokeStyle = '#3d4352'; c.lineWidth = 5; c.strokeRect(0, 0, w, h); c.strokeStyle = 'rgba(255,255,255,.07)'; c.lineWidth = 3; c.strokeRect(8, 8, w - 16, h - 16); });
   const wallTex = tile((c, w, h) => { c.fillStyle = '#dbc9a3'; c.fillRect(0, 0, w, h); for (let x = 0; x < w; x += w / 2) { c.fillStyle = 'rgba(120,96,60,.28)'; c.fillRect(x, 0, 4, h); c.fillStyle = 'rgba(255,255,255,.18)'; c.fillRect(x + 4, 0, 3, h); } for (let i = 0; i < 400; i++) { c.fillStyle = `rgba(90,70,40,${0.02 + r() * 0.04})`; c.fillRect(r() * w, r() * h, 3, 2 + r() * 12); } });
   const M = {
-    floor: toon({ map: floorTex, color: '#ffffff', spec: 0 }), wall: toon({ map: wallTex, color: '#ffffff', spec: 0 }), wain: toon({ color: '#2c6f78', spec: 0.15 }), trim: toon({ color: '#f2a900', spec: 0.4 }),
-    steel: toon({ color: '#59647a', spec: 0.6 }), steelL: toon({ color: '#aab4c4', spec: 0.8 }), dark: toon({ color: '#2a2d38', spec: 0.4 }), wood: toon({ color: '#a8743f', spec: 0.15 }), red: toon({ color: '#c8402f', spec: 0.5 }),
-    plinth: toon({ color: '#3b4152', spec: 0.2 }), teal: toon({ color: '#14c4b8', spec: 0.4 }), cream: toon({ color: '#f1e4c4', spec: 0.2 }), rubber: toon({ color: '#23252e', spec: 0.1 }), blue: toon({ color: '#2f6fe0', spec: 0.4 }),
-    glass: new THREE.MeshToonMaterial({ color: '#9fd6ff', transparent: true, opacity: 0.38 }), plum: toon({ color: '#6a3fa0', spec: 0.3 }),
+    floor: arch({ map: floorTex, color: '#ffffff', spec: 0 }), wall: arch({ map: wallTex, color: '#ffffff', spec: 0 }), wain: arch({ color: '#2c6f78', spec: 0.15 }), trim: arch({ color: '#f2a900', spec: 0.4 }),
+    steel: arch({ color: '#59647a', spec: 0.6 }), steelL: arch({ color: '#aab4c4', spec: 0.8 }), dark: arch({ color: '#2a2d38', spec: 0.4 }), wood: arch({ color: '#a8743f', spec: 0.15 }), red: arch({ color: '#c8402f', spec: 0.5 }),
+    plinth: arch({ color: '#3b4152', spec: 0.2 }), teal: arch({ color: '#14c4b8', spec: 0.4 }), cream: arch({ color: '#f1e4c4', spec: 0.2 }), rubber: arch({ color: '#23252e', spec: 0.1 }), blue: arch({ color: '#2f6fe0', spec: 0.4 }),
+    glass: new THREE.MeshToonMaterial({ color: '#9fd6ff', transparent: true, opacity: 0.38 }), plum: arch({ color: '#6a3fa0', spec: 0.3 }),
   };
   const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = room, uv = false) => {
     const g = new THREE.BoxGeometry(w, h, d); if (uv) { const a = g.attributes.uv, sx = Math.max(w, d) / 2, sy = h / 2; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * sx, a.getY(i) * sy); }
@@ -73,7 +73,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   // door frame and the rolling door (slats lowered by an amount that changes each visit)
   box(0.22, DH + 0.1, 0.4, M.steel, DX0, DH / 2, -HD + 0.05); box(0.22, DH + 0.1, 0.4, M.steel, DX1, DH / 2, -HD + 0.05); box(DX1 - DX0 + 0.4, 0.3, 0.4, M.steel, (DX0 + DX1) / 2, DH + 0.1, -HD + 0.05);
   const slats = new THREE.Group(); room.add(slats); animated.add(slats);
-  const slatMat = toon({ color: '#9aa7bb', spec: 0.7 }); for (let i = 0; i < 12; i++) box(DX1 - DX0 - 0.1, 0.27, 0.08, slatMat, (DX0 + DX1) / 2, DH - 0.15 - i * 0.29, -HD + 0.08, slats);
+  const slatMat = arch({ color: '#9aa7bb', spec: 0.7 }); for (let i = 0; i < 12; i++) box(DX1 - DX0 - 0.1, 0.27, 0.08, slatMat, (DX0 + DX1) / 2, DH - 0.15 - i * 0.29, -HD + 0.08, slats);
   box(DX1 - DX0 - 0.1, 0.14, 0.2, M.trim, (DX0 + DX1) / 2, 0, -HD + 0.08, slats).position.y = DH - 12 * 0.29 - 0.02;
   // ---------- roof opened to its trusses, with hanging lamps
   // only the rafters that stay behind the action: stubs from the back and right walls, and one rail along the back for the lamps
@@ -84,13 +84,13 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   const lampG: { g: THREE.Group; ph: number }[] = [];
   const makeLamp = (x: number, z: number, parent: THREE.Object3D = room) => {
     const g = new THREE.Group(); g.position.set(x, HT - 0.25, z); parent.add(g); animated.add(g);
-    cylM(0.012, 0.012, 1.0, M.dark, 0, -0.5, 0, g, 5); const shade = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.3, 18, 1, true), toon({ color: '#f2a900', spec: 0.5, side: THREE.DoubleSide })); shade.position.y = -1.1; shade.castShadow = false; g.add(shade);
+    cylM(0.012, 0.012, 1.0, M.dark, 0, -0.5, 0, g, 5); const shade = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.3, 18, 1, true), arch({ color: '#f2a900', spec: 0.5, side: THREE.DoubleSide })); shade.position.y = -1.1; shade.castShadow = false; g.add(shade);
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff2c4', toneMapped: false })); bulb.position.y = -1.14; g.add(bulb); lampG.push({ g, ph: x + z });
   };
   for (const [x, z] of [[-3.6, -2.9], [0.2, -2.9], [3.8, -2.9]] as const) makeLamp(x, z);
   // ---------- back wall furniture: pegboard, banner, shelf, workbench
   // painted clutter (art/clutter.ts): the tool wall above the bench, the bench top, and two flat standing cut-outs. Textures are lit by the same toon ramp as the room; `gain` lifts the paint to match.
-  const lit = (map: THREE.Texture, gain = 1.35, alpha = false) => { const m = toon({ map, color: '#ffffff', spec: 0 }); m.color.setScalar(gain); if (alpha) m.alphaTest = 0.5; return m; };
+  const lit = (map: THREE.Texture, gain = 1.35, alpha = false) => { const m = arch({ map, color: '#ffffff', spec: 0 }); m.color.setScalar(gain); if (alpha) m.alphaTest = 0.5; return m; };
   const pegM = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 1.76), lit(canvas(1792, 900, toolWall), 1.6)); pegM.position.set(3.6, 2.5, -HD + 0.17); pegM.receiveShadow = true; room.add(pegM); box(3.5, 0.08, 0.1, M.trim, 3.6, 3.38, -HD + 0.2); box(3.5, 0.08, 0.1, M.trim, 3.6, 1.62, -HD + 0.2);
   const flat: THREE.Object3D[] = [];
   const benchM = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.85), lit(canvas(2048, 486, benchTexture), 1.25)); benchM.rotation.x = -Math.PI / 2; benchM.position.set(3.2, 1.026, -HD + 0.65); benchM.receiveShadow = true; room.add(benchM); flat.push(benchM);
@@ -150,7 +150,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   };
   const liftL = mkLift(-14.15, -1.6), liftR = mkLift(14.15, -1.6);
   // ---------- the animated parts left unbaked: lamps, the screen's backdrop plane, the flying craft, dust
-  const craft = new THREE.Group(); { const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.35, 4, 8), toon({ color: '#c8402f' })); b.rotation.z = Math.PI / 2; craft.add(b); const gl = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), new THREE.MeshBasicMaterial({ color: '#7be0ff', toneMapped: false })); gl.position.x = -0.22; craft.add(gl); } craft.visible = false; room.add(craft);
+  const craft = new THREE.Group(); { const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.35, 4, 8), arch({ color: '#c8402f' })); b.rotation.z = Math.PI / 2; craft.add(b); const gl = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), new THREE.MeshBasicMaterial({ color: '#7be0ff', toneMapped: false })); gl.position.x = -0.22; craft.add(gl); } craft.visible = false; room.add(craft);
   const N = 36, dp = new Float32Array(N * 3), dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(dp, 3)), new THREE.PointsMaterial({ color: '#fff2c4', size: 0.06, transparent: true, opacity: 0.55, depthWrite: false })); dust.frustumCulled = false; room.add(dust);
 
   // ---------- the mechanic
