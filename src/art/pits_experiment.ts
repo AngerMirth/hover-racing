@@ -146,7 +146,7 @@ export function buildPitLaneExperiment(k: WingCtx) {
           armL: { kind: i === 0 ? 'tool' : 'hip' },
           armR: { kind: i === 0 ? 'tool' : 'world', at: new THREE.Vector3(c.x + 0.25, 1.05, c.z + 0.6) },
           look: new THREE.Vector3(c.x + (i === 0 ? 0.5 : -0.5), 1.1, c.z + 0.5),
-          mood: 'focused', blink: Math.sin(t * 0.7 + c.seed) > 0.985,
+          mood: 'focused', blink: Math.sin(t * 0.7 + c.seed) > 0.985 ? 1 : 0,
           gesture: null,
         });
       }
