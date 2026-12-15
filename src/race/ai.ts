@@ -4,6 +4,7 @@ import { RIDE } from '../core/build.ts';
 import { type CarState, type Commands, type RaceState, SWITCH_DELAY, SWITCH_RATE, noise, relation, wrapAngle } from './sim.ts';
 import { halfAt, sampleAt } from './track.ts';
 import { lostParts } from './damage.ts';
+import { pitApproach, pitOnRoad, pitPilot } from './pit.ts';
 
 /**
  * How this driver carries out an instruction. Every approach aims at the same lap time:
@@ -112,8 +113,7 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 export function createAi(profile: DriverProfile) {
   let lastRide: RideHeight | '' = '', planned: RideHeight = 'medium', planAt = -9, lastChange = -9, stuck = 0, backing = 0, diving = '', diveUntil = 0, guard = 0;
   const salt = [...profile.id].reduce((a, ch) => a + ch.charCodeAt(0), 0);
-  const drive = function drive(r: RaceState, c: CarState, a: Approach, dt: number): Commands {
-    if (c.pit) { stuck = 0; backing = 0; return { steer: 0, throttle: 0, ride: c.ride }; } // the pit lane drives the car
+  const drive = function drive(r: RaceState, c: CarState, a: Approach, dt: number, pre: { lat: number; vmax: number; w: number } | null): Commands {
     const t = r.track, plan = driverPlan(profile, a, c.edge), speed = Math.hypot(c.vx, c.vz), at = sampleAt(t, c.s);
     // the plan only needs re-weighing a few times a second
     if (r.time - planAt >= 0.1 || r.time < planAt) { planAt = r.time; planned = wantedRide(r, c, speed, profile, plan, r.time - lastChange); }
@@ -128,6 +128,7 @@ export function createAi(profile: DriverProfile) {
     // as a bend approaches they move onto the line for it
     const bendOffset = Math.max(-1, Math.min(1, bend * 55)) * Math.min(halfAt(t, c.s + look) - 3.5, t.core - 1.8) * plan.line * (0.45 + 0.55 * Math.min(1, h.yaw / 11)), toLine = clamp((Math.abs(bend) * 55 - 0.12) * 1.8, 0, 1);
     let offset = clamp(c.lat, -edge * 0.8, edge * 0.8) * (1 - toLine) + bendOffset * toLine;
+    if (pre) offset += (pre.lat - offset) * pre.w * (1 - toLine); // heading for the pits: get over to the pit side of the track, still watching for other cars below
 
     // other cars: stay out of their way, or go for them, depending on the approach and how this driver feels about them
     let target: CarState | null = null, targetGap = 99, targetSide = 0, rear: CarState | null = null, rearSide = 0, rearGap = 99, alongside = 0;
@@ -188,6 +189,7 @@ export function createAi(profile: DriverProfile) {
       const v2 = (c.eff.grip * Math.min(hw.grip, h.grip) * plan.corner * mood * Math.min(1.1, c.eff.turn) * Math.min(1, hw.under) * margin(hw) ** 2) / k;
       limit = Math.min(limit, Math.sqrt(v2 + 2 * c.eff.brake * hw.brake * plan.brake * respond * Math.max(0, d - speed * 0.15)));
     }
+    if (pre) limit = Math.min(limit, pre.vmax);
     let throttle = speed < limit - 0.5 ? 1 : speed > limit + 1.5 ? -1 : 0.35;
     if (followGap > 0 && target && targetGap < followGap) { // hold a gap: match the car ahead, never stopping dead
       const vT = Math.hypot(target.vx, target.vz), des = Math.max(3, Math.min(vT + (targetGap - followGap * 0.6) * 0.9, diveNow ? 99 : vT + Math.sqrt(2 * 0.55 * c.eff.brake * Math.max(0, targetGap - 1.5)))); // never closer than the car can stop in
@@ -206,6 +208,11 @@ export function createAi(profile: DriverProfile) {
     if (throttle > 0 && (load > h.limit * plan.caution || c.slide > 0.3)) throttle = Math.min(throttle, 0.15);
     return { steer, throttle, ride };
   };
-  // a rival always comes into the pits (when it can) as soon as it has lost a part
-  return (r: RaceState, c: CarState, a: Approach, dt: number): Commands => { const cmd = drive(r, c, a, dt); cmd.pit = lostParts(c.dmg) > 0; return cmd; };
+  // a rival always comes into the pits (when it can) as soon as it has lost a part: it gets over to the pit side, brakes to the limiter, drives the lane to its own box, and leaves by the exit road.
+  // It does not stop on the last lap (unless it is already in the lane).
+  return (r: RaceState, c: CarState, a: Approach, dt: number): Commands => {
+    const want = lostParts(c.dmg) > 0 && !r.flying && (c.lap < r.laps || pitOnRoad(r.track, c.s, c.lat)), pilot = pitPilot(r, c, true);
+    if (pilot) return { steer: pilot.steer, throttle: pilot.throttle, ride: c.pending, pit: want };
+    const cmd = drive(r, c, a, dt, pitApproach(r, c)); cmd.pit = want; return cmd;
+  };
 }

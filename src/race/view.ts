@@ -7,6 +7,7 @@ import { buildVenue, type BoardInfo } from './venue.ts';
 import { makeScatter, type Spot } from './scatter.ts';
 import { BRANDS, drawBrand, brandMaterial, type Brand } from '../art/brands.ts';
 import { type Track, elevAt, groundHeight, halfAt, sampleAt, project } from './track.ts';
+import { PIT, laneOuter, leftHalf, pitGeo, wallT, zoneD } from './pit.ts';
 
 const FONT = "'Chakra Petch', 'Arial Narrow', sans-serif";
 const repeat = (t: THREE.Texture) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
@@ -142,7 +143,9 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     c.strokeStyle = '#d9604c'; c.lineWidth = 9; for (let k = -256; k < 512; k += 96) { c.beginPath(); c.moveTo(k, 256); c.lineTo(k + 256, 0); c.stroke(); }
     c.fillStyle = INK; c.fillRect(0, 0, 4, 256); c.fillRect(252, 0, 4, 256);
   }));
-  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 1, 3, (s, i) => [side * (core(s) + i * (halfAt(t, s) - core(s))), elevAt(t, s) - 0.01], 14, tn('#ffffff', { map: runoffTex })));
+  // the barrier line on the left is the pit wall's line through the pit zone (race/pit.ts): `hw` is the half-width on a side, `outer` the far edge of the paved ground
+  const hw = (side: number, s: number) => (side < 0 ? leftHalf(t, s) : halfAt(t, s)), outer = (side: number, s: number) => (side < 0 ? laneOuter(t, s) : halfAt(t, s));
+  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 1, 3, (s, i) => [side * (core(s) + i * (hw(side, s) - core(s))), elevAt(t, s) - 0.01], 14, tn('#ffffff', { map: runoffTex })));
   // raised kerbs at the inside edge of the racing surface through corners (painted for now; they do not yet act on the car)
   const kerbTex = repeat(canvas(32, 64, (c) => { c.fillStyle = '#fff3d6'; c.fillRect(0, 0, 32, 64); c.fillStyle = '#e8412f'; c.fillRect(0, 0, 32, 32); c.fillStyle = INK; c.fillRect(0, 0, 32, 3); c.fillRect(0, 32, 32, 3); c.fillRect(0, 0, 3, 64); c.fillRect(29, 0, 3, 64); }));
   const kerbMat = tn('#ffffff', { map: kerbTex }); for (const k of [kerbMat]) { k.polygonOffset = true; k.polygonOffsetFactor = -2; k.polygonOffsetUnits = -4; }
@@ -170,7 +173,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     c.fillStyle = '#93a24c'; c.fillRect(32, 0, 32, 64); c.fillStyle = '#7f9444'; for (let i = 0; i < 6; i++) c.fillRect(34 + r() * 26, r() * 60, 3, 8);
     c.fillStyle = INK; c.fillRect(0, 0, 2, 64);
   }));
-  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 2, 4, (s, i) => { const h = halfAt(t, s), e = elevAt(t, s), drop = Math.max(10, (e - gy) * 3); return [side * (h + [0, 7, 7 + drop][i]), i === 2 ? gy : e - 0.02]; }, 20, tn('#ffffff', { map: vergeTex })));
+  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 2, 4, (s, i) => { const h = outer(side, s), e = elevAt(t, s), drop = Math.max(10, (e - gy) * 3); return [side * (h + [0, 7, 7 + drop][i]), i === 2 ? gy : e - 0.02]; }, 20, tn('#ffffff', { map: vergeTex })));
 
   const chevrons = repeat(canvas(256, 256, (c) => { c.fillStyle = '#2b2540'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#ffc23d'; for (let y = 0; y < 256; y += 85) { c.beginPath(); c.moveTo(0, y); c.lineTo(128, y + 55); c.lineTo(256, y); c.lineTo(256, y + 30); c.lineTo(128, y + 85); c.lineTo(0, y + 30); c.fill(); } }));
   chevrons.repeat.set(4, 1);
@@ -198,16 +201,42 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const wallTex = repeat(canvas(4096, 64, (c) => wallOrder.forEach((id, k) => drawBrand(c, BRANDS[id], k * 256, 0, 256, 64))));
   for (const side of [1, -1]) {
     const tex = wallTex.clone(); tex.needsUpdate = true;
-    const g = ribbon(t, 0, t.length, 1, 3, (s, i) => [side * halfAt(t, s), (side > 0 ? i : 1 - i) * 1.15 + elevAt(t, s)], 1, tn('#ffffff', { map: tex }));
+    const fh = (s: number) => (side < 0 && zoneD(t, s) >= 0 ? wallT(t, s) / PIT.wall : 1); // the left barrier stands only where the pit wall does: the entry and exit roads are open
+    const g = ribbon(t, 0, t.length, 1, 3, (s, i) => [side * hw(side, s), (side > 0 ? i : 1 - i) * 1.15 * fh(s) + elevAt(t, s)], 1, tn('#ffffff', { map: tex }));
     const uv = g.geometry.getAttribute('uv'); for (let k = 0; k < uv.count; k++) { const across = uv.getX(k), s = uv.getY(k); uv.setXY(k, (side > 0 ? s : -s) / 70, side > 0 ? across : 1 - across); }
     // the coping: a bright cap (teal on the right-hand wall, ember on the left) with an inked underside
-    scene.add(g, ribbon(t, 0, t.length, 1, 3, (s, i) => [side * halfAt(t, s), 1.15 + i * 0.12 + elevAt(t, s)], 1, lit(side > 0 ? PALETTE.teal : PALETTE.ember)));
+    scene.add(g, ribbon(t, 0, t.length, 1, 3, (s, i) => [side * hw(side, s), (1.15 + i * 0.12) * fh(s) + elevAt(t, s)], 1, lit(side > 0 ? PALETTE.teal : PALETTE.ember)));
+  }
+
+  // the pit road (race/pit.ts): entry road, lane and exit road as one carriageway beside the track, with the pit wall between them and the box markings along the lane
+  {
+    const g = pitGeo(t), s0 = g.sa, s1 = g.sa + g.span, rowS = s0 + PIT.run, rowE = rowS + PIT.boxes * PIT.boxW;
+    const laneTex = repeat(canvas(256, 256, (c) => {
+      c.fillStyle = '#626b84'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#59627a'; for (let y = 0; y < 256; y += 128) c.fillRect(10, y, 236, 64);
+      c.fillStyle = INK; c.fillRect(0, 0, 4, 256); c.fillRect(252, 0, 4, 256); c.fillStyle = '#fff3d6'; c.fillRect(4, 0, 8, 256); c.fillRect(244, 0, 8, 256);
+      c.fillStyle = '#ffc23d'; for (let y = 0; y < 256; y += 64) c.fillRect(150, y + 8, 7, 30); // the edge of the fast strip
+    }));
+    scene.add(ribbon(t, s0, s1, 4, 3, (s, i) => { const hl = leftHalf(t, s), T = wallT(t, s), o = laneOuter(t, s); return [-(hl + T + (i / 4) * (o - hl - T)), elevAt(t, s) - 0.005]; }, 20, tn('#ffffff', { map: laneTex })));
+    // the pit wall: thick, with a steel top and a plain lane-side face (the track-side face is the ordinary barrier above)
+    const wallM = tn('#d8d0c0'), steelM = lit('#2a2540'), h = 1.15, fh = (s: number) => wallT(t, s) / PIT.wall;
+    scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-(leftHalf(t, s) + wallT(t, s) * i), h * fh(s) + elevAt(t, s) + 0.01], 1, steelM));
+    scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-(leftHalf(t, s) + wallT(t, s)), (1 - i) * h * fh(s) + elevAt(t, s)], 1, wallM));
+    // the garages' side of the lane: a low wall along its outer edge
+    const outerWall = tn('#8d86a0'); scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-laneOuter(t, s), i * 1.1 + elevAt(t, s)], 1, outerWall), ribbon(t, s0, s1, 1, 3, (s, i) => [-laneOuter(t, s) - i * 0.5, 1.1 + elevAt(t, s) + 0.01], 1, steelM));
+    // the boxes: a painted rectangle for every car along the outer side of the lane
+    const boxTex = repeat(canvas(128, 256, (c) => { c.strokeStyle = '#fff3d6'; c.lineWidth = 9; c.strokeRect(6, 6, 116, 244); c.fillStyle = 'rgba(255,194,61,.5)'; c.fillRect(6, 120, 116, 14); }));
+    const boxMat = tn('#ffffff', { map: boxTex, transparent: true, depthWrite: false }); boxMat.polygonOffset = true; boxMat.polygonOffsetFactor = -3; boxMat.polygonOffsetUnits = -6;
+    scene.add(ribbon(t, rowS, rowE, 1, 3, (s, i) => [-(g.W + PIT.col - 3.4 + i * 6.8), elevAt(t, s) + 0.03], PIT.boxW, boxMat));
+    // the speed-limiter line across the entry and a 'PIT' board on the wall: painted for the player to see where the lane begins
+    const entryTex = repeat(canvas(64, 64, (c) => { c.fillStyle = '#ffc23d'; c.fillRect(0, 0, 64, 64); c.fillStyle = INK; c.fillRect(0, 0, 64, 6); c.fillRect(0, 58, 64, 6); for (let k = -64; k < 128; k += 32) { c.beginPath(); c.moveTo(k, 64); c.lineTo(k + 16, 64); c.lineTo(k + 48, 0); c.lineTo(k + 32, 0); c.fill(); } }));
+    const eMat = tn('#ffffff', { map: entryTex }); eMat.polygonOffset = true; eMat.polygonOffsetFactor = -3; eMat.polygonOffsetUnits = -6;
+    scene.add(ribbon(t, s0 + PIT.run - 6, s0 + PIT.run, 1, 1, (s, i) => [-(g.W + PIT.wall + i * PIT.lane), elevAt(t, s) + 0.03], 3, eMat));
   }
 
   // repeated trackside objects give the eye something to measure speed against
   const scatter = makeScatter(scene);
   const posts: { x: number; y: number; z: number }[] = [];
-  for (let s = 0; s < t.length; s += 18) for (const side of [1, -1]) { const a = sampleAt(t, s); posts.push({ x: a.x + a.tz * side * (halfAt(t, s) + 2), y: elevAt(t, s), z: a.z - a.tx * side * (halfAt(t, s) + 2) }); }
+  for (let s = 0; s < t.length; s += 18) for (const side of [1, -1]) { if (side < 0 && zoneD(t, s) >= 0) continue; const a = sampleAt(t, s); posts.push({ x: a.x + a.tz * side * (halfAt(t, s) + 2), y: elevAt(t, s), z: a.z - a.tx * side * (halfAt(t, s) + 2) }); }
   scatter(new THREE.BoxGeometry(0.22, 5, 0.22), tn(PALETTE.steelDark), posts.map((p) => ({ ...p, y: p.y + 2.5 })), true, true);
   scatter(new THREE.BoxGeometry(0.5, 0.6, 0.5), tn(PALETTE.sun, { emissive: new THREE.Color(PALETTE.sun), emissiveIntensity: 0.25 }), posts.map((p) => ({ ...p, y: p.y + 5.2 })), true);
 
@@ -216,7 +245,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const legs = (() => { const a = new THREE.BoxGeometry(0.22, 0.9, 0.22); a.translate(-3, -1.1, -0.14); const b = a.clone().translate(6, 0, 0); return outlineMerge([a, b]); })();
   sponsors.forEach((id, k) => {
     const list: { x: number; y: number; z: number; ry: number }[] = [];
-    for (let s = k * 35 + 12, n = 0; s < t.length; s += 9 * 35, n++) { const side = (n + k) % 2 ? 1 : -1, a = sampleAt(t, s), lat = side * (halfAt(t, s) + 4.6); list.push({ x: a.x + a.tz * lat, y: 1.55 + elevAt(t, s), z: a.z - a.tx * lat, ry: Math.atan2(-side * a.tz, side * a.tx) }); }
+    for (let s = k * 35 + 12, n = 0; s < t.length; s += 9 * 35, n++) { const side = (n + k) % 2 ? 1 : -1, a = sampleAt(t, s), lat = side * (halfAt(t, s) + 4.6); if (side < 0 && zoneD(t, s) >= 0) continue; list.push({ x: a.x + a.tz * lat, y: 1.55 + elevAt(t, s), z: a.z - a.tx * lat, ry: Math.atan2(-side * a.tz, side * a.tx) }); }
     scatter(new THREE.PlaneGeometry(8, 1.7), brandMaterial(BRANDS[id], 512, 108, THREE.DoubleSide), list);
     scatter(legs, tn(PALETTE.steelDark), list);
   });

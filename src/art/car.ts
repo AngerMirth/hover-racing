@@ -18,7 +18,18 @@ const radial = () => (glowTex ??= canvas(128, 128, (c) => { const g = c.createRa
 export interface Drive { ride: RideHeight; steer: number; throttle: number; parked?: boolean; altitude?: number; pitch?: number; /** strength of the glow effects, 0..1 (they fade out with distance, long after the body has been swapped for its stand-in) */ fx?: number }
 export interface CarModel { group: THREE.Group; /** low-detail stand-in for distant cars (a few thousand triangles) */ proxy: { group: THREE.Group; setOutline(on: boolean): void; dispose(): void }; update(t: number, dt: number, d: Drive): void; /** inked outline on/off (it is switched off for distant cars and on slow machines) */ setOutline(on: boolean): void; /** show or hide everything except the flames and ground glow, which stay visible further out than the body */ setBody(on: boolean): void; dispose(): void }
 
-export function buildCar(b: CarBuild, damaged = false): CarModel {
+/** How hurt each part is, 0..1 (race/damage.ts keeps these): the model shows it in steps, and a part at 0 is gone. */
+export interface DamageView { em: number[]; aero: Record<string, number>; ctl: number }
+/** 0 pristine, 1 scuffed, 2 scorched and bent a little, 3 bent and cracked, 4 hanging on, 5 gone */
+export const stageOf = (h: number) => (h >= 0.97 ? 0 : h > 0.75 ? 1 : h > 0.5 ? 2 : h > 0.25 ? 3 : h > 0 ? 4 : 5);
+
+/** how bent a control surface is: they bend but are never lost, so the steps stop at 4 */
+export const ctlStage = (c: number) => (c >= 0.97 ? 0 : c > 0.85 ? 1 : c > 0.7 ? 2 : c > 0.55 ? 3 : 4);
+/** a short string that changes exactly when the model would look different */
+export const damageSig = (d: DamageView) => d.em.map(stageOf).join('') + '/' + Object.keys(d.aero).sort().map((k) => stageOf(d.aero[k])).join('') + '/' + ctlStage(d.ctl);
+
+export function buildCar(b: CarBuild, damage: boolean | DamageView = false): CarModel {
+  const damaged = damage === true, dv = typeof damage === 'object' ? damage : null;
   const L = LIVERIES[b.livery], feeder = b.finish === 'feeder', r = rng(b.number * 13 + 1), H = HULLS[b.chassis], P = PANELS[b.mount];
   const group = new THREE.Group(), body = new THREE.Group(), ground = new THREE.Group();
   group.add(body, ground);
@@ -33,13 +44,24 @@ export function buildCar(b: CarBuild, damaged = false): CarModel {
     hose: toon({ color: '#2d2f38', spec: 0.15 }),
     teu: toon({ color: feeder ? '#cfc9b4' : '#e9eef3', spec: 0.3 }),
     teuMark: toon({ color: '#12c2b4', emissive: '#0c8f85', spec: 0.2 }),
+    dead: toon({ color: '#15161b', spec: 0.1 }),
+    scorch: toon({ color: '#3a2c2a', spec: 0.1, size: 0.95, side: THREE.DoubleSide }), scuff: toon({ color: '#7a6358', spec: 0.15, size: 0.95, side: THREE.DoubleSide }),
     glass: toon({ color: '#16385a', transparent: true, opacity: 0.66, spec: 1, size: 0.9, rim: 0.5 }),
     glow: new THREE.MeshBasicMaterial({ color: '#7ff4ff', toneMapped: false }),
     hot: new THREE.MeshBasicMaterial({ color: '#ffb066', toneMapped: false }),
     halo: new THREE.MeshBasicMaterial({ map: radial(), color: '#35d7ff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.5 }),
     flame: new THREE.MeshBasicMaterial({ color: '#58a8ff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.55 }),
   };
-  const add = (...o: THREE.Object3D[]) => (body.add(...o), o[0]);
+  let sink: THREE.Object3D = body;
+  const add = (...o: THREE.Object3D[]) => (sink.add(...o), o[0]);
+  const hA = (k: string) => dv?.aero[k] ?? 1, sc = (m: THREE.Material, S: number) => (S >= 2 ? M.scorch : m), acc = (S: number) => (S >= 3 ? M.scorch : S >= 1 ? M.scuff : M.accent);
+  /** a part that can be hurt: built around its pivot so damage can bend it, scorch it, shorten it or take it off. `tilt` is the bend at the worst stage, `shrink` how much shorter it gets. */
+  function piece(h: number, pivot: [number, number, number], make: (S: number) => void, tilt: [number, number, number] = [0, 0, 0], shrink = 0) {
+    const S = dv ? stageOf(h) : 0; if (S === 5) return;
+    const holder = new THREE.Group(), inner = new THREE.Group(); holder.position.set(...pivot); inner.position.set(-pivot[0], -pivot[1], -pivot[2]); holder.add(inner);
+    const prev = sink; sink = inner; make(S); sink = prev;
+    const k = S / 4; holder.rotation.set(tilt[0] * k, tilt[1] * k, tilt[2] * k); holder.scale.x = 1 - shrink * Math.max(0, S - 1) / 3; body.add(holder);
+  }
   const box = (w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0, z = 0) => mesh(new THREE.BoxGeometry(w, h, d), m, x, y, z);
   const flames: THREE.Mesh[] = [], controls: THREE.Group[] = [], halos: THREE.Mesh[] = [];
 
@@ -164,38 +186,50 @@ export function buildCar(b: CarBuild, damaged = false): CarModel {
   // ---- emitters: one matching model, symmetrical layout
   const reach = b.mount === 'spaced' ? 1.32 : b.chassis === 'maul' ? 1.15 : 1.08;
   emitterLayout(b.emitters).forEach(([sx, z], i) => {
-    const x = sx * reach, y = -0.25, centre = sx === 0, broken = damaged && i === 0;
+    const x = sx * reach, y = -0.25, centre = sx === 0, S = dv ? stageOf(dv.em[i] ?? 1) : 0, broken = (damaged && i === 0) || S === 5;
     if (!centre) {
       add(plate([[sx * 0.28, z - 0.2], [x, z - 0.09], [x, z + 0.09], [sx * 0.28, z + 0.2]], 0.07, 'flat', feeder ? M.metal : M.second)).position.y = -0.13;
       if (feeder) add(tube([[sx * 0.45, 0.02, z + 0.2], [x * 0.8, 0.04, z + 0.1], [x, -0.17, z]], 0.018, M.hose));
     }
     if (broken) { for (let k = 0; k < 4; k++) add(tube([[x, -0.14, z], [x + (r() - 0.5) * 0.3, -0.25, z + (r() - 0.5) * 0.3], [x + (r() - 0.5) * 0.4, -0.34 - r() * 0.1, z + (r() - 0.5) * 0.4]], 0.012, k % 2 ? M.copper : M.hose)); add(mesh(new THREE.SphereGeometry(0.035, 8, 6), M.hot, x, -0.2, z)); return; }
-    add(mesh(new THREE.CylinderGeometry(0.2, 0.27, 0.15, 24), M.dark, x, y, z));
-    add(mesh(new THREE.CylinderGeometry(0.13, 0.18, 0.09, 24), feeder ? M.metal : M.chrome, x, y + 0.1, z));
-    const ring = mesh(new THREE.TorusGeometry(0.265, 0.024, 6, 24), feeder ? M.metal : M.accent, x, y - 0.05, z); ring.rotation.x = Math.PI / 2; add(ring);
-    const lit = mesh(new THREE.TorusGeometry(0.17, 0.026, 6, 24), M.glow, x, y - 0.085, z); lit.rotation.x = Math.PI / 2; add(lit);
-    for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2; add(box(0.035, 0.12, 0.035, M.chrome, x + Math.cos(a) * 0.235, y + 0.01, z + Math.sin(a) * 0.235)); }
-    const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), M.halo); halo.rotation.x = -Math.PI / 2; halo.position.set(x, 0.015 + i * 0.0005, z); ground.add(halo); halos.push(halo);
+    // a hurt emitter is built around its own pivot so it can sag: the housing scuffs, scorches, tilts, loses its light and starts to trail its hoses
+    const unit = new THREE.Group(); unit.position.set(x, y, z); const sag = Math.max(0, S - 2), side = sx || 1;
+    unit.rotation.set(0.1 * sag * (z > 0 ? 1 : -1), 0, side * 0.13 * sag); body.add(unit);
+    const prev = sink; sink = unit;
+    const housing = S >= 2 ? M.scorch : M.dark, ringM = feeder ? M.metal : S >= 3 ? M.scorch : S >= 1 ? M.scuff : M.accent, lamp = S >= 4 ? M.dead : S >= 2 ? M.hot : M.glow;
+    add(mesh(new THREE.CylinderGeometry(0.2, 0.27, 0.15, 24), housing, 0, 0, 0));
+    add(mesh(new THREE.CylinderGeometry(0.13, 0.18, 0.09, 24), S >= 3 ? M.scuff : feeder ? M.metal : M.chrome, 0, 0.1, 0));
+    const ring = mesh(new THREE.TorusGeometry(0.265, 0.024, 6, 24), ringM, 0, -0.05, 0); ring.rotation.x = Math.PI / 2; add(ring);
+    const lit = mesh(new THREE.TorusGeometry(0.17, 0.026, 6, S >= 3 ? 14 : 24, S >= 3 ? Math.PI * 1.3 : Math.PI * 2), lamp, 0, -0.085, 0); lit.rotation.x = Math.PI / 2; add(lit);
+    for (let k = 0; k < 6; k++) { if (S >= 3 && k % 2) continue; const a = (k / 6) * Math.PI * 2; add(box(0.035, 0.12, 0.035, S >= 2 ? M.scuff : M.chrome, Math.cos(a) * 0.235, 0.01, Math.sin(a) * 0.235)); }
+    if (S >= 3) for (let k = 0; k < S - 2; k++) add(tube([[0.05 * k, -0.1, 0.05], [0.12 + 0.05 * k, -0.2, 0.1 - 0.06 * k], [0.18 + 0.08 * k, -0.3 - 0.03 * k, 0.1 - 0.12 * k]], 0.011, k % 2 ? M.copper : M.hose));
+    if (S === 4) add(mesh(new THREE.SphereGeometry(0.03, 8, 6), M.hot, 0.1, -0.12, 0.08));
+    sink = prev;
+    if (S <= 2) { const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), M.halo); halo.rotation.x = -Math.PI / 2; halo.position.set(x, 0.015 + i * 0.0005, z); ground.add(halo); halos.push(halo); }
   });
 
   // ---- control system: two matched units that actually deflect
   const ctrlX = b.mount === 'spaced' ? 2.08 : b.mount === 'stacked' ? H.halfW + 0.6 : wide * 2 + 0.55;
   const control = (id: ControlId, s: number) => {
     const root = new THREE.Group(); root.position.set(s * ctrlX, 0.2, -1.8); body.add(root); controls.push(root);
+    // the control surfaces can only be bent, never lost: scorched and scuffed, then leaning over and shorter
+    const CS = dv ? ctlStage(dv.ctl) : 0;
+    const mb = CS >= 2 ? M.scorch : M.base, ma = CS >= 3 ? M.scorch : CS >= 1 ? M.scuff : M.accent, m2 = CS >= 3 ? M.scorch : M.second;
+    root.rotation.z = s * 0.11 * CS; root.rotation.x = -0.07 * CS; root.scale.set(1, 1 - 0.07 * CS, 1 - 0.05 * CS);
     const from = b.mount === 'spaced' ? 1.55 : ctrlX - 0.5;
     add(plate([[s * (from - 0.25), -2.12], [s * ctrlX, -1.98], [s * ctrlX, -1.62], [s * (from - 0.25), -1.2]], 0.12, 'flat', feeder ? M.metal : M.second)).position.y = 0.19;
     if (id === 'blade') {
-      root.add(plate([[0.55, -0.22], [-0.18, 0.92], [-0.62, 0.95], [-0.5, 0.2], [-0.6, -0.3], [0.1, -0.34]], 0.07, 'side', M.base));
-      root.add(plate([[-0.2, 0.9], [-0.64, 0.93], [-0.6, 0.75], [-0.12, 0.74]], 0.085, 'side', M.accent));
-      root.add(plate([[0, 0.28], [s * 0.38, -0.12], [s * 0.38, -0.34], [0, -0.28]], 0.045, 'flat', M.second));
+      root.add(plate([[0.55, -0.22], [-0.18, 0.92], [-0.62, 0.95], [-0.5, 0.2], [-0.6, -0.3], [0.1, -0.34]], 0.07, 'side', mb));
+      root.add(plate([[-0.2, 0.9], [-0.64, 0.93], [-0.6, 0.75], [-0.12, 0.74]], 0.085, 'side', ma));
+      root.add(plate([[0, 0.28], [s * 0.38, -0.12], [s * 0.38, -0.34], [0, -0.28]], 0.045, 'flat', m2));
     } else if (id === 'delta') {
-      root.add(plate([[0, 0.75], [s * 0.7, -0.22], [s * 0.72, -0.5], [0, -0.42]], 0.07, 'flat', M.base));
-      root.add(plate([[0, 0.5], [s * 0.45, -0.12], [s * 0.36, -0.2], [0, 0.2]], 0.085, 'flat', M.accent));
-      const tip = plate([[-0.02, -0.12], [-0.38, 0.52], [-0.62, 0.52], [-0.52, -0.14]], 0.055, 'side', M.second); tip.position.x = s * 0.71; root.add(tip);
-      root.add(plate([[-0.1, 0], [-0.3, -0.38], [-0.48, -0.36], [-0.46, 0]], 0.05, 'side', M.second));
+      root.add(plate([[0, 0.75], [s * 0.7, -0.22], [s * 0.72, -0.5], [0, -0.42]], 0.07, 'flat', mb));
+      root.add(plate([[0, 0.5], [s * 0.45, -0.12], [s * 0.36, -0.2], [0, 0.2]], 0.085, 'flat', ma));
+      const tip = plate([[-0.02, -0.12], [-0.38, 0.52], [-0.62, 0.52], [-0.52, -0.14]], 0.055, 'side', m2); tip.position.x = s * 0.71; root.add(tip);
+      root.add(plate([[-0.1, 0], [-0.3, -0.38], [-0.48, -0.36], [-0.46, 0]], 0.05, 'side', m2));
     } else {
-      for (const [y, m] of [[0.42, M.base], [-0.16, M.accent]] as const) { const w = box(0.62, 0.05, 0.5, m, s * 0.18, y, -0.1); w.rotation.z = s * 0.05; root.add(w); }
-      for (const dx of [0, 0.48]) root.add(plate([[0.14, -0.24], [0.1, 0.5], [-0.34, 0.5], [-0.38, -0.24]], 0.045, 'side', M.second).translateX(s * dx));
+      for (const [y, m] of [[0.42, mb], [-0.16, ma]] as const) { const w = box(0.62, 0.05, 0.5, m, s * 0.18, y, -0.1); w.rotation.z = s * 0.05; root.add(w); }
+      for (const dx of [0, 0.48]) root.add(plate([[0.14, -0.24], [0.1, 0.5], [-0.34, 0.5], [-0.38, -0.24]], 0.045, 'side', m2).translateX(s * dx));
       root.add(tube([[0, 0.42, 0.1], [s * 0.48, -0.16, -0.3]], 0.016, M.chrome), tube([[s * 0.48, 0.42, 0.1], [0, -0.16, -0.3]], 0.016, M.chrome));
     }
   };
@@ -203,26 +237,29 @@ export function buildCar(b: CarBuild, damaged = false): CarModel {
 
   // ---- chassis aero, each piece optional
   const A = b.aero, nose = H.nose;
-  if (A.frontWing) {
+  if (A.frontWing) piece(hA('frontWing'), [0, -0.13, nose - 0.45], (S) => {
     const z = nose - 0.45, y = -0.13;
-    add(plate([[-1.25, z - 0.2], [-0.5, z + 0.1], [0, z + 0.22], [0.5, z + 0.1], [1.25, z - 0.2], [1.25, z - 0.5], [0.4, z - 0.24], [-0.4, z - 0.24], [-1.25, z - 0.5]], 0.055, 'flat', M.second)).position.y = y;
-    add(plate([[-1.2, z - 0.46], [-0.4, z - 0.24], [-0.4, z - 0.38], [-1.2, z - 0.66]], 0.035, 'flat', M.accent)).position.y = y + 0.1;
-    add(plate([[1.2, z - 0.46], [0.4, z - 0.24], [0.4, z - 0.38], [1.2, z - 0.66]], 0.035, 'flat', M.accent)).position.y = y + 0.1;
-    for (const s of [-1, 1]) add(sidePanel([[z - 0.72, y - 0.08], [z - 0.62, y + 0.24], [z - 0.28, y + 0.2], [z - 0.05, y - 0.08]], s * 1.27, s + 5));
-  }
-  if (A.canards) for (const s of [-1, 1]) for (const [dz, y] of [[0, 0.16], [0.34, 0.05]]) { const c = plate([[s * 0.12, nose - 0.95 + dz], [s * 0.72, nose - 1.35 + dz], [s * 0.72, nose - 1.47 + dz], [s * 0.12, nose - 1.28 + dz]], 0.03, 'flat', M.accent); c.position.y = y; c.rotation.z = s * 0.1; add(c); }
-  if (A.fenders) for (const s of [-1, 1]) { const z = emitterLayout(b.emitters)[0][1]; add(mesh(loft([[z - 0.55, 0.16, 0.12, -0.12, 2.4], [z - 0.15, 0.33, 0.23, -0.15, 2.4], [z + 0.25, 0.31, 0.17, -0.13, 2.4], [z + 0.6, 0.06, 0.02, -0.08, 2]], { arc: [0.22, 0.78], cap: false, segs: 28, around: 28 }), M.base, s * reach, -0.03, 0)); add(tube([[s * reach, 0.07, z - 0.52], [s * reach, 0.215, z - 0.1], [s * reach, 0.16, z + 0.25], [s * reach, 0.015, z + 0.58]], 0.018, M.accent)); }
+    add(plate([[-1.25, z - 0.2], [-0.5, z + 0.1], [0, z + 0.22], [0.5, z + 0.1], [1.25, z - 0.2], [1.25, z - 0.5], [0.4, z - 0.24], [-0.4, z - 0.24], [-1.25, z - 0.5]], 0.055, 'flat', sc(M.second, S))).position.y = y;
+    add(plate([[-1.2, z - 0.46], [-0.4, z - 0.24], [-0.4, z - 0.38], [-1.2, z - 0.66]], 0.035, 'flat', acc(S))).position.y = y + 0.1;
+    add(plate([[1.2, z - 0.46], [0.4, z - 0.24], [0.4, z - 0.38], [1.2, z - 0.66]], 0.035, 'flat', acc(S))).position.y = y + 0.1;
+    if (S < 3) for (const s of [-1, 1]) add(sidePanel([[z - 0.72, y - 0.08], [z - 0.62, y + 0.24], [z - 0.28, y + 0.2], [z - 0.05, y - 0.08]], s * 1.27, s + 5)); // the end plates go first
+    else if (S === 3) add(sidePanel([[z - 0.72, y - 0.08], [z - 0.62, y + 0.24], [z - 0.28, y + 0.2], [z - 0.05, y - 0.08]], 1.27, 6));
+  }, [0.3, 0.12, 0.22], 0.25);
+  if (A.canards) for (const s of [-1, 1]) piece(hA('canards'), [s * 0.4, 0.1, nose - 1.1], (S) => { for (const [dz, y] of [[0, 0.16], [0.34, 0.05]]) { if (S >= 4 && dz) continue; const c = plate([[s * 0.12, nose - 0.95 + dz], [s * 0.72, nose - 1.35 + dz], [s * 0.72, nose - 1.47 + dz], [s * 0.12, nose - 1.28 + dz]], 0.03, 'flat', acc(S)); c.position.y = y; c.rotation.z = s * 0.1; add(c); } }, [0.15, 0, 0.5], 0.3);
+  if (A.fenders) for (const s of [-1, 1]) { const z = emitterLayout(b.emitters)[0][1]; piece(hA('fenders'), [s * reach, 0.1, z], (S) => { add(mesh(loft([[z - 0.55, 0.16, 0.12, -0.12, 2.4], [z - 0.15, 0.33, 0.23, -0.15, 2.4], [z + 0.25, 0.31, 0.17, -0.13, 2.4], [z + 0.6, 0.06, 0.02, -0.08, 2]], { arc: [0.22, 0.78], cap: false, segs: 28, around: 28 }), sc(M.base, S), s * reach, -0.03, 0)); add(tube([[s * reach, 0.07, z - 0.52], [s * reach, 0.215, z - 0.1], [s * reach, 0.16, z + 0.25], [s * reach, 0.015, z + 0.58]], 0.018, acc(S))); }, [0, 0, s * 0.5]); }
   if (A.rearWing) {
     const y = b.mount === 'stacked' ? 1.6 : 1.12, z = -2.55, span = b.mount === 'spaced' ? 1.35 : 1.15;
-    add(plate([[-span, z - 0.22], [-span, z + 0.2], [0, z + 0.34], [span, z + 0.2], [span, z - 0.22], [0, z - 0.1]], 0.065, 'flat', M.base)).position.y = y;
-    add(plate([[-span, z - 0.42], [-span, z - 0.24], [0, z - 0.14], [span, z - 0.24], [span, z - 0.42], [0, z - 0.34]], 0.04, 'flat', M.accent)).position.y = y + 0.13;
-    for (const s of [-1, 1]) {
-      add(sidePanel([[z - 0.52, y - 0.22], [z - 0.46, y + 0.26], [z + 0.14, y + 0.2], [z + 0.34, y - 0.04], [z - 0.05, y - 0.22]], s * (span + 0.03), s + 7));
-      add(plate([[-2.15, 0.2], [z - 0.14, y - 0.02], [z + 0.14, y - 0.02], [-1.8, 0.2]], 0.11, 'side', M.second)).position.x = s * (b.mount === 'spaced' ? 0.16 : 0.2);
-    }
+    piece(hA('rearWing'), [0, y, z], (S) => {
+      add(plate([[-span, z - 0.22], [-span, z + 0.2], [0, z + 0.34], [span, z + 0.2], [span, z - 0.22], [0, z - 0.1]], 0.065, 'flat', sc(M.base, S))).position.y = y;
+      add(plate([[-span, z - 0.42], [-span, z - 0.24], [0, z - 0.14], [span, z - 0.24], [span, z - 0.42], [0, z - 0.34]], 0.04, 'flat', acc(S))).position.y = y + 0.13;
+      for (const s of [-1, 1]) {
+        if (S < 3 || (S === 3 && s > 0)) add(sidePanel([[z - 0.52, y - 0.22], [z - 0.46, y + 0.26], [z + 0.14, y + 0.2], [z + 0.34, y - 0.04], [z - 0.05, y - 0.22]], s * (span + 0.03), s + 7));
+        add(plate([[-2.15, 0.2], [z - 0.14, y - 0.02], [z + 0.14, y - 0.02], [-1.8, 0.2]], 0.11, 'side', sc(M.second, S))).position.x = s * (b.mount === 'spaced' ? 0.16 : 0.2);
+      }
+    }, [0.1, 0.1, 0.32], 0.3);
   }
-  if (A.winglets) for (const s of [-1, 1]) { const w = plate([[-2.0, 0], [-2.38, 0.42], [-2.55, 0.42], [-2.42, 0]], 0.035, 'side', M.accent); w.position.set(s * (b.mount === 'spaced' ? 1.5 : 0.4), b.mount === 'spaced' ? 0.4 : -0.02, 0); w.rotation.z = -s * 0.45; add(w); }
-  if (A.diffuser) { add(box(0.95, 0.03, 0.55, M.dark, 0, -0.13, -2.15)).rotation.x = 0.2; for (let i = -3; i <= 3; i++) add(plate([[-2.5, -0.18], [-2.45, 0.0], [-1.9, -0.12], [-1.9, -0.19]], 0.025, 'side', i % 3 ? M.dark : M.accent)).position.x = i * 0.15; }
+  if (A.winglets) for (const s of [-1, 1]) piece(hA('winglets'), [s * (b.mount === 'spaced' ? 1.5 : 0.4), b.mount === 'spaced' ? 0.4 : -0.02, -2.0], (S) => { const w = plate([[-2.0, 0], [-2.38, 0.42], [-2.55, 0.42], [-2.42, 0]], 0.035, 'side', acc(S)); w.position.set(s * (b.mount === 'spaced' ? 1.5 : 0.4), b.mount === 'spaced' ? 0.4 : -0.02, 0); w.rotation.z = -s * 0.45; add(w); }, [0.2, 0, s * 0.6]);
+  if (A.diffuser) piece(hA('diffuser'), [0, -0.13, -2.15], (S) => { add(box(0.95, 0.03, 0.55, sc(M.dark, S), 0, -0.13, -2.15)).rotation.x = 0.2; for (let i = -3; i <= 3; i++) { if (S >= 3 && i % 2) continue; add(plate([[-2.5, -0.18], [-2.45, 0.0], [-1.9, -0.12], [-1.9, -0.19]], 0.025, 'side', i % 3 ? M.dark : acc(S))).position.x = i * 0.15; } }, [-0.3, 0, 0.12]);
 
   // ---- bake: static parts merge into one mesh per material; the deflecting controls and the flames stay live
   const proxy = lowDetail(body);

@@ -178,6 +178,9 @@ body { background:#0c0f14; }
 #tower { margin-top:10px; padding:3px 0; background:rgba(17,21,28,.9); border:1px solid var(--k-line2); border-left:4px solid var(--k-accent); box-shadow:0 0 0 2px var(--ink); font:600 12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; color:var(--k-text); }
 #tower div { padding:0 10px; } #tower .me { background:rgba(226,163,54,.2); color:#ffc23d; }
 #speed { font:italic 700 62px/1 var(--display); color:#fff3d6; -webkit-text-stroke:9px var(--ink); } .br { font:700 13px var(--display); letter-spacing:.12em; color:#fff3d6; } .br > div:first-child { paint-order:stroke fill; -webkit-text-stroke:5px var(--ink); }
+#doll { display:flex; flex-direction:column; align-items:flex-end; margin-bottom:6px; } #doll svg { width:92px; height:123px; overflow:visible; filter:drop-shadow(0 2px 3px rgba(0,0,0,.55)); } #doll .dl-hull { fill:rgba(236,228,206,.9); stroke:var(--ink); stroke-width:2; stroke-linejoin:round; } #doll .dl-fold { fill:none; stroke:rgba(40,36,28,.25); stroke-width:.8; } #doll .dl-cockpit { fill:rgba(40,52,66,.75); }
+#doll .dl-part rect, #doll .dl-part circle, #doll .dl-part path { stroke:var(--ink); stroke-width:1.6; stroke-linejoin:round; pointer-events:auto; } #doll .dl-part .gone { stroke:#c9c1ae; stroke-dasharray:3 2; stroke-width:1.3; }
+#doll .dl-cap { font:700 10.5px var(--display); letter-spacing:.14em; text-transform:uppercase; color:#cfe0c4; margin-top:3px; paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); }
 .br small { display:block; font:700 10.5px var(--display); letter-spacing:.16em; text-transform:uppercase; color:#fff3d6; paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); }
 #ridebar { margin-top:4px; paint-order:stroke fill; -webkit-text-stroke:5px var(--ink); } #ridebar span { padding:2px 9px; border:1px solid var(--k-line2); border-radius:2px; margin-left:4px; background:rgba(17,21,28,.92); box-shadow:0 0 0 2px var(--ink); color:var(--k-dim); -webkit-text-stroke:0; letter-spacing:.1em; text-transform:uppercase; font-size:12px; }
 #ridebar span.on { background:var(--k-accent); color:#16110a; border-color:var(--k-accent); }
@@ -329,7 +332,7 @@ body { background:#0c0f14; }
     <div class="seg"><button id="mute">Sound on</button><button id="racepause">Pause (P)</button></div>
   </div>
   <div class="hud bl"><canvas id="minimap" width="180" height="180" aria-label="Track map"></canvas></div>
-  <div class="hud br"><div><b id="speed">0</b> km/h</div><div id="ridebar">Ride <span data-r="low">Low</span><span data-r="medium">Mid</span><span data-r="high">High</span></div><div class="meter" title="Landing cushion left"><i id="cushion"></i></div><small>landing cushion</small><div class="meter" title="Rear grip being used"><i id="slide"></i></div><small>rear grip</small></div>
+  <div class="hud br"><div id="doll" title="Car condition"></div><div><b id="speed">0</b> km/h</div><div id="ridebar">Ride <span data-r="low">Low</span><span data-r="medium">Mid</span><span data-r="high">High</span></div><div class="meter" title="Landing cushion left"><i id="cushion"></i></div><small>landing cushion</small><div class="meter" title="Rear grip being used"><i id="slide"></i></div><small>rear grip</small></div>
   <div id="vignette"></div>
   <div id="lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
   <div id="banner" aria-live="polite"></div>
