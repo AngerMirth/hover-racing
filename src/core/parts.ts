@@ -127,7 +127,7 @@ export function money(n: number): string {
 /** The team's money and stock. Owned counts are by part id; spares are whatever is owned beyond what the car uses. */
 export type LedgerKind = 'parts' | 'running' | 'test' | 'repair';
 export interface LedgerLine { day: number; text: string; amount: number; kind?: LedgerKind }
-export interface Assets { cash: number; owned: Record<string, number>; ledger: LedgerLine[]; charged: string[] }
+export interface Assets { cash: number; owned: Record<string, number>; ledger: LedgerLine[]; charged: string[]; /** repair costs incurred in each race ("year:roundId"), billed as one line per race at the quarterly tick */ repairs?: Record<string, number> }
 /** placeholder opening balance: there is no income yet (sponsors and prize money come with the finance system), so money only goes down until then */
 export const START_CASH = 2 * M;
 export const TEST_CASH = 100 * M;

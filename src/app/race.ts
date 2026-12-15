@@ -14,6 +14,8 @@ import { createSpeedBlur } from '../art/speedblur.ts';
 import { createAnimeFx } from '../art/anime.ts';
 import { SUN, SHADOW_DIST, SHADOW_HALF, SHADOW_MAP, buildTrackScene } from '../race/view.ts';
 import { createAudio } from './audio.ts';
+import { describe, repairPlan } from '../race/damage.ts';
+import { money } from '../core/parts.ts';
 
 const FIELD = 20, GRID_SLOT = 11;
 /** Detail tiers: every car is inked at every distance (the distant stand-ins have their own hull). `quality` steps down on slow machines (frame rate under ~30 for 1.5 s):
@@ -31,7 +33,7 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
-export interface RaceOptions { layout?: Layout; edge?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[] }): string }; /** a qualifying lap: the field is the player's car alone, one flying lap from a rolling start; `onLap` gets the time (seconds) and returns a line for the results panel */ qualifying?: { onLap(time: number): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
+export interface RaceOptions { layout?: Layout; edge?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number } }): string }; /** a qualifying lap: the field is the player's car alone, one flying lap from a rolling start; `onLap` gets the time (seconds) and returns a line for the results panel */ qualifying?: { onLap(time: number): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
 
 /** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
 const CAMS = {
@@ -57,7 +59,7 @@ export function startRace(o: RaceOptions) {
   });
   const buildMs = Math.round(performance.now() - built0);
   const camera = new THREE.PerspectiveCamera(48, 1, 0.5, 1500), lance = o.build.engines.filter((e) => e === 'lance').length / 2, audio = createAudio(lance);
-  let ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z), shake = 0, banner = '', bannerFor = 0, count = -1, startTotal = race.countdown, done = false, t = 0;
+  let pitReq = false, ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z), shake = 0, banner = '', bannerFor = 0, count = -1, startTotal = race.countdown, done = false, t = 0;
   const wasAir = new Map<string, boolean>();
   let warm = 0, mode: CamMode = o.ai ? 'follow' : 'race', zoom = 1, showFps = false, fpsAcc = 0, fpsN = 0, towerClock = 0, boardClock = 0, boardInfo: { lap: string; rows: string[] } | undefined, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
   let prev = race.cars.map(pose);
@@ -119,7 +121,7 @@ export function startRace(o: RaceOptions) {
   }
   const aiCmd = (i: number, mine: boolean): Commands => { const c = race.cars[i]; return c.finished ? cooldown(c) : pilots[i](race, c, mine ? approach : approaches[i], STEP); };
   function tick() {
-    const player: Commands = { ...o.read(), ride };
+    const player: Commands = { ...o.read(), ride, pit: pitReq };
     const cmds = race.cars.map((c, i): Commands => {
       if (i !== pi) return aiCmd(i, false);
       if (ai) c.tainted = true; // a lap the AI drove (or helped drive) says nothing about the player's own pace
@@ -143,6 +145,8 @@ export function startRace(o: RaceOptions) {
         if (mine || near) audio?.impact(e.kind === 'contact' ? 'car' : 'wall', power, mine ? 1 : 0.3 * (1 - Math.hypot(mx - car.x, mz - car.z) / 45));
       }
       if (e.kind === 'bottomed' && mine) { view.burst(car.x, car.ground + 0.1, car.z, car.vx * 0.5, car.vz * 0.5, 36); shake = Math.min(0.5, power * 0.035); animeHit(car.x, car.ground + 0.5, car.z, Math.min(1, power / 12)); audio?.impact('land', power); say('BOTTOMED OUT'); }
+      if (e.kind === 'damage' && mine) { say(`DAMAGE  ·  ${(e.detail ?? '').toUpperCase()}`, 2.6); shake = Math.max(shake, 0.3); }
+      if (e.kind === 'pit' && mine) { const w = (e.detail ?? '').split(':'); if (w[0] === 'in') { pitReq = false; say(Number(w[1]) ? `PIT LANE  ·  ${w[1]} PART${w[1] === '1' ? '' : 'S'} TO FIT` : 'PIT LANE  ·  DRIVE THROUGH', 2.2); } else if (w[0] === 'fixed') say('REPAIRS DONE', 1.2); else if (w[0] === 'out') say('BACK ON TRACK', 1.4); }
       if (e.kind === 'spin' && mine) { say('CONTROL LOST  ·  CATCHING IT'); audio?.spin(); shake = Math.max(shake, 0.15); }
       if (e.kind === 'ride' && mine) { const rank = { low: 0, medium: 1, high: 2 } as const, now = rank[e.detail as keyof typeof rank]; audio?.servo(now > heardRide); heardRide = now; }
       if (e.kind === 'dive' && e.cars[1] === car.id) say(`${(names.get(e.cars[0]) ?? '').split(' ').pop()?.toUpperCase()} DIVES`, 1.2);
@@ -185,12 +189,14 @@ export function startRace(o: RaceOptions) {
     if (everyoneHome()) { phase = 'over'; $('finishbox').hidden = true; report(); } else if (phase === 'waiting' && race.time > finishedAt + 120) closeOut();
   }
   $('finish-continue').addEventListener('click', onContinue); $('finish-leave').addEventListener('click', closeOut);
+  /** everything the player's car cost to repair: the pit stops, plus what is still broken when the flag falls (mended in the workshop) */
+  const repairCost = () => car.repairCost + repairPlan(car.build, car.dmg).cost;
   function report() {
-    let note = ''; if (o.season) { note = o.season.onRace({ order: [...race.finishOrder], dnf: race.cars.filter((c) => !c.finished).map((c) => c.id) }); }
+    let note = ''; if (o.season) { note = o.season.onRace({ order: [...race.finishOrder], dnf: race.cars.filter((c) => !c.finished).map((c) => c.id), repairs: { cost: repairCost(), pits: car.pits } }); }
     const order = standings(), pos = order.indexOf(car) + 1, best = Math.min(...car.lapTimes), list = $('laps'); list.textContent = '';
     order.slice(0, 10).concat(pos > 10 ? [car] : []).forEach((c) => { const li = document.createElement('li'), p = order.indexOf(c) + 1; li.textContent = `${p}. ${c === car ? 'You' : names.get(c.id)}${c === car ? '' : c.finished ? '' : ' (still racing)'}`; if (c === car) li.style.color = 'var(--accent)'; list.append(li); });
     const own = car.lapTimes.map((x, i) => `L${i + 1} ${clock(x)}${x === best ? '*' : ''}`).join('  ');
-    $('total').textContent = `You finished ${ordinal(pos)} of ${N}. Total ${clock(race.time)}, best lap ${clock(best)}. ${own}. Contacts: ${race.events.filter((e) => e.kind === 'contact' && e.cars.includes(car.id)).length}. Barrier hits: ${race.events.filter((e) => e.kind === 'wall' && e.cars[0] === car.id).length}.${note ? ' ' + note : ''}`;
+    $('total').textContent = `You finished ${ordinal(pos)} of ${N}. Total ${clock(race.time)}, best lap ${clock(best)}. ${own}. Contacts: ${race.events.filter((e) => e.kind === 'contact' && e.cars.includes(car.id)).length}. Barrier hits: ${race.events.filter((e) => e.kind === 'wall' && e.cars[0] === car.id).length}.${!o.season && (car.pits || repairCost()) ? ` Pit stops: ${car.pits}. Repairs would have cost ${money(repairCost())} (not charged on the test track).` : ''}${note ? ' ' + note : ''}`;
     $('again').hidden = true; // the only way on from the final results is to leave
     $('results').hidden = false;
   }
@@ -219,7 +225,9 @@ export function startRace(o: RaceOptions) {
   }
 
   return {
-    camera, scene: view.scene, view,
+    camera, scene: view.scene, view, /** test hook */ sim: race, carId: car.id,
+    /** ask for a pit stop at the next pit entry (or take the request back) */
+    togglePit() { if (ai) { say('THE AI DECIDES WHEN TO PIT'); return; } if (car.pit || car.finished || o.qualifying) return; if (car.lap >= LAPS) { say('TOO LATE  ·  LAST LAP'); return; } pitReq = !pitReq; say(pitReq ? 'PIT NEXT LAP' : 'STAYING OUT', 1.2); },
     cycleRide(next: (r: RideHeight) => RideHeight) { if (!ai) ride = next(ride); },
     setAi(v: boolean) { ai = v; controls(); say(v ? `AI DRIVING  ·  ${approach.toUpperCase()}` : 'YOU HAVE CONTROL'); },
     setApproach(a: Approach) { approach = a; controls(); say(a.toUpperCase()); },
@@ -332,6 +340,7 @@ export function startRace(o: RaceOptions) {
         $('speed').textContent = String(Math.round(speed * 3.6));
         boardClock -= dt; if (boardClock <= 0) { boardClock = 0.5; boardInfo = { lap: `LAP ${Math.max(1, order[0].lap)}/${LAPS}`, rows: order.slice(0, 6).map((c, i) => `${String(i + 1).padStart(2)}  ${c === car ? 'YOU' : (names.get(c.id) ?? '').toUpperCase().slice(0, 13)}`) }; }
         $('lapline').textContent = o.qualifying ? (car.lap > 0 ? 'FLYING LAP' : 'QUALIFYING  ·  RUN-UP') : `P${pos}/${N}  ·  LAP ${Math.max(1, car.lap)}/${LAPS}`;
+        { const dl = $('dmgline'), ds = describe(car.dmg), txt = car.pit ? 'IN THE PITS' : [...ds, pitReq ? 'PIT NEXT LAP' : ''].filter(Boolean).join('  ·  '); dl.hidden = !txt; dl.textContent = txt; const pb = $('pitbtn'); pb.setAttribute('aria-pressed', String(pitReq || !!car.pit)); }
         { const b = Math.round(car.boost * 100), el = $('assist'), bad = car.malus > 0; el.hidden = b < 1 && !bad; if (bad) el.textContent = `RACE CONTROL MALUS −10%  ·  ${car.malus.toFixed(1)} s`; else if (b >= 1) el.textContent = `RACE CONTROL ASSIST +${b}%`; }
         $('times').textContent = `${clock(car.lap > 0 ? race.time - car.lapStart : 0)}${car.lapTimes.length ? `   best ${clock(Math.min(...car.lapTimes))}` : ''}`;
         document.querySelectorAll<HTMLElement>('#ridebar span').forEach((e) => { e.classList.toggle('on', e.dataset.r === car.ride); e.classList.toggle('pend', e.dataset.r === car.pending && car.pending !== car.ride); });

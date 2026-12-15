@@ -22,7 +22,7 @@ import { createAi } from '../race/ai.ts';
 const CIRCUITS = [KESTREL, PROVING];
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
-import { ensureAssets, nextBill, settleTerms } from '../world/finance.ts';
+import { addRepairs, ensureAssets, nextBill, settleTerms } from '../world/finance.ts';
 import { createCompare, withPart } from './compare.ts';
 import { createFinance } from './financeWin.ts';
 import { CATALOGUE, TEST_CASH, required, buyMissing, buyOne, chassisPart, controlPart, costOf, emitterPart, enginePart, money, runningPerRace, shortfall } from '../core/parts.ts';
@@ -58,7 +58,7 @@ async function start() {
   const rebuild = () => { car?.dispose(); if (car) scene.remove(car.group); car = buildCar(build(), damaged); scene.add(car.group); car.update(t, 1, drive()); };
   Object.assign((window as unknown as { __hover: object }).__hover, { fz: (v: number | null) => dio._fz(v), proj: (x: number, y: number, z: number) => { const v = new THREE.Vector3(x, y, z).project(camera), r = renderer.domElement.getBoundingClientRect(); return [r.left + (v.x * 0.5 + 0.5) * r.width, r.top + (-v.y * 0.5 + 0.5) * r.height]; }, venue: (v: 'hq' | 'circuit') => { dio.setVenue(v); modeUi(); }, skip: (n: number) => { t += n; }, visit: (seed: number) => shop.newVisit(seed, t), reduce: (on: boolean) => shop.reduce(on), look: (to: LookTarget) => shop.look(to, t), focus: (on: boolean) => shop.focus(on, true), raceScene: () => race?.scene ?? null, raceView: () => race?.view ?? null, raceCamera: () => race?.camera ?? null }); // test hooks
   let race: ReturnType<typeof startRace> | null = null;
-  const input = createInput({ ride: () => { if (race) return race.cycleRide(nextRide); save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused });
+  const input = createInput({ ride: () => { if (race) return race.cycleRide(nextRide); save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused, pit: () => race?.togglePit() });
   const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: !inspect });
 
   function setPause(v: boolean) { paused = v; race?.pause(v); $('quit').hidden = !race; $('pause').hidden = !v; input.clear(); document.body.classList.toggle('paused', v); if (v) $('resume').focus(); else (document.activeElement as HTMLElement | null)?.blur(); }
@@ -229,12 +229,12 @@ async function start() {
 
   // ---- season: the championship decides the order of events; the player decides when to move on
   function seasonRound() {
-    const w = save.world!, nr = nextRound(w)!, lid = playerLeague(w), layout = CIRCUITS.find((c) => c.id === nr.round.circuit) ?? KESTREL, seed = hash(w.seed, currentSeason(w).year, nr.round.id) & 0x7fffffff || 1;
+    const w = save.world!, nr = nextRound(w)!, yr = currentSeason(w).year, lid = playerLeague(w), layout = CIRCUITS.find((c) => c.id === nr.round.circuit) ?? KESTREL, seed = hash(w.seed, currentSeason(w).year, nr.round.id) & 0x7fffffff || 1;
     const edge = fieldEdge(save.career.adapt?.index ?? 0, lid), wk = weekendOf(currentSeason(w), nr.round.id), field = fieldFromWorld(w, lid, seed, clone(build()), edge, 11, wk?.quali?.order);
-    return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, edge, field, season: { onRace: ({ order, dnf }: { order: string[]; dnf: string[] }) => {
-      const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; markDirty();
+    return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, edge, field, season: { onRace: ({ order, dnf, repairs }: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number } }) => {
+      const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; if (repairs && repairs.cost > 0) addRepairs(save, yr, nr.round.id, repairs.cost); markDirty(); showCash();
       const rows = leagueStandings(r.world, currentSeason(r.world), lid), me = rows.findIndex((x) => x.driverId === save.career.driver.id);
-      return `Championship: ${rows[me].points} points, ${me + 1}${['st', 'nd', 'rd'][me] ?? 'th'} of ${rows.length}.${currentSeason(r.world).status === 'complete' ? ' That was the last round of the season.' : ''}`;
+      return `${repairs && (repairs.pits || repairs.cost) ? `Pit stops: ${repairs.pits}. Repairs ${money(repairs.cost)}, billed with the quarterly costs. ` : ''}Championship: ${rows[me].points} points, ${me + 1}${['st', 'nd', 'rd'][me] ?? 'th'} of ${rows.length}.${currentSeason(r.world).status === 'complete' ? ' That was the last round of the season.' : ''}`;
     } } };
   }
   // ---- race weekend: garage approval, one flying qualifying lap, final approval, race. The championship fixes the order; the player chooses when to move on.
@@ -347,13 +347,13 @@ async function start() {
     const rd = round ? seasonRound() : null, solo = qual && rd ? (() => { const me = rd.field.field.find((f) => f.name === 'You')!; return { entry: { cars: [me.entry], drivers: [me.driver], relations: [] }, field: [me] }; })() : null;
     $('race').hidden = false; $('racecanvas').append(el);
     race = startRace({ onQuality: () => sizeRace(), edge: rd ? rd.edge : fieldEdge(save.career.adapt?.index ?? 0, save.career.league), onResult: ({ bestClean, build, track }) => { const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: rd ? rd.layout : CIRCUITS[Number(($('circuit') as HTMLSelectElement).value) || 0], ...(rd ? { laps: rd.laps, seed: rd.seed, field: solo ?? rd.field, season: qual ? undefined : rd.season } : {}), ...(qual ? { qualifying: { onLap: (t: number) => recordQuali(t) } } : {}), renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
-    sizeRace();
+    (window as unknown as { __hover: { race?: unknown } }).__hover.race = race; sizeRace();
   }
   function leave() { if (qualiOpen) { qualiOpen = false; recordQuali(null); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(was ? 'season' : 'track'); }
   function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(renderScale()); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
-  press('go-you', () => go(false)); press('go-ai', () => go(true)); press('again', () => go(lastAi)); press('leave', leave); press('quit', () => { if (race?.playerHome()) { setPause(false); race.closeOut(); } else leave(); });
+  press('pitbtn', () => race?.togglePit()); press('go-you', () => go(false)); press('go-ai', () => go(true)); press('again', () => go(lastAi)); press('leave', leave); press('quit', () => { if (race?.playerHome()) { setPause(false); race.closeOut(); } else leave(); });
   press('who-you', () => race?.setAi(false)); press('who-ai', () => race?.setAi(true)); press('mute', () => race?.mute()); press('view', () => race?.cycleView()); press('fps', () => race?.toggleFps()); press('anime', () => race?.toggleAnime()); press('blur', () => race?.toggleBlur()); press('racepause', () => setPause(true));
   document.querySelectorAll<HTMLButtonElement>('#approaches button').forEach((b) => (b.onclick = () => { race?.setApproach(b.dataset.a as 'balanced'); b.blur(); }));
   const stands = new THREE.Group(); scene.add(stands);

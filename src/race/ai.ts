@@ -3,6 +3,7 @@ import { handlingAt, HANDLING } from '../core/stats.ts';
 import { RIDE } from '../core/build.ts';
 import { type CarState, type Commands, type RaceState, SWITCH_DELAY, SWITCH_RATE, noise, relation, wrapAngle } from './sim.ts';
 import { halfAt, sampleAt } from './track.ts';
+import { lostParts } from './damage.ts';
 
 /**
  * How this driver carries out an instruction. Every approach aims at the same lap time:
@@ -111,7 +112,8 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 export function createAi(profile: DriverProfile) {
   let lastRide: RideHeight | '' = '', planned: RideHeight = 'medium', planAt = -9, lastChange = -9, stuck = 0, backing = 0, diving = '', diveUntil = 0, guard = 0;
   const salt = [...profile.id].reduce((a, ch) => a + ch.charCodeAt(0), 0);
-  return function drive(r: RaceState, c: CarState, a: Approach, dt: number): Commands {
+  const drive = function drive(r: RaceState, c: CarState, a: Approach, dt: number): Commands {
+    if (c.pit) { stuck = 0; backing = 0; return { steer: 0, throttle: 0, ride: c.ride }; } // the pit lane drives the car
     const t = r.track, plan = driverPlan(profile, a, c.edge), speed = Math.hypot(c.vx, c.vz), at = sampleAt(t, c.s);
     // the plan only needs re-weighing a few times a second
     if (r.time - planAt >= 0.1 || r.time < planAt) { planAt = r.time; planned = wantedRide(r, c, speed, profile, plan, r.time - lastChange); }
@@ -204,4 +206,6 @@ export function createAi(profile: DriverProfile) {
     if (throttle > 0 && (load > h.limit * plan.caution || c.slide > 0.3)) throttle = Math.min(throttle, 0.15);
     return { steer, throttle, ride };
   };
+  // a rival always comes into the pits (when it can) as soon as it has lost a part
+  return (r: RaceState, c: CarState, a: Approach, dt: number): Commands => { const cmd = drive(r, c, a, dt); cmd.pit = lostParts(c.dmg) > 0; return cmd; };
 }

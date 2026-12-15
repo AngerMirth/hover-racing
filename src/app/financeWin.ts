@@ -7,7 +7,7 @@ import { CATALOGUE, money, required, runningBreakdown, runningPerRace, type Asse
  */
 export interface FinDeps {
   assets(): Assets; build(): CarBuild; teu(id: string): number;
-  bill(): { name: string; done: number; total: number; estimate: number } | null;
+  bill(): { name: string; done: number; total: number; estimate: number; repairs: number } | null;
 }
 const KIND: Record<LedgerKind | 'other', string> = { parts: 'Parts', running: 'Running costs', repair: 'Repairs', test: 'Testing credit', other: 'Other' };
 
@@ -44,7 +44,7 @@ export function createFinance(d: FinDeps) {
     const k = mk('div', 'kpis');
     k.append(kpi('Cash', money(a.cash), a.cash < 0 ? 'In the red. Nothing happens yet.' : 'In the bank', a.cash < 0 ? 'neg' : ''),
       kpi('Running cost', money(per), 'per race, at the current spec'),
-      kpi('Next quarterly bill', bill ? money(bill.estimate) : 'None due', bill ? `${bill.name}: ${bill.done} of ${bill.total} races done` : 'No season in progress'),
+      kpi('Next quarterly bill', bill ? money(bill.estimate) : 'None due', bill ? `${bill.name}: ${bill.done} of ${bill.total} races done${bill.repairs ? `, incl. ${money(bill.repairs)} repairs so far` : ''}` : 'No season in progress'),
       kpi('Cash covers', per ? `${Math.max(0, Math.floor(a.cash / per))} races` : '–', 'of running costs, nothing else'));
     body.append(k);
     const cols = mk('div', 'fcols'), L = mk('div', 'fcol'), R = mk('div', 'fcol'); cols.append(L, R); body.append(cols);

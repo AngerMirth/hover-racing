@@ -29,6 +29,8 @@ export function settleTerms(save: SaveGame): number {
       if (a.charged.includes(key) || !t.rounds.every((r) => s.results[r])) continue;
       const amount = per * t.rounds.length; a.cash -= amount; a.charged.push(key); n++;
       a.ledger.push({ day: w.day, text: `Season ${s.year} ${t.name}: running costs (${t.rounds.length} races)`, amount: -amount, kind: 'running' });
+      // damage repairs are one line per race (not per stop), billed with the same quarterly tick
+      for (const r of t.rounds) { const rep = a.repairs?.[`${s.year}:${r}`] ?? 0; if (rep > 0) { a.cash -= rep; a.ledger.push({ day: w.day, text: `Season ${s.year} ${c.calendar.find((x) => x.id === r)?.name ?? r}: repairs`, amount: -rep, kind: 'repair' }); } }
     }
   }
   if (a.ledger.length > 60) a.ledger.splice(0, a.ledger.length - 60);
@@ -36,8 +38,11 @@ export function settleTerms(save: SaveGame): number {
 }
 
 /** the next quarterly bill: the first term not yet charged, how many of its rounds are done, and what it will cost at the car's current spec */
-export function nextBill(save: SaveGame): { name: string; done: number; total: number; estimate: number } | null {
+export function nextBill(save: SaveGame): { name: string; done: number; total: number; estimate: number; repairs: number } | null {
   const w = save.world; if (!w) return null; const a = ensureAssets(save), per = runningPerRace(save.career.team.entries[0].build, (id) => ENGINES[id as keyof typeof ENGINES].teuPerEngine);
-  for (const s of w.seasons) for (const t of configOf(w, s).terms) { if (a.charged.includes(`${s.year}:${t.id}`)) continue; return { name: `Season ${s.year} ${t.name}`, done: t.rounds.filter((r) => s.results[r]).length, total: t.rounds.length, estimate: per * t.rounds.length }; }
+  for (const s of w.seasons) for (const t of configOf(w, s).terms) { if (a.charged.includes(`${s.year}:${t.id}`)) continue; { const rep = t.rounds.reduce((x, r) => x + (a.repairs?.[`${s.year}:${r}`] ?? 0), 0); return { name: `Season ${s.year} ${t.name}`, done: t.rounds.filter((r) => s.results[r]).length, total: t.rounds.length, estimate: per * t.rounds.length + rep, repairs: rep }; } }
   return null;
 }
+
+/** record what a race's repairs cost (pit stops plus the workshop afterwards): kept per race, billed at the quarterly tick */
+export function addRepairs(save: SaveGame, year: number, roundId: string, cost: number) { const a = ensureAssets(save); a.repairs ??= {}; a.repairs[`${year}:${roundId}`] = (a.repairs[`${year}:${roundId}`] ?? 0) + Math.round(cost); }

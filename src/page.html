@@ -39,7 +39,7 @@ dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-tran
 #race { position:fixed; inset:0; z-index:15; background:#0d1330; font-family:var(--display); }
 #racecanvas { position:absolute; inset:0; }
 .hud { position:absolute; text-shadow:0 2px 4px #000; }
-.tl { top:calc(12px + env(safe-area-inset-top,0px)); left:16px; font-size:15px; } #lapline { font:italic 700 28px var(--display); } #assist { font:700 12px var(--display); letter-spacing:.08em; color:var(--accent); }
+.tl { top:calc(12px + env(safe-area-inset-top,0px)); left:16px; font-size:15px; } #lapline { font:italic 700 28px var(--display); } #assist { font:700 12px var(--display); letter-spacing:.08em; color:var(--accent); } #dmgline { font:700 12px var(--display); letter-spacing:.08em; color:#ff9a8a; }
 .tr { top:calc(12px + env(safe-area-inset-top,0px)); right:16px; display:grid; justify-items:end; gap:6px; }
 .bl { bottom:calc(12px + env(safe-area-inset-bottom,0px)); left:12px; } #minimap { width:180px; height:180px; touch-action:auto; }
 .br { bottom:calc(14px + env(safe-area-inset-bottom,0px)); right:18px; text-align:right; } #speed { font:italic 700 58px var(--display); }
@@ -172,7 +172,7 @@ body { background:#0c0f14; }
 
 /* race HUD */
 .hud { text-shadow:none; color:var(--k-text); }
-.ink-text, #lapline, #speed, #banner, #assist, #times, #pause strong { paint-order:stroke fill; -webkit-text-stroke:6px var(--ink); letter-spacing:.03em; }
+.ink-text, #lapline, #speed, #banner, #assist, #dmgline, #times, #pause strong { paint-order:stroke fill; -webkit-text-stroke:6px var(--ink); letter-spacing:.03em; }
 #lapline { color:#fff3d6; -webkit-text-stroke:7px var(--ink); } #times { font:700 14px var(--display); letter-spacing:.1em; color:#fff3d6; -webkit-text-stroke:5px var(--ink); } #assist { color:#ffc23d; -webkit-text-stroke:5px var(--ink); letter-spacing:.1em; }
 #fpsline { color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 12px var(--display); letter-spacing:.08em; }
 #tower { margin-top:10px; padding:3px 0; background:rgba(17,21,28,.9); border:1px solid var(--k-line2); border-left:4px solid var(--k-accent); box-shadow:0 0 0 2px var(--ink); font:600 12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; color:var(--k-text); }
@@ -320,11 +320,12 @@ body { background:#0c0f14; }
 </div>
 <div id="race" hidden>
   <div id="racecanvas"></div>
-  <div class="hud tl"><div id="lapline"></div><div id="assist" hidden></div><div id="times"></div><div id="fpsline" hidden></div><div id="tower"></div></div>
+  <div class="hud tl"><div id="lapline"></div><div id="assist" hidden></div><div id="dmgline" hidden></div><div id="times"></div><div id="fpsline" hidden></div><div id="tower"></div></div>
   <div class="hud tr">
     <div class="seg" role="group" aria-label="Who is driving"><button id="who-you">You</button><button id="who-ai">AI driver</button></div>
     <div class="seg" id="approaches" role="group" aria-label="AI approach"><button data-a="aggressive">Aggressive</button><button data-a="balanced">Balanced</button><button data-a="defensive">Defensive</button></div>
     <div class="seg"><button id="view">Race Cam</button><button id="back" title="Hold to look directly behind (C)">Look back (C)</button><button id="blur" title="A light speed blur toward the edges of the screen">Blur</button><button id="anime" title="Anime style: adds radial speed lines around the edges of the screen, redrawn on twos. Everything else (wind beside the car, speed blur) stays as it is.">Anime</button><button id="fps">FPS</button></div>
+    <div class="seg"><button id="pitbtn" title="Come into the pits at the next entry to repair damage (B)">Pit (B)</button></div>
     <div class="seg"><button id="mute">Sound on</button><button id="racepause">Pause (P)</button></div>
   </div>
   <div class="hud bl"><canvas id="minimap" width="180" height="180" aria-label="Track map"></canvas></div>

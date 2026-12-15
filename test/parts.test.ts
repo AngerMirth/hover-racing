@@ -5,9 +5,9 @@ import { carStats } from '../src/core/stats.ts';
 import { CATALOGUE, START_CASH, buyMissing, buyOne, costOf, newAssets, required, runningPerRace, shortfall, TEST_CASH } from '../src/core/parts.ts';
 import { DEFAULT_CONFIG } from '../src/world/config.ts';
 import { createWorld } from '../src/world/generate.ts';
-import { advance, currentSeason, nextRound } from '../src/world/advance.ts';
+import { advance, configOf, currentSeason, nextRound } from '../src/world/advance.ts';
 import { forfeitRound } from '../src/world/simulate.ts';
-import { ensureAssets, settleTerms } from '../src/world/finance.ts';
+import { addRepairs, ensureAssets, settleTerms } from '../src/world/finance.ts';
 
 const teu = (id: string) => ENGINES[id as keyof typeof ENGINES].teuPerEngine;
 
@@ -42,7 +42,10 @@ test('quarterly tick: running costs are billed once per finished term, not retro
   const save = { ...newSave(), world: w0 }; ensureAssets(save); const a = save.assets!; assert.equal(settleTerms(save), 0);
   let w = save.world!; const per = runningPerRace(save.career.team.entries[0].build, teu);
   for (let i = 0; i < 3; i++) { w = advance(w, { type: 'travelToNext' }).world; w = forfeitRound(w, c.driver.id).world; save.world = w; if (i < 2) assert.equal(settleTerms(save), 0, 'a term is not billed until it is complete'); }
-  assert.equal(settleTerms(save), 1); assert.equal(a.cash, START_CASH - per * 3); assert.equal(settleTerms(save), 0, 'charged once');
+  const t1 = configOf(w, w.seasons[0]).terms[0]; addRepairs(save, w.seasons[0].year, t1.rounds[1], 300_000); addRepairs(save, w.seasons[0].year, t1.rounds[1], 100_000);
+  assert.equal(settleTerms(save), 1); assert.equal(a.cash, START_CASH - per * 3 - 400_000, 'repairs are billed with the term'); assert.equal(settleTerms(save), 0, 'charged once');
+  assert.equal(a.ledger.filter((l) => l.kind === 'repair').length, 1, 'one line per race, not per stop'); assert.equal(a.ledger.find((l) => l.kind === 'repair')!.amount, -400_000);
   assert.ok(currentSeason(w).next === 3 && nextRound(w));
   const old = { ...newSave(), world: w }; ensureAssets(old); assert.equal(settleTerms(old), 0, 'a save made mid-season is not billed for terms already played');
 });
+
