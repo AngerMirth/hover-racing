@@ -19,7 +19,7 @@ export function createDoll(host: HTMLElement, b: CarBuild): Doll {
   // fit the whole car into the view box, 20 units to the metre
   const all = [...dg.hull, ...dg.canopy, ...Object.values(dg.parts).flat()].flat(), S = 20, M = 5;
   const x0 = Math.min(...all.map((p) => p[0])), x1 = Math.max(...all.map((p) => p[0])), z0 = Math.min(...all.map((p) => p[1])), z1 = Math.max(...all.map((p) => p[1]));
-  const W = (x1 - x0) * S + 2 * M, Hh = (z1 - z0) * S + 2 * M, X = (x: number) => (x - x0) * S + M, Y = (z: number) => (z1 - z) * S + M;
+  const W = (x1 - x0) * S + 2 * M, Hh = (z1 - z0) * S + 2 * M, X = (x: number) => (x1 - x) * S + M /* model +x is the car's left, so mirror: the car's right is on the doll's right, like a view from above with the nose up */, Y = (z: number) => (z1 - z) * S + M;
   const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', `0 0 ${W.toFixed(1)} ${Hh.toFixed(1)}`); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Car condition'); svg.style.aspectRatio = `${W} / ${Hh}`;
   const mk = <K extends keyof SVGElementTagNameMap>(tag: K, at: Record<string, string | number>, parent: Element = svg) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, String(at[k])); parent.append(e); return e; };
   const path = (poly: [number, number][]) => 'M' + poly.map(([x, z]) => `${X(x).toFixed(1)} ${Y(z).toFixed(1)}`).join('L') + 'Z';

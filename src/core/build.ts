@@ -37,7 +37,8 @@ export function emitterLayout(n: CarBuild['emitters']): [number, number][] {
   const perSide = Math.floor(n / 2);
   const zs = { 2: [1.35, -1.5], 3: [1.55, -0.1, -1.7], 4: [1.75, 0.6, -0.65, -1.8] }[perSide as 2 | 3 | 4];
   const out: [number, number][] = [];
-  for (const z of zs) out.push([1, z], [-1, z]);
+  // even index = the car's RIGHT (model -x: a car heading +z has +x on its left), odd = left: the same convention as emitterSide() in race/damage.ts, which a test pins
+  for (const z of zs) out.push([-1, z], [1, z]);
   if (n % 2) out.push([0, n === 5 ? -0.1 : n === 7 ? 0.75 : 0]);
   return out;
 }

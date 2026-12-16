@@ -218,8 +218,9 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     }));
     scene.add(ribbon(t, s0, s1, 4, 3, (s, i) => { const hl = leftHalf(t, s), T = wallT(t, s), o = laneOuter(t, s); return [-(hl + T + (i / 4) * (o - hl - T)), elevAt(t, s) - 0.005]; }, 20, tn('#ffffff', { map: laneTex })));
     // the pit wall: thick, with a steel top and a plain lane-side face (the track-side face is the ordinary barrier above)
-    const wallM = tn('#d8d0c0'), steelM = lit('#2a2540'), h = 1.15, fh = (s: number) => wallT(t, s) / PIT.wall;
-    scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-(leftHalf(t, s) + wallT(t, s) * i), h * fh(s) + elevAt(t, s) + 0.01], 1, steelM));
+    const wallM = tn('#d8d0c0'), steelM = new THREE.MeshBasicMaterial({ color: '#2a2540', toneMapped: false, side: THREE.DoubleSide }), // two-sided: the ribbons run outward from the track, which faces them down
+     topM = new THREE.MeshBasicMaterial({ color: '#c9c2d2', toneMapped: false, side: THREE.DoubleSide }), h = 1.15, fh = (s: number) => wallT(t, s) / PIT.wall;
+    scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-(leftHalf(t, s) + wallT(t, s) * i), h * fh(s) + elevAt(t, s) + 0.01], 1, topM)); // the wall's top: a pale concrete deck the masts and lamp posts stand on
     scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-(leftHalf(t, s) + wallT(t, s)), (1 - i) * h * fh(s) + elevAt(t, s)], 1, wallM));
     // the garages' side of the lane: a low wall along its outer edge
     const outerWall = tn('#8d86a0'); scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-laneOuter(t, s), i * 1.1 + elevAt(t, s)], 1, outerWall), ribbon(t, s0, s1, 1, 3, (s, i) => [-laneOuter(t, s) - i * 0.5, 1.1 + elevAt(t, s) + 0.01], 1, steelM));

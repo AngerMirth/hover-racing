@@ -155,7 +155,8 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
   if (full) {
     const g = new THREE.Group(); root.add(g); standGroups.push(g);
     // the lane itself (a drivable road with a wall, 20 boxes, entry and exit) is built by the track scene from race/pit.ts; the garages stand along its outer edge, one per team over two boxes
-    const pg = pitGeo(t), bays = TEAM_IDS.length, bayW = 2 * PIT.boxW, zA = pg.sa + PIT.run, zB = zA + bays * bayW, xF = -(W + PIT.wall + PIT.lane + 1), depth = 16, xC = xF - depth / 2;
+    const pg = pitGeo(t), bays = TEAM_IDS.length, bayW = 2 * PIT.boxW, zA = (pg.sa > t.length / 2 ? pg.sa - t.length : pg.sa) + PIT.run, // pit zone start in this frame: z runs negative before the line, pitGeo's `sa` is wrapped into 0..length
+       zB = zA + bays * bayW, xF = -(W + PIT.wall + PIT.lane + 1), depth = 16, xC = xF - depth / 2;
     plinth(g, -(W + 2), xF - depth - 4, zA - 6, zB + 6);
     box(g, M.concrete, depth, 5.6, zB - zA, xC, 2.8, (zA + zB) / 2);
     TEAM_IDS.forEach((id, i) => {
@@ -203,7 +204,7 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
 
   // ---- light masts and flag poles ----
   const mast = mergeGeometries([new THREE.BoxGeometry(0.55, 26, 0.55).translate(0, 13, 0), new THREE.BoxGeometry(7, 2.6, 0.9).translate(0, 26.6, 0)], false)!;
-  const masts: Spot[] = [], pg0 = pitGeo(t);
+  const masts: Spot[] = [], pg0 = { ...pitGeo(t) }; if (pg0.sa > t.length / 2) pg0.sa -= t.length; // the pit zone in this frame, where z runs negative before the line
   // the venue is laid out along a straight; a circuit with a short start straight (the Proving Loop) must not get masts out in its bends
   const clear = (x: number, z: number, margin: number) => { const wp = root.localToWorld(new THREE.Vector3(x, 0, z)), q = project(t, wp.x, wp.z).sample; return Math.hypot(wp.x - q.x, wp.z - q.z) >= halfAt(t, q.s) + margin; };
   for (let z = -230; z <= 630; z += 76) for (const s of [-1, 1]) {
