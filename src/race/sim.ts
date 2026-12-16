@@ -3,7 +3,7 @@ import type { DriverProfile, RaceEntry, RaceEvent, RaceReport, RideHeight, Drive
 import { GRAVITY, carStats, handlingAt, type CarStats } from '../core/stats.ts';
 import { RIDE } from '../core/build.ts';
 import type { CarBuild } from '../core/types.ts';
-import { type Damage, type Hit, damagedStats, grind, newDamage, rollHit } from './damage.ts';
+import { type Damage, type Hit, damagedStats, grind, newDamage, repairPlan, rollHit } from './damage.ts';
 import { PIT, type PitState, lateralRange, pitOnRoad, pitService, zoneD } from './pit.ts';
 import { type Track, groundHeight, halfAt, project, roughness, surfaceHeight, elevAt } from './track.ts';
 
@@ -235,6 +235,8 @@ function stepCar(r: RaceState, c: CarState, command: Commands, dt: number) {
   if (cmd.pit !== undefined && !c.pit) c.wantPit = cmd.pit;
   const road = pitOnRoad(t, c.s, c.lat);
   if (road !== c.road) { c.road = road; event('pit', road ? 'lane' : 'out'); }
+  // whoever drives onto the pit road with something to repair is stopping for it (B only asks to be driven there): the assist takes the box
+  if (road && !c.pit && !c.wantPit && repairPlan(c.build, c.dmg).items.length) c.wantPit = true;
   if (live) pitService(r, c, dt, event);
 
   // ride height: a request waits, then the emitters travel, and the car's character follows their real position

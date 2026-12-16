@@ -28,6 +28,68 @@ export const ctlStage = (c: number) => (c >= 0.97 ? 0 : c > 0.85 ? 1 : c > 0.7 ?
 /** a short string that changes exactly when the model would look different */
 export const damageSig = (d: DamageView) => d.em.map(stageOf).join('') + '/' + Object.keys(d.aero).sort().map((k) => stageOf(d.aero[k])).join('') + '/' + ctlStage(d.ctl);
 
+/** A flat top-down drawing of a built car for the HUD paper model: outlines in metres (x across, z forward) of the body, the canopy and each tagged part (aero piece, emitter `emN`, control surfaces `ctl`). */
+export interface CarDiagram { hull: [number, number][][]; canopy: [number, number][][]; parts: Record<string, [number, number][][]>; tint: string }
+let diagramHook: ((d: CarDiagram) => void) | null = null;
+/** the diagram of a car, taken from the very model the race draws (so it is that car, whatever its chassis, mounts and aero) */
+export function carDiagram(b: CarBuild): CarDiagram {
+  let out: CarDiagram | null = null; diagramHook = (d) => { out = d; };
+  try { buildCar(b).dispose(); } finally { diagramHook = null; }
+  return out!;
+}
+function outlineDiagram(group: THREE.Group, glass: THREE.Material, skip: Set<THREE.Object3D>, tint: string): CarDiagram {
+  const CELL = 0.05, X0 = -3, Z0 = -3.6, NX = 120, NZ = 148; group.updateMatrixWorld(true);
+  const masks = new Map<string, Uint8Array>(), v = new THREE.Vector3();
+  const tagOf = (o: THREE.Object3D) => { for (let n: THREE.Object3D | null = o; n && n !== group; n = n.parent) if (n.userData.doll) return n.userData.doll as string; return null; };
+  group.traverse((o) => {
+    const m = o as THREE.Mesh; if (!m.isMesh || skip.has(o)) return;
+    const key = tagOf(o) ?? (m.material === glass ? 'canopy' : 'hull'); let mask = masks.get(key); if (!mask) masks.set(key, (mask = new Uint8Array(NX * NZ)));
+    const pos = m.geometry.getAttribute('position'), idx = m.geometry.index, n = idx ? idx.count : pos.count, P: [number, number][] = [];
+    const at = (i: number) => { v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld); return [(v.x - X0) / CELL, (v.z - Z0) / CELL] as [number, number]; };
+    for (let i = 0; i + 2 < n; i += 3) {
+      P.length = 0; for (let k = 0; k < 3; k++) P.push(at(idx ? idx.getX(i + k) : i + k));
+      for (const [px, pz] of P) { const cx = Math.floor(px), cz = Math.floor(pz); if (cx >= 0 && cx < NX && cz >= 0 && cz < NZ) mask[cz * NX + cx] = 1; }
+      const [[ax, az], [bx, bz], [cx2, cz2]] = P, den = (bz - cz2) * (ax - cx2) + (cx2 - bx) * (az - cz2); if (Math.abs(den) < 1e-9) continue;
+      const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx2))), x1 = Math.min(NX - 1, Math.floor(Math.max(ax, bx, cx2))), z0 = Math.max(0, Math.floor(Math.min(az, bz, cz2))), z1 = Math.min(NZ - 1, Math.floor(Math.max(az, bz, cz2)));
+      for (let zz = z0; zz <= z1; zz++) for (let xx = x0; xx <= x1; xx++) {
+        const px = xx + 0.5, pz = zz + 0.5, l1 = ((bz - cz2) * (px - cx2) + (cx2 - bx) * (pz - cz2)) / den, l2 = ((cz2 - az) * (px - cx2) + (ax - cx2) * (pz - cz2)) / den;
+        if (l1 >= -0.02 && l2 >= -0.02 && 1 - l1 - l2 >= -0.02) mask[zz * NX + xx] = 1;
+      }
+    }
+  });
+  const polys = (mask: Uint8Array, minCells: number) => {
+    const seen = new Uint8Array(mask.length), out: [number, number][][] = [];
+    for (let s0 = 0; s0 < mask.length; s0++) {
+      if (!mask[s0] || seen[s0]) continue;
+      const stack = [s0], cells: number[] = []; seen[s0] = 1;
+      while (stack.length) { const c = stack.pop()!, cx = c % NX, cz = (c / NX) | 0; cells.push(c); for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const x = cx + dx, z = cz + dz; if (x < 0 || z < 0 || x >= NX || z >= NZ) continue; const q = z * NX + x; if (mask[q] && !seen[q]) { seen[q] = 1; stack.push(q); } } }
+      if (cells.length < minCells) continue;
+      // outline of a component: for each band of rows its left and right extremes, then simplified
+      const BAND = 1, rows = new Map<number, [number, number]>();
+      for (const c of cells) { const cx = c % NX, b = Math.floor(((c / NX) | 0) / BAND), e = rows.get(b); if (!e) rows.set(b, [cx, cx]); else { if (cx < e[0]) e[0] = cx; if (cx > e[1]) e[1] = cx; } }
+      const keys = [...rows.keys()].sort((a, b) => a - b), L: [number, number][] = [], R: [number, number][] = [];
+      keys.forEach((k, n) => { // one point per row at its middle (diagonal edges stay smooth), with the square ends of the shape added back at the first and last row
+        const [lo, hi] = rows.get(k)!, zA = Z0 + k * BAND * CELL, zM = zA + BAND * CELL / 2, zB = zA + BAND * CELL, l = X0 + lo * CELL, r2 = X0 + (hi + 1) * CELL;
+        if (n === 0) { L.push([l, zA]); R.push([r2, zA]); } L.push([l, zM]); R.push([r2, zM]); if (n === keys.length - 1) { L.push([l, zB]); R.push([r2, zB]); }
+      });
+      const rdp = (pts: [number, number][], tol: number): [number, number][] => {
+        if (pts.length < 3) return pts; const [ax, az] = pts[0], [bx, bz] = pts[pts.length - 1], len = Math.hypot(bx - ax, bz - az) || 1; let md = 0, mi = 0;
+        for (let i = 1; i < pts.length - 1; i++) { const d = Math.abs((bx - ax) * (az - pts[i][1]) - (ax - pts[i][0]) * (bz - az)) / len; if (d > md) { md = d; mi = i; } }
+        return md > tol ? [...rdp(pts.slice(0, mi + 1), tol).slice(0, -1), ...rdp(pts.slice(mi), tol)] : [pts[0], pts[pts.length - 1]];
+      };
+      const poly = [...rdp(L, 0.03), ...rdp(R.reverse(), 0.03)].map(([x, z]) => [Math.round(x * 1000) / 1000, Math.round(z * 1000) / 1000] as [number, number]);
+      out.push(poly);
+    }
+    return out;
+  };
+  const shrink = (m: Uint8Array) => { const o = new Uint8Array(m.length); for (let z = 1; z < NZ - 1; z++) for (let x = 1; x < NX - 1; x++) { let all = 1; for (let dz = -1; dz <= 1 && all; dz++) for (let dx = -1; dx <= 1; dx++) if (!m[(z + dz) * NX + x + dx]) { all = 0; break; } o[z * NX + x] = all; } return o; };
+  const grow = (m: Uint8Array, n: number) => { let cur = m; for (let i = 0; i < n; i++) { const o = new Uint8Array(m.length); for (let z = 1; z < NZ - 1; z++) for (let x = 1; x < NX - 1; x++) { if (cur[z * NX + x]) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) o[(z + dz) * NX + x + dx] = 1; } cur = o; } return cur; };
+  const parts: Record<string, [number, number][][]> = {}; let hull: [number, number][][] = [], canopy: [number, number][][] = [];
+  // the body is 'opened' (shrunk then grown back) so hoses, struts and other hairlines do not spike its outline
+  for (const [k, mask] of masks) { if (k === 'hull') hull = polys(grow(shrink(shrink(mask)), 2), 90); else if (k === 'canopy') canopy = polys(mask, 12); else parts[k] = polys(mask, 5); }
+  return { hull, canopy, parts, tint };
+}
+
 export function buildCar(b: CarBuild, damage: boolean | DamageView = false): CarModel {
   const damaged = damage === true, dv = typeof damage === 'object' ? damage : null;
   const L = LIVERIES[b.livery], feeder = b.finish === 'feeder', r = rng(b.number * 13 + 1), H = HULLS[b.chassis], P = PANELS[b.mount];
@@ -54,11 +116,12 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
   };
   let sink: THREE.Object3D = body;
   const add = (...o: THREE.Object3D[]) => (sink.add(...o), o[0]);
-  const hA = (k: string) => dv?.aero[k] ?? 1, sc = (m: THREE.Material, S: number) => (S >= 2 ? M.scorch : m), acc = (S: number) => (S >= 3 ? M.scorch : S >= 1 ? M.scuff : M.accent);
+  let lastKey = ''; // the aero piece being described (hA is always read just before piece(), so piece() can tag its holder for the paper-model diagram)
+  const hA = (k: string) => ((lastKey = k), dv?.aero[k] ?? 1), sc = (m: THREE.Material, S: number) => (S >= 2 ? M.scorch : m), acc = (S: number) => (S >= 3 ? M.scorch : S >= 1 ? M.scuff : M.accent);
   /** a part that can be hurt: built around its pivot so damage can bend it, scorch it, shorten it or take it off. `tilt` is the bend at the worst stage, `shrink` how much shorter it gets. */
   function piece(h: number, pivot: [number, number, number], make: (S: number) => void, tilt: [number, number, number] = [0, 0, 0], shrink = 0) {
     const S = dv ? stageOf(h) : 0; if (S === 5) return;
-    const holder = new THREE.Group(), inner = new THREE.Group(); holder.position.set(...pivot); inner.position.set(-pivot[0], -pivot[1], -pivot[2]); holder.add(inner);
+    const holder = new THREE.Group(), inner = new THREE.Group(); holder.userData.doll = lastKey; holder.position.set(...pivot); inner.position.set(-pivot[0], -pivot[1], -pivot[2]); holder.add(inner);
     const prev = sink; sink = inner; make(S); sink = prev;
     const k = S / 4; holder.rotation.set(tilt[0] * k, tilt[1] * k, tilt[2] * k); holder.scale.x = 1 - shrink * Math.max(0, S - 1) / 3; body.add(holder);
   }
@@ -185,15 +248,22 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
 
   // ---- emitters: one matching model, symmetrical layout
   const reach = b.mount === 'spaced' ? 1.32 : b.chassis === 'maul' ? 1.15 : 1.08;
+  // hurt emitters: the car settles toward the weak corner, and from the third step on they spit sparks and flicker on the ground
+  const sparkers: { x: number; z: number; S: number; i: number; halo: THREE.Mesh }[] = [], lean = { z: 0, x: 0 }, nEm = emitterLayout(b.emitters).length;
   emitterLayout(b.emitters).forEach(([sx, z], i) => {
     const x = sx * reach, y = -0.25, centre = sx === 0, S = dv ? stageOf(dv.em[i] ?? 1) : 0, broken = (damaged && i === 0) || S === 5;
+    if (dv) { const loss = 1 - (dv.em[i] ?? 1), n4 = 4 / nEm; lean.z -= sx * loss * 0.13 * n4; lean.x += Math.max(-1, Math.min(1, z / 1.4)) * loss * 0.055 * n4; }
+    if (S >= 3) {
+      const hm = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 2.8), new THREE.MeshBasicMaterial({ map: radial(), color: "#ff9a3c", transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
+      hm.rotation.x = -Math.PI / 2; hm.position.set(x, 0.02 + i * 0.0005, z); ground.add(hm); sparkers.push({ x, z, S, i, halo: hm });
+    }
     if (!centre) {
       add(plate([[sx * 0.28, z - 0.2], [x, z - 0.09], [x, z + 0.09], [sx * 0.28, z + 0.2]], 0.07, 'flat', feeder ? M.metal : M.second)).position.y = -0.13;
       if (feeder) add(tube([[sx * 0.45, 0.02, z + 0.2], [x * 0.8, 0.04, z + 0.1], [x, -0.17, z]], 0.018, M.hose));
     }
     if (broken) { for (let k = 0; k < 4; k++) add(tube([[x, -0.14, z], [x + (r() - 0.5) * 0.3, -0.25, z + (r() - 0.5) * 0.3], [x + (r() - 0.5) * 0.4, -0.34 - r() * 0.1, z + (r() - 0.5) * 0.4]], 0.012, k % 2 ? M.copper : M.hose)); add(mesh(new THREE.SphereGeometry(0.035, 8, 6), M.hot, x, -0.2, z)); return; }
     // a hurt emitter is built around its own pivot so it can sag: the housing scuffs, scorches, tilts, loses its light and starts to trail its hoses
-    const unit = new THREE.Group(); unit.position.set(x, y, z); const sag = Math.max(0, S - 2), side = sx || 1;
+    const unit = new THREE.Group(); unit.userData.doll = `em${i}`; unit.position.set(x, y, z); const sag = Math.max(0, S - 2), side = sx || 1;
     unit.rotation.set(0.1 * sag * (z > 0 ? 1 : -1), 0, side * 0.13 * sag); body.add(unit);
     const prev = sink; sink = unit;
     const housing = S >= 2 ? M.scorch : M.dark, ringM = feeder ? M.metal : S >= 3 ? M.scorch : S >= 1 ? M.scuff : M.accent, lamp = S >= 4 ? M.dead : S >= 2 ? M.hot : M.glow;
@@ -211,7 +281,7 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
   // ---- control system: two matched units that actually deflect
   const ctrlX = b.mount === 'spaced' ? 2.08 : b.mount === 'stacked' ? H.halfW + 0.6 : wide * 2 + 0.55;
   const control = (id: ControlId, s: number) => {
-    const root = new THREE.Group(); root.position.set(s * ctrlX, 0.2, -1.8); body.add(root); controls.push(root);
+    const root = new THREE.Group(); root.userData.doll = 'ctl'; root.position.set(s * ctrlX, 0.2, -1.8); body.add(root); controls.push(root);
     // the control surfaces can only be bent, never lost: scorched and scuffed, then leaning over and shorter
     const CS = dv ? ctlStage(dv.ctl) : 0;
     const mb = CS >= 2 ? M.scorch : M.base, ma = CS >= 3 ? M.scorch : CS >= 1 ? M.scuff : M.accent, m2 = CS >= 3 ? M.scorch : M.second;
@@ -261,9 +331,22 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
   if (A.winglets) for (const s of [-1, 1]) piece(hA('winglets'), [s * (b.mount === 'spaced' ? 1.5 : 0.4), b.mount === 'spaced' ? 0.4 : -0.02, -2.0], (S) => { const w = plate([[-2.0, 0], [-2.38, 0.42], [-2.55, 0.42], [-2.42, 0]], 0.035, 'side', acc(S)); w.position.set(s * (b.mount === 'spaced' ? 1.5 : 0.4), b.mount === 'spaced' ? 0.4 : -0.02, 0); w.rotation.z = -s * 0.45; add(w); }, [0.2, 0, s * 0.6]);
   if (A.diffuser) piece(hA('diffuser'), [0, -0.13, -2.15], (S) => { add(box(0.95, 0.03, 0.55, sc(M.dark, S), 0, -0.13, -2.15)).rotation.x = 0.2; for (let i = -3; i <= 3; i++) { if (S >= 3 && i % 2) continue; add(plate([[-2.5, -0.18], [-2.45, 0.0], [-1.9, -0.12], [-1.9, -0.19]], 0.025, 'side', i % 3 ? M.dark : acc(S))).position.x = i * 0.15; } }, [-0.3, 0, 0.12]);
 
+  if (diagramHook) diagramHook(outlineDiagram(group, M.glass, new Set<THREE.Object3D>([...flames, ...halos]), L.base));
+
   // ---- bake: static parts merge into one mesh per material; the deflecting controls and the flames stay live
   const proxy = lowDetail(body);
   const hulls = [bake(body, new Set<THREE.Object3D>([...controls, ...flames])), ...controls.map((c) => bake(c, new Set()))].filter(Boolean) as THREE.Object3D[];
+  // sparks: a small burst of glowing points per hurt emitter, thrown back and down, stuttering on and off
+  const NSP = 22; let sparks: THREE.Points | null = null, sPos: Float32Array, sCol: Float32Array; const sVel: number[] = [];
+  if (sparkers.length) {
+    const rr = rng(b.number * 7 + 5); sPos = new Float32Array(sparkers.length * NSP * 3); sCol = new Float32Array(sparkers.length * NSP * 3);
+    for (let k = 0; k < sparkers.length * NSP; k++) sVel.push((rr() - 0.5) * 4.2, 0.4 + rr() * 1.6, -(1.2 + rr() * 2.8));
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(sPos, 3)); g.setAttribute('color', new THREE.BufferAttribute(sCol, 3));
+    sparks = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.34, map: radial(), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, sizeAttenuation: true })); sparks.frustumCulled = false; group.add(sparks);
+  }
+  /** how hard emitter `i` is sparking at time t: stuttering, and more steadily the worse it is */
+  const spark = (t: number, i: number, S: number) => { const a = Math.sin(t * 31 + i * 5.1) + Math.sin(t * 47.3 + i * 2.7) + Math.sin(t * 13.1 + i * 1.3), thr = S === 3 ? 1.1 : S === 4 ? 0.3 : -0.4; return Math.max(0, Math.min(1, (a - thr) * 0.8)); };
+  let leanZ = 0, leanX = 0;
   let ride = 0, steer = 0, power = 0.3, outlineOn = true, bodyOn = true, parts: [THREE.Object3D, boolean][] | null = null;
   const fxMeshes = new Set<THREE.Object3D>([...flames, ...halos]);
   const syncHulls = () => { for (const h of hulls) h.visible = outlineOn && bodyOn; };
@@ -281,13 +364,27 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
       const live = d.altitude !== undefined, bob = d.parked || live ? 0 : Math.sin(t * 2.3) * 0.022;
       if (live) ride = d.altitude!;
       body.position.y = ride + bob; body.rotation.z = -steer * 0.09 + (d.parked || live ? 0 : Math.sin(t * 1.4) * 0.006); body.rotation.x = (d.pitch ?? 0) - d.throttle * 0.015 + (damaged && !d.parked ? 0.02 : 0);
+      leanZ += (lean.z - leanZ) * k; leanX += (lean.x - leanX) * k; body.rotation.z += leanZ; body.rotation.x += leanX;
       for (const c of controls) c.rotation.y = steer * 0.38;
       const fx = d.fx ?? 1; M.flame.opacity = 0.55 * fx;
       for (const f of flames) { f.visible = !d.parked && fx > 0.01; f.scale.set(1, 1, power * (1.5 + Math.sin(t * 47 + f.id) * 0.12)); }
       M.hot.color.set(d.parked ? '#2a1d16' : '#ffb066'); M.glow.color.set(d.parked ? '#1d3a40' : '#7ff4ff');
+      if (sparks) {
+        const show = !d.parked && fx > 0.01 && (d.ride !== undefined); sparks.visible = show; sparks.position.copy(body.position); sparks.rotation.copy(body.rotation);
+        sparkers.forEach((e, n) => {
+          const I = d.parked ? 0 : spark(t, e.i, e.S); (e.halo.material as THREE.MeshBasicMaterial).opacity = I * 0.8 * fx * Math.max(0.3, 1.2 - ride);
+          for (let j = 0; j < NSP; j++) {
+            const q = n * NSP + j, ph = (t * 2.6 + j / NSP + e.i * 0.37) % 1, tau = ph * 0.5, v = q * 3, f = (1 - ph) ** 2 * I;
+            sPos[v] = e.x + sVel[v] * tau; sPos[v + 1] = Math.max(-ride + 0.03, -0.22 + sVel[v + 1] * tau - 4.5 * tau * tau); sPos[v + 2] = e.z + sVel[v + 2] * tau;
+            sCol[v] = 1 * f; sCol[v + 1] = 0.62 * f; sCol[v + 2] = 0.2 * f;
+          }
+        });
+        sparks.geometry.attributes.position.needsUpdate = true; sparks.geometry.attributes.color.needsUpdate = true;
+      }
       ground.visible = !d.parked && ride < 2.2 && fx > 0.01; M.halo.opacity = (Math.max(0.2, 1.25 - ride) * 0.85 + Math.sin(t * 9) * 0.03) * fx;
     },
     dispose() {
+      if (sparks) { sparks.geometry.dispose(); (sparks.material as THREE.Material).dispose(); }
       group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
       const mats = new Set<THREE.Material>(); group.traverse((o) => { if (o instanceof THREE.Mesh && !o.userData.outline) mats.add(o.material as THREE.Material); });
       for (const m of [...mats, ...Object.values(M)]) { const map = (m as THREE.MeshStandardMaterial).map; if (map && map !== glowTex) map.dispose(); m.dispose(); }

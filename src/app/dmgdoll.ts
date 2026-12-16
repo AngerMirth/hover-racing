@@ -1,5 +1,5 @@
 import type { CarBuild } from '../core/types.ts';
-import { emitterLayout } from '../core/build.ts';
+import { type CarDiagram, carDiagram } from '../art/car.ts';
 import type { Damage } from '../race/damage.ts';
 
 /**
@@ -9,36 +9,40 @@ import type { Damage } from '../race/damage.ts';
  */
 const NS = 'http://www.w3.org/2000/svg';
 export const condColor = (h: number) => { const t = Math.max(0, Math.min(1, h)); return `hsl(${(t * 118).toFixed(1)} 88% ${(43 + Math.sin(t * Math.PI) * 7).toFixed(1)}%)`; };
-const X = (x: number) => 60 + x * 22, Y = (z: number) => 88 - z * 24;
+const NAMES: Record<string, string> = { frontWing: 'Front wing', canards: 'Canards', fenders: 'Fenders', rearWing: 'Rear wing', winglets: 'Winglets', diffuser: 'Diffuser', ctl: 'Control surfaces' };
+const dgCache = new Map<string, CarDiagram>();
 
 export interface Doll { update(d: Damage): void; dispose(): void }
+/** the paper model is drawn from the player's own car: its outline, wings, emitters and control surfaces are taken from the 3D model (art/car.ts carDiagram), same top-down view */
 export function createDoll(host: HTMLElement, b: CarBuild): Doll {
-  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 120 160'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Car condition');
+  const key = JSON.stringify(b); let dg = dgCache.get(key); if (!dg) { dg = carDiagram(b); dgCache.set(key, dg); }
+  // fit the whole car into the view box, 20 units to the metre
+  const all = [...dg.hull, ...dg.canopy, ...Object.values(dg.parts).flat()].flat(), S = 20, M = 5;
+  const x0 = Math.min(...all.map((p) => p[0])), x1 = Math.max(...all.map((p) => p[0])), z0 = Math.min(...all.map((p) => p[1])), z1 = Math.max(...all.map((p) => p[1]));
+  const W = (x1 - x0) * S + 2 * M, Hh = (z1 - z0) * S + 2 * M, X = (x: number) => (x - x0) * S + M, Y = (z: number) => (z1 - z) * S + M;
+  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', `0 0 ${W.toFixed(1)} ${Hh.toFixed(1)}`); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Car condition'); svg.style.aspectRatio = `${W} / ${Hh}`;
   const mk = <K extends keyof SVGElementTagNameMap>(tag: K, at: Record<string, string | number>, parent: Element = svg) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, String(at[k])); parent.append(e); return e; };
-  // the paper car itself: a pale hull with fold lines, drawn under the parts
-  mk('path', { d: 'M60 8 L66 30 L72 60 L73 100 L70 130 L66 142 L54 142 L47 130 L47 100 L48 60 L54 30 Z', class: 'dl-hull' });
-  mk('path', { d: 'M60 8 V142 M54 30 H66 M48 60 H72 M47 100 H73', class: 'dl-fold' });
-  mk('ellipse', { cx: 60, cy: 74, rx: 5, ry: 12, class: 'dl-cockpit' });
-  interface P { els: SVGElement[]; name: string; last: number; title: SVGTitleElement[] }
+  const path = (poly: [number, number][]) => 'M' + poly.map(([x, z]) => `${X(x).toFixed(1)} ${Y(z).toFixed(1)}`).join('L') + 'Z';
+  // the paper car: the body in a washed-out version of the car's own livery colour, a centre fold and the canopy
+  for (const h of dg.hull) mk('path', { d: path(h), class: 'dl-hull' }).style.fill = `color-mix(in srgb, ${dg.tint} 45%, #ece4ce)`;
+  mk('path', { d: `M${X(0)} ${Y(z1)} V${Y(z0)}`, class: 'dl-fold' });
+  for (const c of dg.canopy) mk('path', { d: path(c), class: 'dl-cockpit' });
+  interface P { els: SVGElement[]; name: string; last: number; title: SVGTitleElement }
   const parts = new Map<string, P>();
-  const part = (key: string, name: string, shapes: { tag: 'rect' | 'circle' | 'path'; at: Record<string, string | number> }[]) => {
-    const g = mk('g', { class: 'dl-part' }), els = shapes.map((s) => mk(s.tag, s.at, g) as SVGElement), title = mk('title', {}, g); parts.set(key, { els, name, last: -2, title: [title] }); void title;
-  };
-  const reach = b.mount === 'spaced' ? 1.32 : b.chassis === 'maul' ? 1.15 : 1.08, lay = emitterLayout(b.emitters);
-  if (b.aero.frontWing) part('frontWing', 'Front wing', [{ tag: 'rect', at: { x: 32, y: 14, width: 56, height: 7, rx: 1.5 } }]);
-  if (b.aero.canards) part('canards', 'Canards', [-1, 1].map((s) => ({ tag: 'path' as const, at: { d: `M${60 + s * 6} 30 L${60 + s * 18} 36 L${60 + s * 18} 40 L${60 + s * 6} 36 Z` } })));
-  if (b.aero.fenders) part('fenders', 'Fenders', [-1, 1].map((s) => ({ tag: 'rect' as const, at: { x: X(s * reach) + s * 9 - 2, y: Y(lay[0][1]) - 13, width: 4, height: 26, rx: 2 } })));
-  if (b.aero.rearWing) part('rearWing', 'Rear wing', [{ tag: 'rect', at: { x: 32, y: 150, width: 56, height: 7, rx: 1.5 } }]);
-  if (b.aero.winglets) part('winglets', 'Winglets', [-1, 1].map((s) => ({ tag: 'rect' as const, at: { x: X(s * 1.3) - 2, y: 134, width: 4, height: 15, rx: 1.5 } })));
-  if (b.aero.diffuser) part('diffuser', 'Diffuser', [{ tag: 'rect', at: { x: 49, y: 134, width: 22, height: 9, rx: 1 } }]);
-  part('ctl', 'Control surfaces', [-1, 1].map((s) => ({ tag: 'path' as const, at: { d: `M${60 + s * 40} 116 L${60 + s * 44} 136 L${60 + s * 36} 134 Z` } })));
-  lay.forEach(([sx], i) => part(`em${i}`, `Emitter ${i + 1}`, [{ tag: 'circle', at: { cx: X(sx * reach), cy: Y(lay[i][1]), r: 6.4 } }]));
+  const order = Object.keys(dg.parts).sort((a, c) => (a.startsWith('em') ? 1 : 0) - (c.startsWith('em') ? 1 : 0)); // the emitters are drawn last, on top
+  for (const k of order) {
+    // an emitter is a round pod: drawn as a circle fitted to its outline
+    const round = (poly: [number, number][]): [number, number][] => { const xs = poly.map((p) => p[0]), zs = poly.map((p) => p[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2, r = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) / 2; return Array.from({ length: 24 }, (_, i) => [cx + Math.cos((i / 24) * 6.2832) * r, cz + Math.sin((i / 24) * 6.2832) * r]); };
+    const g = mk('g', { class: 'dl-part' }), els = dg.parts[k].map((poly) => mk('path', { d: path(k.startsWith('em') ? round(poly) : poly) }, g) as SVGElement), title = mk('title', {}, g);
+    for (const e of els) e.style.fill = condColor(1);
+    parts.set(k, { els, name: NAMES[k] ?? (k.startsWith('em') ? `Emitter ${Number(k.slice(2)) + 1}` : k), last: -2, title });
+  }
   const cap = document.createElement('div'); cap.className = 'dl-cap'; host.replaceChildren(svg, cap);
   const set = (key: string, h: number | undefined) => {
     const p = parts.get(key); if (!p || h === undefined) return; const pc = Math.max(0, Math.round(h * 100)); if (pc === p.last) return; p.last = pc;
     const gone = h <= 0;
     for (const e of p.els) { e.style.fill = gone ? 'rgba(20,22,28,.35)' : condColor(h); e.classList.toggle('gone', gone); }
-    p.title[0].textContent = `${p.name} · ${gone ? 'lost' : pc + '%'}`;
+    p.title.textContent = `${p.name} · ${gone ? 'lost' : pc + '%'}`;
   };
   let lastCap = '';
   return {

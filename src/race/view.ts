@@ -236,7 +236,12 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   // repeated trackside objects give the eye something to measure speed against
   const scatter = makeScatter(scene);
   const posts: { x: number; y: number; z: number }[] = [];
-  for (let s = 0; s < t.length; s += 18) for (const side of [1, -1]) { if (side < 0 && zoneD(t, s) >= 0) continue; const a = sampleAt(t, s); posts.push({ x: a.x + a.tz * side * (halfAt(t, s) + 2), y: elevAt(t, s), z: a.z - a.tx * side * (halfAt(t, s) + 2) }); }
+  for (let s = 0; s < t.length; s += 18) for (const side of [1, -1]) {
+    // along the pit road the lamp posts stand on the pit wall between the track and the lane, and only where the wall stands
+    const zd = side < 0 ? zoneD(t, s) : -1, inZone = zd >= 0, onWall = inZone && wallT(t, s) >= PIT.wall - 0.01; if (inZone && !onWall) continue;
+    const off = onWall ? leftHalf(t, s) + PIT.wall / 2 : halfAt(t, s) + 2, a = sampleAt(t, s);
+    posts.push({ x: a.x + a.tz * side * off, y: elevAt(t, s) + (onWall ? 1.15 : 0), z: a.z - a.tx * side * off });
+  }
   scatter(new THREE.BoxGeometry(0.22, 5, 0.22), tn(PALETTE.steelDark), posts.map((p) => ({ ...p, y: p.y + 2.5 })), true, true);
   scatter(new THREE.BoxGeometry(0.5, 0.6, 0.5), tn(PALETTE.sun, { emissive: new THREE.Color(PALETTE.sun), emissiveIntensity: 0.25 }), posts.map((p) => ({ ...p, y: p.y + 5.2 })), true);
 

@@ -9,7 +9,7 @@ import { type Layout, type Track, createTrack, groundHeight, halfAt, roughness, 
 import { KESTREL } from '../race/kestrel.ts';
 import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
-import { ahead, pitGeo, pitPilot, zoneD } from '../race/pit.ts';
+import { ahead, pitApproach, pitGeo, pitPilot, zoneD } from '../race/pit.ts';
 import { bakeFarShadow } from '../race/farshadow.ts';
 import { createSpeedBlur } from '../art/speedblur.ts';
 import { createAnimeFx } from '../art/anime.ts';
@@ -124,7 +124,9 @@ export function startRace(o: RaceOptions) {
   const aiCmd = (i: number, mine: boolean): Commands => { const c = race.cars[i]; return c.finished ? cooldown(c) : pilots[i](race, c, mine ? approach : approaches[i], STEP); };
   function tick() {
     // on the pit road with a stop asked for, the pit assist brakes and steers the car into its box (the driver chooses where to leave the track)
-    const hands = o.read(), assist = ai || car.finished ? null : pitPilot(race, car, false), player: Commands = { ...hands, ...(assist ?? {}), ride, pit: pitReq };
+    // B (a stop asked for) hands the car to the AI's pit driving from 520 m before the entry (it eases off the racing line, brakes, takes the entry), then to the pit assist on the road
+    const auto = pitReq && !ai && !car.finished && pitApproach(race, car) !== null; if (auto) car.tainted = true;
+    const hands = o.read(), assist = ai || car.finished ? null : auto ? aiCmd(pi, true) : pitPilot(race, car, pitReq), player: Commands = { ...hands, ...(assist ?? {}), ride, pit: pitReq };
     const cmds = race.cars.map((c, i): Commands => {
       if (i !== pi) return aiCmd(i, false);
       if (ai) c.tainted = true; // a lap the AI drove (or helped drive) says nothing about the player's own pace
@@ -354,7 +356,7 @@ export function startRace(o: RaceOptions) {
         boardClock -= dt; if (boardClock <= 0) { boardClock = 0.5; boardInfo = { lap: `LAP ${Math.max(1, order[0].lap)}/${LAPS}`, rows: order.slice(0, 6).map((c, i) => `${String(i + 1).padStart(2)}  ${c === car ? 'YOU' : (names.get(c.id) ?? '').toUpperCase().slice(0, 13)}`) }; }
         $('lapline').textContent = o.qualifying ? (car.lap > 0 ? 'FLYING LAP' : 'QUALIFYING  ·  RUN-UP') : `P${pos}/${N}  ·  LAP ${Math.max(1, car.lap)}/${LAPS}`;
         { const dl = $('dmgline'), ds = describe(car.dmg), g = pitGeo(TRACK), toSa = ahead(TRACK, car.s, g.sa), inZone = zoneD(TRACK, car.s) >= 0;
-          const pitTxt = car.pit ? `IN THE BOX  ·  ${car.pit.hold.toFixed(1)} s` : car.road ? (pitReq ? 'PIT LANE  ·  LIMITER  ·  BOXING' : 'PIT LANE  ·  LIMITER') : pitReq ? (toSa > 0 && toSa < 900 ? `BOX THIS LAP  ·  PIT ENTRY ${Math.round(toSa)} m ON THE LEFT` : inZone ? 'BOX THIS LAP  ·  PIT ENTRY' : 'BOX THIS LAP') : '';
+          const pitTxt = car.pit ? `IN THE BOX  ·  ${car.pit.hold.toFixed(1)} s` : car.road ? (pitReq || car.wantPit ? 'PIT LANE  ·  LIMITER  ·  BOXING' : 'PIT LANE  ·  LIMITER') : pitReq ? (toSa > 0 && toSa < 900 ? `BOX THIS LAP  ·  PIT ENTRY ${Math.round(toSa)} m ON THE LEFT` : inZone ? 'BOX THIS LAP  ·  PIT ENTRY' : 'BOX THIS LAP') : '';
           const txt = [...(car.pit ? [] : ds), pitTxt].filter(Boolean).join('  ·  '); dl.hidden = !txt; dl.textContent = txt; const pb = $('pitbtn'); pb.setAttribute('aria-pressed', String(pitReq || !!car.pit)); }
         { const b = Math.round(car.boost * 100), el = $('assist'), bad = car.malus > 0; el.hidden = b < 1 && !bad; if (bad) el.textContent = `RACE CONTROL MALUS −10%  ·  ${car.malus.toFixed(1)} s`; else if (b >= 1) el.textContent = `RACE CONTROL ASSIST +${b}%`; }
         $('times').textContent = `${clock(car.lap > 0 ? race.time - car.lapStart : 0)}${car.lapTimes.length ? `   best ${clock(Math.min(...car.lapTimes))}` : ''}`;

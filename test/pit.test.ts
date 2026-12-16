@@ -5,7 +5,7 @@ import { PROVING, createTrack, sampleAt, type Layout } from '../src/race/track.t
 import { KESTREL } from '../src/race/kestrel.ts';
 import { FAST } from './circuits.ts';
 import { STEP, applyDamage, createRace, step, wrapAngle } from '../src/race/sim.ts';
-import { PIT, ahead, pitGeo, zoneD } from '../src/race/pit.ts';
+import { PIT, ahead, pitGeo, pitPilot, zoneD } from '../src/race/pit.ts';
 import { createAi } from '../src/race/ai.ts';
 import { GRIND_FLOOR, HARD, damagedStats, grind, lostParts, newDamage, repairPlan, rollHit } from '../src/race/damage.ts';
 
@@ -116,4 +116,28 @@ test('the paper-model colour changes with every 1% of condition and the car mode
   const seen = new Set<string>(); for (let i = 0; i <= 100; i++) seen.add(condColor(i / 100)); assert.equal(seen.size, 101, 'a different colour for every percent');
   assert.equal([1, 0.9, 0.6, 0.4, 0.1, 0].map(stageOf).join(''), '012345'); assert.equal(ctlStage(1), 0); assert.equal(ctlStage(0.4), 4);
   const d = { em: [1, 1], aero: { frontWing: 1 }, ctl: 1 }, a = damageSig(d); d.em[1] = 0.98; assert.equal(damageSig(d), a, 'no rebuild for a scratch under 3%'); d.em[1] = 0.7; assert.notEqual(damageSig(d), a);
+});
+
+/** a human-driven car: `request` = pressed B 700 m before the entry (the AI stands in for the hands on the track); otherwise it is already on the pit road with its hands off */
+function manual(damaged: boolean, request: boolean) {
+  const track = createTrack(KESTREL), g = pitGeo(track), r = createRace({ format: { kind: 'sprint', laps: 3, trackId: track.id }, cars: [{ teamId: 't', driverId: 'p', build: build() }], drivers: [drv], seed: 9 }, track), c = r.cars[0], ai = createAi(drv);
+  const q0 = sampleAt(track, g.sa + (request ? -700 : 40)), lat0 = request ? 6 : -(g.W + PIT.fast), v0 = request ? 55 : 40;
+  c.x = q0.x + q0.tz * lat0; c.z = q0.z - q0.tx * lat0; c.s = q0.s; c.index = Math.round(q0.s / track.step); c.lat = lat0; c.heading = Math.atan2(q0.tx, q0.tz); c.vx = q0.tx * v0; c.vz = q0.tz * v0; c.y = c.ground + 0.6; c.lap = 2;
+  r.countdown = 0; if (damaged) { c.dmg.em[0] = 0.1; c.dmg.aero.frontWing = 0; applyDamage(c); }
+  let walls = 0, entered = false, out = false; const events: string[] = [];
+  while (r.time < 120 && !out) {
+    const hands = request ? ai(r, c, 'balanced', STEP) : { steer: 0, throttle: 0, ride: 'medium' as const }, assist = pitPilot(r, c, request);
+    if (process.env.DBG3 && request && damaged && r.time > 5.5 && r.time < 10 && Math.round(r.time * 60) % 10 === 0) console.log('T', r.time.toFixed(2), 'lat', c.lat.toFixed(1), 'hd', wrapAngle(c.heading - Math.atan2(sampleAt(track, c.s).tx, sampleAt(track, c.s).tz)).toFixed(3), 'v', Math.hypot(c.vx, c.vz).toFixed(0), 'assist', assist ? assist.steer.toFixed(2) + '/' + assist.throttle.toFixed(2) : '-', 'toSa', ahead(track, c.s, g.sa).toFixed(0));
+    step(r, [{ ...hands, ...(assist ?? {}), pit: request }]);
+    for (const e of r.events.splice(0)) { if (e.kind === 'wall' && zoneD(track, c.s) >= 0) { walls++; if (process.env.DBG) console.log('WALL', r.time.toFixed(1), zoneD(track, c.s).toFixed(0), c.lat.toFixed(1), Math.hypot(c.vx, c.vz).toFixed(0), c.road); } if (e.kind === 'pit') events.push(e.detail ?? ''); }
+    if (c.road) entered = true; if (entered && !c.road && zoneD(track, c.s) < 0) out = true;
+  }
+  return { c, walls, events, entered };
+}
+test('driving onto the pit road damaged is a pit stop without pressing anything', () => {
+  const hurt = manual(true, false); assert.ok(hurt.entered); assert.equal(hurt.c.pits, 1, `events ${hurt.events}`); assert.equal(lostParts(hurt.c.dmg), 0, 'repaired'); assert.equal(hurt.walls, 0); assert.ok(hurt.events.includes('fixed'));
+});
+test('B hands the approach to the assist: from the middle of the track, 700 m out, the car leaves the track, finds its box and is repaired', () => {
+  const b = manual(true, true); assert.equal(b.c.pits, 1, `events ${b.events}`); assert.equal(lostParts(b.c.dmg), 0); assert.equal(b.walls, 0); assert.ok(b.events.includes('fixed'));
+  const none = manual(false, true); assert.equal(none.c.pits, 0); assert.ok(none.events.includes('none'), 'nothing to fix: it just drives through');
 });

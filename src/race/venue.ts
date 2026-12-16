@@ -207,9 +207,10 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
   // the venue is laid out along a straight; a circuit with a short start straight (the Proving Loop) must not get masts out in its bends
   const clear = (x: number, z: number, margin: number) => { const wp = root.localToWorld(new THREE.Vector3(x, 0, z)), q = project(t, wp.x, wp.z).sample; return Math.hypot(wp.x - q.x, wp.z - q.z) >= halfAt(t, q.s) + margin; };
   for (let z = -230; z <= 630; z += 76) for (const s of [-1, 1]) {
-    const inPit = s < 0 && z > pg0.sa - 6 && z < pg0.sa + pg0.span + 6, mx = inPit ? -(W + PIT.wall + PIT.lane + 3.5) : s * (W + 6); // beside the pit road, they stand beyond its outer wall (and not at all where the garages are)
-    if (inPit && z > pg0.sa + PIT.run - 14 && z < pg0.sa + PIT.run + PIT.boxes * PIT.boxW + 14) continue;
-    if (clear(mx, z, 6)) masts.push({ x: mx, y: 0, z });
+    // beside the pit road the masts stand ON the pit wall, between the track and the lane (the entry and exit roads have no wall, so none there)
+    const inPit = s < 0 && z > pg0.sa - 6 && z < pg0.sa + pg0.span + 6, mx = inPit ? -(W + PIT.wall / 2) : s * (W + 6);
+    if (inPit && (z < pg0.sa + PIT.nose + 10 || z > pg0.sa + pg0.span - PIT.nose - 10)) continue;
+    if (clear(mx, z, inPit ? 0 : 6)) masts.push({ x: mx, y: inPit ? 1.15 : 0, z });
   }
   const mastRoot = new THREE.Group(); root.add(mastRoot);
   { const m2 = new THREE.InstancedMesh(mast, tn(PALETTE.steelDark), masts.length), dm = new THREE.Object3D(); const hg = outlineHull([mast]); const h2 = hg ? new THREE.InstancedMesh(hg.geometry, outlineMaterial, masts.length) : null; masts.forEach((p, i) => { dm.position.set(p.x, p.y, p.z); dm.updateMatrix(); m2.setMatrixAt(i, dm.matrix); h2?.setMatrixAt(i, dm.matrix); }); m2.castShadow = false; mastRoot.add(m2); if (h2) { h2.renderOrder = -1; mastRoot.add(h2); }
