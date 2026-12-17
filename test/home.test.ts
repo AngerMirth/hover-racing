@@ -1,38 +1,71 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FLAT, ITEMS } from '../src/home/flat.ts';
-import { canPlace, footprint, freeFits, place, pose, remove, validLayout } from '../src/home/slots.ts';
+import { COLOURS, FLOORS, ITEMS, WALLS, bounds, def } from '../src/home/catalogue.ts';
+import { GRID, WALLRUNS, blockers, canPlaceFloor, canPlaceWall, cellsOf, defaultHome, fits, pose, readHome, snapFloor, snapWall, validLayout, type HomeSave, type Placed } from '../src/home/grid.ts';
+import { newSave, parseSave } from '../src/core/build.ts';
 import { heading, walk, type Box } from '../src/home/walk.ts';
 
-const runs = FLAT.runs;
-test('the starter flat is furnished legally and the avatar starts in the open', () => {
-  assert.ok(validLayout(runs, ITEMS, FLAT.layout));
-  const boxes = FLAT.layout.filter((p) => ITEMS.find((d) => d.id === p.item)!.layer === 'floor').map((p) => footprint(runs.find((r) => r.id === p.run)!, p.at, ITEMS.find((d) => d.id === p.item)!));
-  const { x, z } = FLAT.spawn; assert.ok(boxes.every((b) => x < b.x0 - 0.3 || x > b.x1 + 0.3 || z < b.z0 - 0.3 || z > b.z1 + 0.3));
+const empty = (): HomeSave => ({ floor: [], wall: [], style: { floor: 0, wall: 0 } });
+const at = (id: string, i: number, j: number, rot: 0 | 1 | 2 | 3 = 0): Placed => ({ id, i, j, rot, colour: 0 });
+test('the starter flat is furnished legally and the avatar can start in the open', () => {
+  const l = defaultHome(); assert.ok(validLayout(l));
+  assert.ok(blockers(l).every((b) => -1.2 < b.x0 - 0.3 || -1.2 > b.x1 + 0.3 || 1.6 < b.z0 - 0.3 || 1.6 > b.z1 + 0.3));
 });
-test('a 2-slot sofa fits either pair of a 3-slot run and a 1-slot table takes what is left', () => {
-  const three = [{ id: 'w', x: 0, z: 0, ax: 1, az: 0, slots: 3 }];
-  assert.deepEqual(freeFits(three, ITEMS, [], 'w', 'sofa'), [0, 1]);
-  const a = place(three, ITEMS, [], 'w', 0, 'sofa')!; assert.ok(a);
-  assert.deepEqual(freeFits(three, ITEMS, a, 'w', 'sofa'), []); assert.deepEqual(freeFits(three, ITEMS, a, 'w', 'endtable'), [2]);
-  const b = place(three, ITEMS, [], 'w', 1, 'sofa')!; assert.deepEqual(freeFits(three, ITEMS, b, 'w', 'endtable'), [0]);
+test('every catalogue item has colours, a sensible footprint and fits somewhere in an empty flat', () => {
+  for (const d of ITEMS) { assert.ok(COLOURS[d.tint].length >= 4, d.id); if (d.layer !== 'wall') { assert.ok(fits(empty(), d.id).length > 0, d.id); assert.ok(d.cells.length > 0); } else assert.ok(canPlaceWall(empty(), { id: d.id, run: 'right', at: 0, colour: 0 }).ok); }
+  assert.ok(FLOORS.length >= 4 && WALLS.length >= 5);
 });
-test('items cannot overlap, leave the run, or hang where a window is; tall furniture covers the wall above it', () => {
-  const l = [{ run: 'living-back', at: 3, item: 'sofa' }];
-  assert.deepEqual(canPlace(runs, ITEMS, l, 'living-back', 4, 'endtable'), { ok: false, why: 'overlap' });
-  assert.deepEqual(canPlace(runs, ITEMS, l, 'living-back', 5, 'sofa'), { ok: false, why: 'range' });
-  assert.deepEqual(canPlace(runs, ITEMS, [], 'living-back', 0, 'art1'), { ok: false, why: 'blocked' });
-  assert.equal(canPlace(runs, ITEMS, l, 'living-back', 3, 'art2').ok, true); // a picture above a sofa
-  const t = [{ run: 'part-a', at: 0, item: 'bookshelf' }];
-  assert.deepEqual(canPlace(runs, ITEMS, t, 'part-a', 0, 'art1'), { ok: false, why: 'covered' });
-  assert.deepEqual(canPlace(runs, ITEMS, [{ run: 'part-a', at: 0, item: 'art1' }], 'part-a', 0, 'bookshelf'), { ok: false, why: 'covered' });
-  assert.equal(remove(l, 'living-back', 3, 'floor', ITEMS).length, 0);
+test('a 2-seater fits two cells along a wall; the L sofa needs its chaise cell free; wall furniture needs a wall behind it', () => {
+  const l = empty();
+  assert.equal(canPlaceFloor(l, at('sofa2', 3, 0)).ok, true);
+  assert.deepEqual(canPlaceFloor(l, at('sofa2', 3, 2)), { ok: false, why: 'wall' }); // mid-room: no wall behind it
+  assert.equal(canPlaceFloor(l, at('armchair', 3, 2)).ok, true);                       // free-standing items go anywhere
+  assert.equal(canPlaceFloor(l, at('sofaR', 3, 0)).ok, true); assert.deepEqual(cellsOf(def('sofaR')!, at('sofaR', 3, 0)).map((c) => c.join()), ['3,0', '4,0', '5,0', '5,1']);
+  assert.deepEqual(cellsOf(def('sofaL')!, at('sofaL', 3, 0)).map((c) => c.join()), ['3,0', '4,0', '5,0', '3,1']);
+  assert.deepEqual(canPlaceFloor({ ...l, floor: [at('pouf', 5, 1)] }, at('sofaR', 3, 0)), { ok: false, why: 'overlap' });
+  assert.deepEqual(canPlaceFloor({ ...l, floor: [at('pouf', 3, 1)] }, at('sofaL', 3, 0)), { ok: false, why: 'overlap' });
+  assert.equal(canPlaceFloor({ ...l, floor: [at('pouf', 3, 1)] }, at('sofaR', 3, 0)).ok, true);
 });
-test('placed items face into the room from every wall', () => {
-  const sofa = ITEMS.find((d) => d.id === 'sofa')!;
-  for (const r of runs) { const p = pose(r, 0, sofa), f = footprint(r, 0, sofa), c = { x: (f.x0 + f.x1) / 2, z: (f.z0 + f.z1) / 2 };
-    // the footprint's centre lies in front of the wall point, in the direction the item's +z axis (after yaw) points
-    const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw); assert.ok(Math.abs((c.x - p.x) * fz - (c.z - p.z) * fx) < 1e-9 + 0.5 * sofa.w, r.id); assert.ok((c.x - p.x) * fx + (c.z - p.z) * fz > 0, r.id); }
+test('items rotate: the same sofa faces west against the east wall and its cells run along it', () => {
+  const l = empty(), p = at('sofa3', 8, 1, 1); assert.equal(canPlaceFloor(l, p).ok, true);
+  assert.deepEqual(cellsOf(def('sofa3')!, p).map((c) => c.join()), ['8,1', '8,2', '8,3']);
+  const s = pose(def('sofa3')!, p); assert.ok(Math.abs(s.x - (GRID.X0 + 9)) < 1e-9 + 0.01 && Math.abs(s.yaw + Math.PI / 2) < 1e-9); // its back on the east wall, facing -x
+  assert.deepEqual(canPlaceFloor(l, at('sofa3', 8, 4, 1)), { ok: false, why: 'range' });
+});
+test('nothing straddles the half wall, and furniture backs onto it from either side', () => {
+  const l = empty(); assert.deepEqual(canPlaceFloor(l, at('sofa2', 5, 0)), { ok: false, why: 'split' });
+  assert.equal(canPlaceFloor(l, at('shelf1', 5, 1, 1)).ok, true);   // west of the partition, back to it, facing -x
+  assert.equal(canPlaceFloor(l, at('wardrobe1', 6, 1, 3)).ok, true); // east of it, facing +x
+  assert.deepEqual(canPlaceFloor(l, at('sofa2', 5, 3)), { ok: false, why: 'wall' });
+});
+test('rugs sit under furniture and do not block it', () => {
+  const l: HomeSave = { ...empty(), floor: [at('rugL', 2, 0)] }; assert.equal(canPlaceFloor(l, at('sofa3', 2, 0)).ok, true);
+  assert.deepEqual(canPlaceFloor(l, at('rugS', 3, 1)), { ok: false, why: 'overlap' });
+  assert.equal(blockers(l).length, 1); // just the half wall
+});
+test('pictures hang on free wall slots; the window and tall furniture block them', () => {
+  const l = empty(), h = (id: string, run: 'back' | 'right', n: number) => ({ id, run, at: n, colour: 0 });
+  assert.deepEqual(canPlaceWall(l, h('art1', 'back', 1)), { ok: false, why: 'blocked' });
+  assert.equal(canPlaceWall(l, h('art2', 'back', 3)).ok, true); assert.deepEqual(canPlaceWall(l, h('art3', 'back', 8)), { ok: false, why: 'range' });
+  assert.deepEqual(canPlaceWall({ ...l, wall: [h('art2', 'back', 3)] }, h('art1', 'back', 4)), { ok: false, why: 'overlap' });
+  const t: HomeSave = { ...l, floor: [at('wardrobe1', 4, 0)] }; assert.deepEqual(canPlaceWall(t, h('art1', 'back', 4)), { ok: false, why: 'covered' });
+  assert.deepEqual(canPlaceFloor({ ...l, wall: [h('art1', 'back', 4)] }, at('wardrobe1', 4, 0)), { ok: false, why: 'covered' });
+  assert.equal(WALLRUNS.right.slots, GRID.ROWS);
+});
+test('snapping finds the nearest legal spot and turns wall furniture to face the room', () => {
+  const l = empty(); const s = snapFloor(l, 'sofa2', 0, 0, 4.4, 0.5); assert.ok(s.ok && s.p.rot === 0 && s.p.j === 0);
+  const e = snapFloor(l, 'sofa2', 0, 0, 8.6, 2.5); assert.ok(e.ok && e.p.rot === 1 && e.p.i === 8, JSON.stringify(e)); // near the east wall it turns round
+  assert.equal(snapFloor(l, 'sofa2', 0, 0, 3.5, 4.5).ok, false);                                                         // mid-room: nothing fits, shows red
+  const w = snapWall(l, 'art2', 0, 'back', 0.9); assert.ok(w.ok && w.h.at >= 2);                                          // nudged off the window
+});
+test('layouts from a save are only trusted when legal; colours and styles survive a JSON round trip', () => {
+  const l = defaultHome(); l.floor[0].colour = 3; l.style = { floor: 2, wall: 4 }; assert.deepEqual(readHome(JSON.parse(JSON.stringify(l))), l);
+  assert.equal(readHome({ ...l, floor: [at('sofa2', 5, 0)] }), null); assert.equal(readHome(null), null); assert.equal(readHome({ floor: 1 }), null);
+  assert.equal(bounds(def('bed2')!).d, 2);
+});
+test('the decorated flat rides along in the save', () => {
+  const l = defaultHome(); l.floor.push(at('rugL', 0, 3)); l.style = { floor: 3, wall: 1 }; const back = parseSave(JSON.stringify({ ...newSave(), home: l }));
+  assert.ok(back); assert.deepEqual(readHome(back!.home), l); assert.equal(readHome(parseSave(JSON.stringify(newSave()))!.home), null); // an older save has no home: the starter furniture is used
 });
 test('walking slides along walls and furniture, stays inside, and passes a doorway', () => {
   const room: Box = { x0: 0, x1: 10, z0: 0, z1: 10 }, blocks: Box[] = [{ x0: 4, x1: 6, z0: 0, z1: 4 }];

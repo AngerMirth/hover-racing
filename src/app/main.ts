@@ -12,7 +12,8 @@ import { syncOutline } from '../art/toon.ts';
 import { type LookTarget, workshopArt } from '../art/workshop.ts';
 import { DIO, createDiorama } from '../art/diorama.ts';
 import { createHome } from '../art/home.ts';
-import { FLAT } from '../home/flat.ts';
+import { defaultHome, readHome } from '../home/grid.ts';
+import { createDecor } from './decor.ts';
 import { createInput } from './input.ts';
 import { renderScale, startRace } from './race.ts';
 import { fieldEdge, paceIndex, updateIndex } from '../core/adaptive.ts';
@@ -60,7 +61,7 @@ async function start() {
   const hot0: Record<string, [string, string]> = {}; for (const id of ['hot-track', 'hot-configure', 'hot-inspect', 'hot-report']) { const h = $(id); hot0[id] = [h.style.getPropertyValue('--x'), h.style.getPropertyValue('--y')]; }
   let car: CarModel | null = null, t = 0, yaw = 0.72, pitch = 0.27, dist = 9.4, spin = true, carYaw = 0.8;
   const rebuild = () => { car?.dispose(); if (car) scene.remove(car.group); car = buildCar(build(), damaged); scene.add(car.group); car.update(t, 1, drive()); };
-  Object.assign((window as unknown as { __hover: object }).__hover, { fz: (v: number | null) => dio._fz(v), proj: (x: number, y: number, z: number) => { const v = new THREE.Vector3(x, y, z).project(camera), r = renderer.domElement.getBoundingClientRect(); return [r.left + (v.x * 0.5 + 0.5) * r.width, r.top + (-v.y * 0.5 + 0.5) * r.height]; }, venue: (v: 'hq' | 'circuit') => { dio.setVenue(v); modeUi(); }, skip: (n: number) => { t += n; }, visit: (seed: number) => shop.newVisit(seed, t), reduce: (on: boolean) => shop.reduce(on), look: (to: LookTarget) => shop.look(to, t), focus: (on: boolean) => shop.focus(on, true), home: () => home, raceScene: () => race?.scene ?? null, raceView: () => race?.view ?? null, raceCamera: () => race?.camera ?? null }); // test hooks
+  Object.assign((window as unknown as { __hover: object }).__hover, { fz: (v: number | null) => dio._fz(v), proj: (x: number, y: number, z: number) => { const v = new THREE.Vector3(x, y, z).project(camera), r = renderer.domElement.getBoundingClientRect(); return [r.left + (v.x * 0.5 + 0.5) * r.width, r.top + (-v.y * 0.5 + 0.5) * r.height]; }, venue: (v: 'hq' | 'circuit') => { dio.setVenue(v); modeUi(); }, skip: (n: number) => { t += n; }, visit: (seed: number) => shop.newVisit(seed, t), reduce: (on: boolean) => shop.reduce(on), look: (to: LookTarget) => shop.look(to, t), focus: (on: boolean) => shop.focus(on, true), home: () => home, decor: () => decor, raceScene: () => race?.scene ?? null, raceView: () => race?.view ?? null, raceCamera: () => race?.camera ?? null }); // test hooks
   let race: ReturnType<typeof startRace> | null = null;
   const input = createInput({ ride: () => { if (race) return race.cycleRide(nextRide); save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused, pit: () => race?.togglePit() });
   const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: !inspect });
@@ -170,17 +171,17 @@ async function start() {
   // ---- camera: the workshop pose (drag to turn the car on its cradles) or the free Inspect camera (drag to orbit, wheel to zoom, car hovers)
   const el = renderer.domElement;
   let drag: { x: number; y: number } | null = null;
-  el.addEventListener('pointerdown', (e) => { if (view !== 'workshop' || paused) return; drag = { x: e.clientX, y: e.clientY }; spin = false; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointerdown', (e) => { if (view !== 'workshop' || paused || homeOn) return; drag = { x: e.clientX, y: e.clientY }; spin = false; el.setPointerCapture(e.pointerId); });
   el.addEventListener('pointermove', (e) => {
     if (!drag || paused) return;
     if (inspect) { yaw -= (e.clientX - drag.x) * 0.008; pitch = Math.min(1.45, Math.max(-0.02, pitch + (e.clientY - drag.y) * 0.006)); } else carYaw += (e.clientX - drag.x) * 0.01;
     drag = { x: e.clientX, y: e.clientY };
   });
   let downAt: { x: number; y: number } | null = null; const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-  const overMech = (e: PointerEvent) => { if (!d3 || inspect || view !== 'workshop') return false; const b = el.getBoundingClientRect(); ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(ndc, camera); return dio.pick(ray); };
+  const overMech = (e: PointerEvent) => { if (!d3 || inspect || view !== 'workshop' || homeOn) return false; const b = el.getBoundingClientRect(); ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(ndc, camera); return dio.pick(ray); };
   el.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY }; });
   const rayAt = (e: PointerEvent) => { const b = el.getBoundingClientRect(); ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(ndc, camera); return ray; };
-  const roomAt = (e: PointerEvent): RoomId | null => (d3 && !inspect && view === 'workshop' ? dio.pickRoom(rayAt(e)) : null);
+  const roomAt = (e: PointerEvent): RoomId | null => (d3 && !inspect && view === 'workshop' && !homeOn ? dio.pickRoom(rayAt(e)) : null);
   el.addEventListener('pointermove', (e) => { if (drag) return; const rm = roomAt(e); roomHover = rm; el.style.cursor = overMech(e) || (rm && rm !== roomNow) ? 'pointer' : ''; });
   el.addEventListener('pointerup', (e) => {
     if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 5 && !paused) {
@@ -206,11 +207,14 @@ async function start() {
     stage.hangar.visible = inspect; stage.catcher.visible = !inspect && !d3; stands.visible = !inspect && !homeOn; dio.show(d3 && !inspect && !homeOn); home.show(homeOn); $('shop').classList.toggle('home', homeOn); $('homeui').hidden = !homeOn; $('gohome').hidden = homeOn || inspect || !d3 || dio.venue() !== 'hq'; if (car) car.group.visible = !homeOn; $('shop').classList.toggle('d3', d3); const sc = stage.key.shadow.camera as THREE.OrthographicCamera, sz = homeOn ? 9 : d3 && !inspect ? (dio.venue() === 'circuit' ? 24 : [14, 17, 20, 22, 24][dio.level()]) : 6; Object.assign(sc, { left: -sz, right: sz, top: sz, bottom: -sz }); sc.updateProjectionMatrix(); stage.key.shadow.normalBias = d3 && !inspect ? 0.07 : 0.02; stage.key.shadow.bias = d3 && !inspect ? -0.0008 : -0.0004; stage.key.position.copy(LIGHT_DIR).multiplyScalar(homeOn ? 14 : d3 && !inspect && dio.level() > 2 ? 36 : 11); stage.key.shadow.map?.dispose(); stage.key.shadow.map = null; resize();
   }
   const toggleInspect = () => { inspect = !inspect; shop.focus(false, true); if (inspect) spin = true; modeUi(); };
-  const setHome = (on: boolean) => { if (on && (view !== 'workshop' || dio.venue() !== 'hq' || inspect)) return; homeOn = on; homeKeys.clear(); if (on) { setFocus(null); $('hometitle').textContent = FLAT.name; } modeUi(); };
+  // decorating: the home's layout lives in the save (save.home), so every edit marks the save as changed
+  const decor = createDecor({ home, el, camera, root: $('decor'), layout: () => home.layout, commit: (l) => { save.home = l; markDirty(); home.apply(l); }, setOpen: (on) => { $('shop').classList.toggle('deco', on); $('homedeco').textContent = on ? 'Done' : 'Decorate'; } });
+  const setHome = (on: boolean) => { if (on && (view !== 'workshop' || dio.venue() !== 'hq' || inspect)) return; if (!on) decor.close(); homeOn = on; homeKeys.clear(); if (on) { setFocus(null); home.apply(readHome(save.home) ?? defaultHome()); $('hometitle').textContent = 'Your flat'; } modeUi(); };
+  tap('homedeco', () => { if (decor.active()) decor.close(); else decor.open(); });
   tap('gohome', () => setHome(true)); tap('homeback', () => setHome(false));
   // while at home the walking keys belong to the avatar, not to the car controls (capture phase, so the car input never sees them); Esc goes back to the HQ
   const WALKKEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
-  addEventListener('keydown', (e) => { if (!homeOn || paused) return; if (e.code === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); setHome(false); return; } if (WALKKEYS.includes(e.code)) { e.stopImmediatePropagation(); e.preventDefault(); homeKeys.add(e.code); } }, true);
+  addEventListener('keydown', (e) => { if (!homeOn || paused) return; if (decor.active()) { if (decor.key(e.code) || WALKKEYS.includes(e.code)) { e.stopImmediatePropagation(); e.preventDefault(); } return; } if (e.code === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); setHome(false); return; } if (WALKKEYS.includes(e.code)) { e.stopImmediatePropagation(); e.preventDefault(); homeKeys.add(e.code); } }, true);
   addEventListener('keyup', (e) => { homeKeys.delete(e.code); }, true); addEventListener('blur', () => homeKeys.clear());
   tap('hot-inspect', toggleInspect); tap('dk-exit', toggleInspect);
   for (const r of ['low', 'medium', 'high'] as const) { const b = document.createElement('button'); b.dataset.r = r; b.textContent = r === 'medium' ? 'Mid' : r[0].toUpperCase() + r.slice(1); b.onclick = () => { save.settings.rideHeight = r; markDirty(); hud(); b.blur(); }; rides.append(b); }
@@ -420,7 +424,7 @@ async function start() {
     const showing = view === 'workshop';
     if (showing && homeOn && !paused) {
       const k = (c: string) => (homeKeys.has(c) ? 1 : 0), cw = el.clientWidth, ch = el.clientHeight;
-      home.update(dt, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'), k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown')); if (cw && ch) home.frame(camera, cw, ch);
+      home.update(dt, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'), k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown')); if (cw && ch) home.frame(camera, cw, ch, decor.width());
       stage.key.intensity = LIGHT.keyPower * 0.95; renderer.render(scene, camera); return;
     }
     if (paused || !showing || !car) { if (showing && paused) renderer.render(scene, camera); return; }

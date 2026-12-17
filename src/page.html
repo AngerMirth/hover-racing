@@ -211,7 +211,19 @@ body { background:#0c0f14; }
 #homeui{position:absolute;left:1.2%;top:2%;z-index:6;display:flex;gap:.9em;align-items:center} #homeui[hidden]{display:none}
 #hometitle{color:var(--k-text);paint-order:stroke fill;-webkit-text-stroke:4px var(--ink);font:700 13px var(--display);letter-spacing:.1em;text-transform:uppercase;pointer-events:none}
 #homehint{color:var(--k-text);paint-order:stroke fill;-webkit-text-stroke:4px var(--ink);font:700 12px var(--display);letter-spacing:.08em;text-transform:uppercase;pointer-events:none} #homehint kbd{margin-right:3px;-webkit-text-stroke:0}
-#shop.home #ui > :not(#homeui){display:none !important} #shop.home #bubble{display:none}
+#decor{position:absolute;right:0;top:0;bottom:0;width:272px;z-index:7;display:flex;flex-direction:column;background:rgba(17,21,28,.95);border-left:2px solid var(--ink);box-shadow:-10px 0 30px rgba(0,0,0,.4);color:var(--k-text);font-size:13px;box-sizing:border-box} #decor[hidden]{display:none}
+#dc-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:10px 10px 6px} #dc-tabs button{font:700 11px var(--display);letter-spacing:.1em;text-transform:uppercase;padding:5px 9px} #dc-tabs button.on{background:#3b2f19;border-color:var(--k-accent);color:#fff3d6}
+#dc-list{flex:1;overflow:auto;padding:4px 10px 8px;display:flex;flex-direction:column;gap:5px;min-height:0}
+#decor h4{margin:8px 0 4px;font:700 11px var(--display);letter-spacing:.14em;text-transform:uppercase;color:var(--k-dim)}
+.dc-card{display:flex;align-items:center;gap:10px;text-align:left;padding:6px 8px;font:600 13px var(--body)} .dc-card.on{background:#3b2f19;border-color:var(--k-accent)}
+.dc-fp{display:inline-grid;gap:2px;min-width:38px;justify-content:center;align-items:center;flex:none} .dc-fp i{width:9px;height:9px;background:transparent;border:1px dashed #4d586c;display:block} .dc-fp i.on{background:var(--k-accent);border:1px solid var(--k-accent)} .dc-fp i.wall{background:#8fb8ff;border:1px solid #8fb8ff;height:4px}
+.dc-row{display:flex;flex-wrap:wrap;gap:5px} .dc-sw{width:26px;height:26px;padding:0;border-radius:3px;border:2px solid #14121f} .dc-sw.on{outline:2px solid var(--k-accent);outline-offset:1px}
+#dc-sel{border-top:1px solid var(--k-line);padding:4px 10px 8px} #dc-sel:empty{display:none} #dc-sel .dc-row + .dc-row{margin-top:7px} #dc-sel button{padding:5px 9px;font:700 11px var(--display);letter-spacing:.08em;text-transform:uppercase} .dc-del{border-color:#a04030 !important;color:#ffb4a8}
+.dc-wide{width:100%;padding:7px;font:700 11px var(--display);letter-spacing:.08em;text-transform:uppercase}
+#dc-foot{border-top:1px solid var(--k-line);padding:8px 10px;color:var(--k-dim);font:500 12px var(--body)}
+#shop.home #ui > :not(#homeui):not(#decor){display:none !important}
+#shop.deco #homehint{display:none}
+@media (max-width:700px){#decor{width:200px}} #shop.home #bubble{display:none}
 #wkgrp{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 #wkleave.armed{background:#7a2a22;border-color:#e0604f;color:#fff}
 </style>
@@ -240,7 +252,8 @@ body { background:#0c0f14; }
     <div id="ui">
       <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="wkfps" role="switch" aria-pressed="false" title="Show frame rate and draw calls for this screen">FPS</button><button id="cashnow" title="Open the finances">$0</button><button id="gohome" hidden title="Walk around your place">Go home</button><button id="wkcash" title="Testing only: add $100,000,000 to the team's cash">+ $100M (testing)</button></div>
       <div id="roomchips"></div>
-      <div id="homeui" hidden><button id="homeback">&#9666; Back to HQ</button><span id="hometitle"></span><span id="homehint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span></div>
+      <div id="homeui" hidden><button id="homeback">&#9666; Back to HQ</button><button id="homedeco">Decorate</button><span id="hometitle"></span><span id="homehint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span></div>
+      <div id="decor" hidden><div id="dc-tabs"></div><div id="dc-list"></div><div id="dc-sel"></div><div id="dc-foot"></div></div>
       <button class="hot" id="hot-track" style="--x:14.5;--y:33;--d:0s">To the season</button>
       <button class="hot" id="hot-configure" style="--x:27;--y:73;--d:.6s">Configure car</button>
       <button class="hot" id="hot-inspect" style="--x:34;--y:37;--d:1.2s">Inspect</button>
