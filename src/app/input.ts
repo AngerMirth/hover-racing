@@ -1,10 +1,10 @@
 // Commands are separate from keys, so touch controls can send the same commands later.
 export interface Commands { steer: number; throttle: number }
-export const BINDINGS: Record<string, 'left' | 'right' | 'forward' | 'reverse' | 'ride' | 'pause'> = {
+export const BINDINGS: Record<string, 'left' | 'right' | 'forward' | 'reverse' | 'ride' | 'pause' | 'pit'> = {
   KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', KeyW: 'forward', ArrowUp: 'forward',
-  KeyS: 'reverse', ArrowDown: 'reverse', Space: 'ride', KeyP: 'pause', Escape: 'pause',
+  KeyS: 'reverse', ArrowDown: 'reverse', Space: 'ride', KeyP: 'pause', KeyB: 'pit', Escape: 'pause',
 };
-export function createInput(on: { ride(): void; pause(): void; paused(): boolean }) {
+export function createInput(on: { ride(): void; pause(): void; paused(): boolean; pit?(): void }) {
   const held = new Set<string>();
   const paint = () => document.querySelectorAll<HTMLElement>('[data-key]').forEach((e) => e.classList.toggle('on', held.has(e.dataset.key!)));
   addEventListener('keydown', (e) => {
@@ -16,6 +16,7 @@ export function createInput(on: { ride(): void; pause(): void; paused(): boolean
     if (a === 'pause') { if (!e.repeat) on.pause(); return; }
     if (on.paused()) return;
     if (a === 'ride' && !e.repeat) on.ride();
+    if (a === 'pit') { if (!e.repeat) on.pit?.(); return; }
     held.add(a); paint();
   });
   addEventListener('keyup', (e) => { const a = BINDINGS[e.code]; if (a) { if (a === 'ride') e.preventDefault(); held.delete(a); paint(); } });

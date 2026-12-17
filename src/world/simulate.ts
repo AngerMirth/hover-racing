@@ -1,4 +1,4 @@
-import { advance, configOf, currentSeason, nextRound, type Action } from './advance.ts';
+import { advance, configOf, currentSeason, nextRound, playerLeague, type Action } from './advance.ts';
 import { rng } from './rng.ts';
 import type { LeagueRound, World, WorldEvent } from './types.ts';
 
@@ -37,4 +37,14 @@ export function playRound(w: World, results: Record<string, LeagueRound>): { wor
   const all = { ...results };
   for (const lg of c.leagues) if (!all[lg.id]) all[lg.id] = simulateLeagueRound(w, lg.id, nr.round.id);
   return advance(w, { type: 'recordRound', roundId: nr.round.id, results: all } as Action);
+}
+
+/**
+ * The player's team forfeits this round: their car does not start (listed last among the non-finishers, no points), every other car and league is simulated as normal,
+ * the round is recorded and the season moves on one week. Only valid at an event.
+ */
+export function forfeitRound(w: World, driverId: string): { world: World; events: WorldEvent[] } {
+  const nr = nextRound(w); if (!nr) throw new Error('no event left on the calendar');
+  const lid = playerLeague(w), base = simulateLeagueRound(w, lid, nr.round.id);
+  return playRound(w, { [lid]: { order: base.order.filter((id) => id !== driverId), dnf: [...base.dnf.filter((id) => id !== driverId), driverId] } });
 }

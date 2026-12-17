@@ -1,6 +1,8 @@
 // Career-first data contracts. Racing code receives a RaceEntry and returns a RaceReport;
 // it never reads or writes career state directly.
 
+import type { Assets, Grades } from './parts.ts';
+
 export type Mount = 'stacked' | 'central' | 'spaced';
 export type ChassisId = 'needle' | 'maul' | 'warden';
 export type EngineId = 'cyclone' | 'lance';
@@ -22,6 +24,8 @@ export interface CarBuild {
   control: ControlId;            // always a matched pair
   aero: Aero;
   finish: Finish;
+  /** purchasable grade of each part (absent = standard); see core/parts.ts */
+  grades?: Grades;
   livery: string;
   number: number;
 }
@@ -52,7 +56,7 @@ export interface DriverProfile {
 export interface CarEntry { teamId: string; driverId: string; build: CarBuild; ride?: RideHeight; adjustableRide?: boolean; launchDelay?: number; /** driver edge from adaptive difficulty (0 = baseline), see core/adaptive.ts */ edge?: number }
 export interface Team { id: string; name: string; entries: CarEntry[] } // player: exactly 1; rivals: 1 or 2
 
-export interface RaceFormat { kind: 'sprint' | 'endurance'; laps: number; trackId: string }
+export interface RaceFormat { kind: 'sprint' | 'endurance' | 'qualifying'; laps: number; trackId: string }
 /** How one driver feels about another (0..1, 0.5 neutral). Rivals consult this when deciding whether to challenge. Filled in by the relationship system later. */
 export interface RaceRelation { from: string; to: string; regard: number; respect: number }
 /** cars are in grid order (first = pole). */
@@ -72,11 +76,16 @@ export interface CareerState {
 }
 
 /** Saved only outside races. There is deliberately no race state in here. */
+import type { HomeSave } from '../home/grid.ts';
 export interface SaveGame {
+  /** the player's flat: furniture, colours and room styles (absent until they first decorate) */
+  home?: HomeSave;
   version: 1 | 2;
   savedAt: number;
   career: CareerState;
   settings: { rideHeight: RideHeight };
   /** the persistent sporting world (added in version 2; older saves get one on load, see world/save.ts) */
   world?: import('../world/types.ts').World;
+  /** the team's money and parts stock (added with the parts system; older saves get one seeded from their car) */
+  assets?: Assets;
 }

@@ -1,5 +1,6 @@
 import type { CarBuild, ChassisId, ControlId, EngineId, RideHeight } from './types.ts';
 import { PANELS, RIDE } from './build.ts';
+import { modsOf } from './parts.ts';
 
 // Every component effect lives here and is calculated once (one level only). All numbers are tunable placeholders.
 export interface CarStats { cg: number; shield: number; ideal: RideHeight; mass: number; thrust: number; topSpeed: number; drag: number; grip: number; brake: number; turn: number; stability: number; lift: number }
@@ -42,17 +43,17 @@ const CONTROL: Record<ControlId, { turn: number; stability: number; drag: number
 const AERO = { frontWing: { grip: 1.2, turn: 0.04, stability: 0, drag: 0.016 }, canards: { grip: 0.6, turn: 0.035, stability: 0, drag: 0.01 }, fenders: { grip: 0.4, turn: 0, stability: 0.05, drag: -0.006 }, rearWing: { grip: 1.8, turn: 0, stability: 0.25, drag: 0.026 }, winglets: { grip: 0.4, turn: 0.01, stability: 0.12, drag: 0.006 }, diffuser: { grip: 1.2, turn: 0, stability: 0.08, drag: 0.004 } };
 
 export function carStats(b: CarBuild): CarStats {
-  const ch = CHASSIS[b.chassis], ctl = CONTROL[b.control], engines = b.engines.map((e) => ENGINE[e]);
-  const mass = ch.mass + engines[0].mass + engines[1].mass + (b.emitters - 4) * 0.012;
-  let grip = 0, turn = ctl.turn, stability = ctl.stability + ch.stability, drag = ctl.drag * ch.drag;
+  const ch = CHASSIS[b.chassis], ctl = CONTROL[b.control], engines = b.engines.map((e) => ENGINE[e]), pm = modsOf(b);
+  const mass = ch.mass * pm.massMul + engines[0].mass + engines[1].mass + pm.engineMass + (b.emitters - 4) * 0.012;
+  let grip = 0, turn = ctl.turn * pm.turn, stability = ctl.stability + ch.stability + pm.stab, drag = ctl.drag * ch.drag * pm.drag;
   for (const k of Object.keys(AERO) as (keyof typeof AERO)[]) if (b.aero[k]) { grip += AERO[k].grip; turn += AERO[k].turn; stability += AERO[k].stability; drag += AERO[k].drag; }
   return {
     cg: ch.cg, shield: PANELS[b.mount].sideProtection, ideal: 'medium' as RideHeight, // the ride height the car's parts are designed around; manufacturers may favour others later
     mass, drag, turn, stability,
-    thrust: (engines[0].thrust + engines[1].thrust) / mass,
-    topSpeed: (engines[0].top + engines[1].top) / 2 / Math.sqrt(drag),
+    thrust: (engines[0].thrust * pm.thrust0 + engines[1].thrust * pm.thrust1) / mass,
+    topSpeed: (engines[0].top * pm.top0 + engines[1].top * pm.top1) / 2 / Math.sqrt(drag),
     grip: 29 / mass ** 0.4 + grip,
     brake: 34 / Math.sqrt(mass),
-    lift: (GRAVITY * (3.5 + (b.emitters - 4) * 0.16)) / mass,
+    lift: (GRAVITY * (3.5 + (b.emitters - 4) * 0.16) * pm.lift) / mass,
   };
 }

@@ -7,14 +7,37 @@ import { INK, OUTLINE_PX } from './tokens.ts';
  * All toon materials share ONE shader program (the highlight and rim are uniforms), so the 20-car field costs no extra programs.
  */
 /**
- * Shadows end softly: the key light's shadow box follows the player, so without this a shadow is sliced off (and pops) at the box edge.
- * Fade the shadow out over the outer part of the box instead.
+ * Shadows beyond the moving shadow box. The key light's box follows the player (crisp, includes the cars); past its edge it fades out and the
+ * shadows of the fixed scenery (grandstands, gantries, masts) come from `farShadow`, a depth map of the whole circuit baked once. The two
+ * are blended over the last fifth of the box, so a stand's shadow on the track is there as far as the track can be seen, and never pops in.
+ * Only materials made by `toon()` carry the FAR_SHADOW define; everything else keeps three's own behaviour.
  */
+export const farShadow = { uFarMap: { value: null as THREE.Texture | null }, uFarMat: { value: new THREE.Matrix4() }, uFarOn: { value: 0 }, uFarTexel: { value: 1 / 4096 }, uFarBias: { value: 0.001 } };
 {
   const chunk = THREE.ShaderChunk.shadowmap_pars_fragment, cut = chunk.indexOf('getPointShadow');
   if (cut > 0 && !chunk.includes('shadowEdge')) {
-    const head = chunk.slice(0, cut).split('return mix( 1.0, shadow, shadowIntensity );').join('float shadowEdge = max( abs( shadowCoord.x - 0.5 ), abs( shadowCoord.y - 0.5 ) ) * 2.0;\n\t\t\tshadowIntensity *= 1.0 - smoothstep( 0.55, 0.98, shadowEdge );\n\t\t\treturn mix( 1.0, shadow, shadowIntensity );');
-    THREE.ShaderChunk.shadowmap_pars_fragment = head + chunk.slice(cut);
+    const far = `
+#if defined( FAR_SHADOW ) && defined( USE_SHADOWMAP )
+	uniform sampler2D uFarMap; uniform float uFarOn; uniform float uFarTexel; uniform float uFarBias;
+	#if NUM_DIR_LIGHT_SHADOWS > 0
+	varying vec4 vFarShadowCoord;
+	float farShadowAmount() {
+		if ( uFarOn < 0.5 ) return 1.0;
+		vec3 c = vFarShadowCoord.xyz / vFarShadowCoord.w;
+		if ( c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0 ) return 1.0;
+		float lit = 0.0;
+		for ( int i = -1; i <= 1; i ++ ) for ( int j = -1; j <= 1; j ++ ) lit += step( c.z - uFarBias, dot( texture2D( uFarMap, c.xy + vec2( float( i ), float( j ) ) * uFarTexel ), vec4( 255.0 / 256.0, 255.0 / 65536.0, 255.0 / 16777216.0, 1.0 / 16777216.0 ) ) );
+		return lit / 9.0;
+	}
+	#else
+	float farShadowAmount() { return 1.0; }
+	#endif
+#endif
+`;
+    const tail = 'float shadowEdge = max( abs( shadowCoord.x - 0.5 ), abs( shadowCoord.y - 0.5 ) ) * 2.0;\n\t\t\t'
+      + '#if defined( FAR_SHADOW )\n\t\t\tfloat nearShare = 1.0 - smoothstep( 0.8, 0.99, shadowEdge );\n\t\t\tfloat nearShadow = mix( 1.0, shadow, shadowIntensity );\n\t\t\tif ( nearShare > 0.999 ) return nearShadow;\n\t\t\treturn mix( mix( 1.0, farShadowAmount(), shadowIntensity ), nearShadow, nearShare );\n\t\t\t#else\n\t\t\tshadowIntensity *= 1.0 - smoothstep( 0.8, 0.99, shadowEdge );\n\t\t\treturn mix( 1.0, shadow, shadowIntensity );\n\t\t\t#endif';
+    const head = chunk.slice(0, cut).split('return mix( 1.0, shadow, shadowIntensity );').join(tail.replace(/\\n/g, '\n').replace(/\\t/g, '\t'));
+    THREE.ShaderChunk.shadowmap_pars_fragment = far + head + chunk.slice(cut);
   }
 }
 
@@ -36,6 +59,9 @@ export interface ToonOptions extends THREE.MeshToonMaterialParameters {
   /** highlight size: higher = smaller */
   size?: number;
   rim?: number;
+  /** Scenery form-shading (buildings, trees, rocks): a cool darker shade side, a lighter roof, darkening toward the ground (or the underside of a canopy) and a small
+   *  tone difference between copies. `base` is the geometry's lowest local y; `h` is the height in metres over which the ground darkening eases off. */
+  scenery?: { base: number; h: number; lo: number; hi?: number };
 }
 
 /**
@@ -54,15 +80,40 @@ export function attachFade(root: THREE.Object3D, state: FadeState) {
     m.onAfterRender = () => { fadeUniforms.uFade.value = 1; };
   });
 }
-export function toon({ spec = 0.3, size = 0.955, rim = 0.22, ...p }: ToonOptions = {}) {
+/** Materials for buildings, floors and furniture: no rim light. The rim is a hard step on how edge-on a surface is to the camera, and on a big flat wall that edge-on line sweeps across it as the camera zooms. */
+export const arch = (o: ToonOptions = {}) => toon({ rim: 0, ...o });
+export function toon({ spec = 0.3, size = 0.955, rim = 0.22, scenery, ...p }: ToonOptions = {}) {
   const m = new THREE.MeshToonMaterial({ gradientMap: gradient(), ...p });
-  m.customProgramCacheKey = () => 'toon-v2';
+  m.customProgramCacheKey = () => (scenery ? 'toon-v3-scn' : 'toon-v3'); m.defines = { ...m.defines, FAR_SHADOW: '', ...(scenery ? { SCENERY: '' } : {}) };
   m.onBeforeCompile = (s) => {
+    for (const k of Object.keys(farShadow)) s.uniforms[k] = farShadow[k as keyof typeof farShadow];
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\n#if defined( FAR_SHADOW ) && defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0\nuniform mat4 uFarMat; varying vec4 vFarShadowCoord;\n#endif\n#ifdef SCENERY\nuniform float uBaseY; varying float vHt; varying float vSeed;\n#endif')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef SCENERY
+      { float sy = length(modelMatrix[1].xyz); vec2 at = modelMatrix[3].xz;
+        #ifdef USE_INSTANCING
+        sy *= length(instanceMatrix[1].xyz); at += instanceMatrix[3].xz;
+        #endif
+        vHt = (position.y - uBaseY) * sy; vSeed = fract(sin(dot(at, vec2(12.9898, 78.233))) * 43758.5453); }
+      #endif`)
+      .replace('#include <shadowmap_vertex>', '#include <shadowmap_vertex>\n#if defined( FAR_SHADOW ) && defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0\nvFarShadowCoord = uFarMat * shadowWorldPosition;\n#endif');
+    if (scenery) { s.uniforms.uBaseY = { value: scenery.base }; s.uniforms.uAoH = { value: scenery.h }; s.uniforms.uAoLo = { value: scenery.lo }; s.uniforms.uAoHi = { value: scenery.hi ?? 1 }; }
     s.uniforms.uSpec = { value: spec }; s.uniforms.uSize = { value: size }; s.uniforms.uRim = { value: rim }; s.uniforms.uFade = fadeUniforms.uFade; s.uniforms.uFadeDir = fadeUniforms.uFadeDir;
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uSpec; uniform float uSize; uniform float uRim; uniform float uFade; uniform float uFadeDir;')
+      .replace('#include <common>', '#include <common>\nuniform float uSpec; uniform float uSize; uniform float uRim; uniform float uFade; uniform float uFadeDir;\n#ifdef SCENERY\nuniform float uAoH; uniform float uAoLo; uniform float uAoHi; varying float vHt; varying float vSeed;\n#endif')
       .replace('#include <opaque_fragment>', `{
         ${FADE_GLSL}
+        #ifdef SCENERY
+        {
+          #if NUM_DIR_LIGHTS > 0
+          float away = smoothstep(0.08, -0.25, dot(normal, directionalLights[0].direction));
+          outgoingLight *= mix(vec3(1.04, 1.0, 0.94), vec3(0.58, 0.65, 0.86), away);
+          #endif
+          outgoingLight *= 1.0 + 0.09 * max(0.0, dot(normal, normalize(mat3(viewMatrix) * vec3(0.0, 1.0, 0.0))));
+          outgoingLight *= mix(uAoLo, uAoHi, smoothstep(0.0, uAoH, vHt)) * (0.93 + 0.14 * vSeed);
+        }
+        #endif
         vec3 vd = normalize(vViewPosition);
         outgoingLight += vec3(0.62, 0.86, 1.0) * step(0.74, 1.0 - saturate(dot(normal, vd))) * uRim;
         #if NUM_DIR_LIGHTS > 0
@@ -171,7 +222,7 @@ export function lowDetail(root: THREE.Object3D, minRadius = 0.3) {
     const cheap = src.transparent ? new THREE.MeshBasicMaterial({ color: '#16385a' })
       : (src as unknown as THREE.MeshBasicMaterial).isMeshBasicMaterial ? new THREE.MeshBasicMaterial({ color: src.color, toneMapped: false })
       : toon({ color: src.color, map: src.map ?? null, side: THREE.DoubleSide, spec: 0.15, rim: 0.1 });
-    group.add(new THREE.Mesh(merged, cheap)); mats.push(cheap); geos.push(merged);
+    const pm = new THREE.Mesh(merged, cheap); pm.castShadow = !src.transparent; pm.receiveShadow = true; group.add(pm); mats.push(cheap); geos.push(merged); // the stand-in casts the same shadow, so a car's shadow never changes when the model does
   }
   const hull = inked.length ? outlineHull(inked) : null; inked.forEach((g) => g.dispose());
   if (hull) { group.add(hull); geos.push(hull.geometry); }

@@ -2,16 +2,22 @@ import * as THREE from 'three';
 import { startChase, stepChase } from './chase.ts';
 import { attachFade, type FadeState } from '../art/toon.ts';
 import type { Approach, CarBuild, DriverProfile, RideHeight } from '../core/types.ts';
-import { buildCar, type CarModel } from '../art/car.ts';
+import { buildCar, damageSig, type CarModel } from '../art/car.ts';
 import { makeField } from '../core/field.ts';
 import { LIVERIES } from '../core/build.ts';
-import { type Layout, type Track, createTrack, groundHeight, halfAt, roughness } from '../race/track.ts';
+import { type Layout, type Track, createTrack, groundHeight, halfAt, roughness, sampleAt } from '../race/track.ts';
 import { KESTREL } from '../race/kestrel.ts';
 import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
+import { ahead, pitApproach, pitGeo, pitPilot, zoneD } from '../race/pit.ts';
+import { bakeFarShadow } from '../race/farshadow.ts';
 import { createSpeedBlur } from '../art/speedblur.ts';
+import { createAnimeFx } from '../art/anime.ts';
 import { SUN, SHADOW_DIST, SHADOW_HALF, SHADOW_MAP, buildTrackScene } from '../race/view.ts';
 import { createAudio } from './audio.ts';
+import { describe, repairPlan } from '../race/damage.ts';
+import { money } from '../core/parts.ts';
+import { createDoll } from './dmgdoll.ts';
 
 const FIELD = 20, GRID_SLOT = 11;
 /** Detail tiers: every car is inked at every distance (the distant stand-ins have their own hull). `quality` steps down on slow machines (frame rate under ~30 for 1.5 s):
@@ -20,12 +26,16 @@ const quality = { near: 60, step: 0, slow: 0 }, inkRange = () => (quality.step =
 /** Render resolution: supersampled while the machine is coping (clean ink lines), native-or-1.5 once the quality tier has stepped down. */
 /** Speed blur on or off (kept for the session). */
 let blurOn = true;
+/** Anime effects (radial speed lines, comic impacts) on or off (kept for the session). */
+let animeOn = false;
+/** The comic impact graphics (starbursts, glint sparks, cartoon puffs) are built but switched off: the user found them too much (2026-12-11). Anime mode keeps the normal collision effects. */
+const ANIME_IMPACTS = false;
 export const renderScale = () => (quality.step === 0 ? Math.min(2, Math.max(devicePixelRatio, 1.5)) : Math.min(devicePixelRatio, 1.5));
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
-export interface RaceOptions { layout?: Layout; edge?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[] }): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
+export interface RaceOptions { layout?: Layout; edge?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number } }): string }; /** a qualifying lap: the field is the player's car alone, one flying lap from a rolling start; `onLap` gets the time (seconds) and returns a line for the results panel */ qualifying?: { onLap(time: number): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
 
 /** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
 const CAMS = {
@@ -39,19 +49,19 @@ export function startRace(o: RaceOptions) {
   const layout = o.layout ?? KESTREL, TRACK: Track = createTrack(layout), LAPS = o.laps ?? layout.laps ?? 4;
   const seed = o.seed ?? ((Date.now() & 0x7fffffff) || 1);
   const { entry, field } = o.field ?? makeField({ teamId: 'player-team', driverId: o.driver.id, build: o.build }, o.driver, seed, FIELD, GRID_SLOT, o.edge ?? 0);
-  const race = createRace({ format: { kind: 'sprint', laps: LAPS, trackId: TRACK.id }, ...entry, seed }, TRACK);
+  const race = createRace({ format: { kind: o.qualifying ? 'qualifying' : 'sprint', laps: o.qualifying ? 1 : LAPS, trackId: TRACK.id }, ...entry, seed }, TRACK);
   const N = race.cars.length, pi = race.cars.findIndex((c) => c.id === o.driver.id), car = race.cars[pi];
   setRide(car, o.ride); // rivals are already on the height they committed to; only the player's team can change during the race
   const approaches = field.map((f) => f.approach), names = new Map(entry.drivers.map((d) => [d.id, d.name])), byId = new Map(race.cars.map((c) => [c.id, c]));
   const pilots = entry.drivers.map((d) => createAi(d));
 
-  const built0 = performance.now(), view = buildTrackScene(TRACK, o.environment);
-  const models: { full: CarModel; proxy: CarModel["proxy"]; fs: FadeState; ps: FadeState }[] = race.cars.map((c, i) => {
-    const full = buildCar(entry.cars[i].build), proxy = full.proxy; view.scene.add(full.group, proxy.group); const fs: FadeState = { v: 1, dir: 1 }, ps: FadeState = { v: 0, dir: -1 }; attachFade(full.group, fs); attachFade(proxy.group, ps); return { full, proxy, fs, ps };
+  const built0 = performance.now(), view = buildTrackScene(TRACK, o.environment), farBake = bakeFarShadow(o.renderer, view.scene, TRACK, SUN); // the fixed scenery's shadows for the whole circuit, baked before any car exists
+  const models: { full: CarModel; proxy: CarModel["proxy"]; fs: FadeState; ps: FadeState; sig: string }[] = race.cars.map((c, i) => {
+    const full = buildCar(entry.cars[i].build), proxy = full.proxy; view.scene.add(full.group, proxy.group); const fs: FadeState = { v: 1, dir: 1 }, ps: FadeState = { v: 0, dir: -1 }; attachFade(full.group, fs); attachFade(proxy.group, ps); return { full, proxy, fs, ps, sig: damageSig(c.dmg) };
   });
   const buildMs = Math.round(performance.now() - built0);
   const camera = new THREE.PerspectiveCamera(48, 1, 0.5, 1500), lance = o.build.engines.filter((e) => e === 'lance').length / 2, audio = createAudio(lance);
-  let ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z), shake = 0, banner = '', bannerFor = 0, count = -1, startTotal = race.countdown, done = false, t = 0;
+  let pitReq = false, ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z), shake = 0, banner = '', bannerFor = 0, count = -1, startTotal = race.countdown, done = false, t = 0;
   const wasAir = new Map<string, boolean>();
   let warm = 0, mode: CamMode = o.ai ? 'follow' : 'race', zoom = 1, showFps = false, fpsAcc = 0, fpsN = 0, towerClock = 0, boardClock = 0, boardInfo: { lap: string; rows: string[] } | undefined, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
   let prev = race.cars.map(pose);
@@ -86,31 +96,48 @@ export function startRace(o: RaceOptions) {
     $('approaches').hidden = !ai;
     document.querySelectorAll<HTMLElement>('#approaches button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.a === approach)));
   }
-  controls(); $('results').hidden = true; $('mute').textContent = 'Sound on';
-  const viewBtn = () => { $('view').textContent = CAMS[mode].label; $('fps').setAttribute('aria-pressed', String(showFps)); $('blur').setAttribute('aria-pressed', String(blurOn)); $('fpsline').hidden = !showFps; };
+  controls(); $('results').hidden = true; $('finishbox').hidden = true; $('finishing').hidden = true; $('mute').textContent = 'Sound on';
+  const viewBtn = () => { $('view').textContent = CAMS[mode].label; $('fps').setAttribute('aria-pressed', String(showFps)); $('blur').setAttribute('aria-pressed', String(blurOn)); $('anime').setAttribute('aria-pressed', String(animeOn)); $('fpsline').hidden = !showFps; };
   viewBtn();
   const wheel = (e: WheelEvent) => { e.preventDefault(); zoom = Math.max(0.7, Math.min(1.6, zoom * Math.exp(e.deltaY * 0.001))); };
   $('racecanvas').addEventListener('wheel', wheel, { passive: false });
   // Hold the left mouse button to orbit the camera around the car; let go and it eases back to the normal chase view.
   let orbYaw = 0, orbPitch = 0, tYaw = 0, tPitch = 0, orbDrag = false, ox = 0, oy = 0; // the mouse sets the targets; the camera eases to them every frame, so a slower or uneven mouse rate never shows as stepping
+  let lookBack = false;
+  const keyBack = (down: boolean) => (e: KeyboardEvent) => { if (e.code === 'KeyC' && !e.repeat && !e.ctrlKey && !e.metaKey) lookBack = down; };
+  const kd = keyBack(true), ku = keyBack(false), bd = () => { lookBack = true; }, bu = () => { lookBack = false; };
+  window.addEventListener('keydown', kd); window.addEventListener('keyup', ku); window.addEventListener('blur', bu);
+  const backBtn = $('back'); backBtn.addEventListener('pointerdown', bd); backBtn.addEventListener('pointerup', bu); backBtn.addEventListener('pointerleave', bu); backBtn.addEventListener('pointercancel', bu);
   const rc = $('racecanvas'); rc.style.touchAction = 'none';
   const pdown = (e: PointerEvent) => { if (e.button !== 0) return; orbDrag = true; ox = e.clientX; oy = e.clientY; try { rc.setPointerCapture(e.pointerId); } catch { /* ignore */ } };
   const pmove = (e: PointerEvent) => { if (!orbDrag) return; tYaw -= (e.clientX - ox) * 0.006; tPitch = Math.max(-0.3, Math.min(1.1, tPitch + (e.clientY - oy) * 0.005)); ox = e.clientX; oy = e.clientY; };
   const pup = (e: PointerEvent) => { if (orbDrag) { const w = wrapAngle(tYaw); orbYaw -= tYaw - w; tYaw = 0; tPitch = 0; } orbDrag = false; try { rc.releasePointerCapture(e.pointerId); } catch { /* ignore */ } };
   rc.addEventListener('pointerdown', pdown); rc.addEventListener('pointermove', pmove); rc.addEventListener('pointerup', pup); rc.addEventListener('pointercancel', pup);
 
+  /** A car that has taken the flag eases off and drifts to the nearer side of the racing surface, out of the way of those still racing. */
+  function cooldown(c: CarState): Commands {
+    const speed = Math.hypot(c.vx, c.vz), side = c.lat >= 0 ? 1 : -1, goal = side * Math.max(0, TRACK.core - 3.5);
+    const off = c.lat + Math.max(-2.5, Math.min(2.5, goal - c.lat)), aim = sampleAt(TRACK, c.s + 14 + speed * 0.5);
+    const err = wrapAngle(Math.atan2(aim.x + aim.tz * off - c.x, aim.z - aim.tx * off - c.z) - c.heading);
+    return { steer: Math.max(-1, Math.min(1, err * 1.4 - c.yawRate * 0.25)), throttle: -0.3, ride: c.ride };
+  }
+  const aiCmd = (i: number, mine: boolean): Commands => { const c = race.cars[i]; return c.finished ? cooldown(c) : pilots[i](race, c, mine ? approach : approaches[i], STEP); };
   function tick() {
-    const player: Commands = { ...o.read(), ride };
+    // on the pit road with a stop asked for, the pit assist brakes and steers the car into its box (the driver chooses where to leave the track)
+    // B (a stop asked for) hands the car to the AI's pit driving from 520 m before the entry (it eases off the racing line, brakes, takes the entry), then to the pit assist on the road
+    const auto = pitReq && !ai && !car.finished && pitApproach(race, car) !== null; if (auto) car.tainted = true;
+    const hands = o.read(), assist = ai || car.finished ? null : auto ? aiCmd(pi, true) : pitPilot(race, car, pitReq), player: Commands = { ...hands, ...(assist ?? {}), ride, pit: pitReq };
     const cmds = race.cars.map((c, i): Commands => {
-      if (i !== pi) return pilots[i](race, c, c.finished ? 'defensive' : approaches[i], STEP);
+      if (i !== pi) return aiCmd(i, false);
       if (ai) c.tainted = true; // a lap the AI drove (or helped drive) says nothing about the player's own pace
-      return ai || c.finished ? pilots[i](race, c, c.finished ? 'defensive' : approach, STEP) : player;
+      return ai || c.finished ? aiCmd(i, true) : player;
     });
     if (ai) ride = cmds[pi].ride; // taking back control keeps the height the AI was using
     prev = race.cars.map(pose); step(race, cmds);
     // start lights: five come on one by one, then all go out after a hold that varies from race to race
     const lit = race.countdown <= 0 ? 0 : Math.min(5, Math.floor((startTotal - race.countdown) / 0.5) + 1);
-    if (lit !== count) { if (lit > count && lit > 0) audio?.beep(440); if (lit === 0 && count > 0) { say('GO', 0.8); audio?.beep(880); } count = lit; document.querySelectorAll<HTMLElement>('#lights i').forEach((e, k) => e.classList.toggle('on', k < lit)); $('lights').classList.toggle('gone', lit === 0 && race.time > 1.5); }
+    if (lit !== count) { if (lit > count && lit > 0) audio?.beep(440); if (lit === 0 && count > 0) { say('GO', 0.8); audio?.beep(880); } count = lit; document.querySelectorAll<HTMLElement>('#lights i').forEach((e, k) => e.classList.toggle('on', k < lit)); }
+    $('lights').classList.toggle('gone', lit === 0 && race.countdown <= 0 && race.time > 1.5); // checked every step: the lights change only once, but the box must still go once the race is under way
     for (; seen < race.events.length; seen++) {
       const e = race.events[seen], power = Number(e.detail) || 6, mine = e.cars.includes(car.id);
       if (e.kind === 'limit' && mine) say(e.detail === 'warning' ? 'TRACK LIMITS · WARNING' : e.detail === 'final' ? 'TRACK LIMITS · FINAL WARNING' : 'TRACK LIMITS · PENALTY −10% FOR 5 s', e.detail === 'penalty' ? 2.2 : 1.6);
@@ -118,47 +145,87 @@ export function startRace(o: RaceOptions) {
         const cs = e.cars.map((id) => byId.get(id)!), mx = cs.reduce((a, c) => a + c.x, 0) / cs.length, mz = cs.reduce((a, c) => a + c.z, 0) / cs.length, my = cs.reduce((a, c) => a + c.y, 0) / cs.length;
         const near = Math.hypot(mx - car.x, mz - car.z) < 45;
         if (mine || near) view.burst(mx, my + 0.2, mz, cs[0].vx * 0.4, cs[0].vz * 0.4, mine ? Math.min(40, 10 + power * 3) : 12);
+        if ((mine || near) && power >= 3) animeHit(mx, my + 0.6, mz, Math.min(1, power / 10) * (mine ? 1 : 0.8));
         if (mine) shake = Math.max(shake, Math.min(0.5, power * 0.03));
         if (mine || near) audio?.impact(e.kind === 'contact' ? 'car' : 'wall', power, mine ? 1 : 0.3 * (1 - Math.hypot(mx - car.x, mz - car.z) / 45));
       }
-      if (e.kind === 'bottomed' && mine) { view.burst(car.x, car.ground + 0.1, car.z, car.vx * 0.5, car.vz * 0.5, 36); shake = Math.min(0.5, power * 0.035); audio?.impact('land', power); say('BOTTOMED OUT'); }
+      if (e.kind === 'bottomed' && mine) { view.burst(car.x, car.ground + 0.1, car.z, car.vx * 0.5, car.vz * 0.5, 36); shake = Math.min(0.5, power * 0.035); animeHit(car.x, car.ground + 0.5, car.z, Math.min(1, power / 12)); audio?.impact('land', power); say('BOTTOMED OUT'); }
+      if (e.kind === 'damage' && mine) { say(`DAMAGE  ·  ${(e.detail ?? '').toUpperCase()}`, 2.6); shake = Math.max(shake, 0.3); }
+      if (e.kind === 'pit' && mine) { const w = (e.detail ?? '').split(':'); if (w[0] === 'in') { pitReq = false; say(`IN THE BOX  ·  ${w[1]} PART${w[1] === '1' ? '' : 'S'} TO FIT`, 2.2); } else if (w[0] === 'fixed') say('REPAIRS DONE  ·  GO', 1.4); else if (w[0] === 'none') { pitReq = false; say('NOTHING TO FIX', 1.4); } else if (w[0] === 'lane') say('PIT LANE  ·  LIMITER', 1.4); else if (w[0] === 'out') say('BACK ON TRACK', 1.2); }
       if (e.kind === 'spin' && mine) { say('CONTROL LOST  ·  CATCHING IT'); audio?.spin(); shake = Math.max(shake, 0.15); }
       if (e.kind === 'ride' && mine) { const rank = { low: 0, medium: 1, high: 2 } as const, now = rank[e.detail as keyof typeof rank]; audio?.servo(now > heardRide); heardRide = now; }
       if (e.kind === 'dive' && e.cars[1] === car.id) say(`${(names.get(e.cars[0]) ?? '').split(' ').pop()?.toUpperCase()} DIVES`, 1.2);
       if (e.kind === 'lap' && mine && Number(e.detail) < LAPS) say(`LAP ${Number(e.detail) + 1}  ·  ${clock(car.lapTimes[car.lapTimes.length - 1])}`, 2);
-      if (e.kind === 'finish' && mine) { finish(); o.onResult?.({ bestClean: car.bestClean, build: o.build, track: TRACK }); }
+      if (e.kind === 'finish' && mine) { if (o.qualifying) qualified(); else { finish(); o.onResult?.({ bestClean: car.bestClean, build: o.build, track: TRACK }); } }
     }
   }
-  /** A championship round is final: once the player is home the rest of the field is run to the flag at once so the championship gets the full order. */
-  /** The simulation is paused while it runs. It is done in slices of about 5 ms between frames (it used to run in one go and freeze the game for about a second). */
-  let settling = false;
+  /** The race runs on in real time after the player takes the flag. A box offers Leave (the rest of the race is run behind a cover, however long that takes) or Continue (watch it out; the final results come when the last car is home, and only then). */
+  let phase: 'racing' | 'asked' | 'waiting' | 'closing' | 'over' = 'racing', finishedAt = 0, settling = false;
+  const everyoneHome = () => race.cars.every((c) => c.finished);
   function finish() {
-    done = true; say('');
-    if (o.season && race.cars.some((c) => !c.finished)) {
-      settling = true; const cap = race.time + 150;
-      const slice = () => {
-        const t0 = performance.now();
-        while (race.cars.some((c) => !c.finished) && race.time < cap && performance.now() - t0 < 5) step(race, race.cars.map((c, i): Commands => pilots[i](race, c, c.finished ? 'defensive' : approaches[i], STEP)));
-        if (race.cars.some((c) => !c.finished) && race.time < cap) { setTimeout(slice, 0); return; }
-        seen = race.events.length - 1; settling = false; report();
-      };
-      slice(); return;
-    }
-    report();
+    done = true; say(''); finishedAt = race.time;
+    if (everyoneHome()) { phase = 'over'; report(); return; }
+    phase = 'asked'; $('finishtitle').textContent = `Race finished: ${ordinal(race.finishOrder.indexOf(car.id) + 1)}!`; $('finishbox').hidden = false;
   }
+  /** The flying lap is done: nothing else to watch, so the result goes straight up. */
+  function qualified() {
+    done = true; phase = 'over'; say(''); const lap = car.lapTimes[0], line = o.qualifying!.onLap(lap), list = $('laps'); list.textContent = '';
+    const li = document.createElement('li'); li.textContent = `Qualifying lap: ${clock(lap)}`; list.append(li);
+    $('total').textContent = line; $('results').querySelector('strong')!.textContent = 'Qualifying complete'; $('again').hidden = true; $('results').hidden = false;
+  }
+  const onContinue = () => { if (phase !== 'asked') return; phase = 'waiting'; $('finishbox').hidden = true; };
+  /** Runs the rest of the race to the flag without drawing it, behind the cover (about 30 ms at a time so the cover stays alive). */
+  function closeOut() {
+    if (phase === 'closing' || phase === 'over') return;
+    phase = 'closing'; $('finishbox').hidden = true; $('finishing').hidden = false; settling = true; const cap = race.time + 150;
+    const slice = () => {
+      if (gone) return;
+      const t0 = performance.now();
+      while (!everyoneHome() && race.time < cap && performance.now() - t0 < 30) step(race, race.cars.map((_, i): Commands => aiCmd(i, i === pi)));
+      if (!everyoneHome() && race.time < cap) { setTimeout(slice, 0); return; }
+      seen = race.events.length - 1; settling = false; phase = 'over'; $('finishing').hidden = true; report();
+    };
+    setTimeout(slice, 60);
+  }
+  let gone = false;
+  /** Each frame: when the last car is home (or a stuck one has had two minutes) the race is over. */
+  function checkEnd() {
+    if (phase !== 'asked' && phase !== 'waiting') return;
+    if (everyoneHome()) { phase = 'over'; $('finishbox').hidden = true; report(); } else if (phase === 'waiting' && race.time > finishedAt + 120) closeOut();
+  }
+  $('finish-continue').addEventListener('click', onContinue); $('finish-leave').addEventListener('click', closeOut);
+  /** everything the player's car cost to repair: the pit stops, plus what is still broken when the flag falls (mended in the workshop) */
+  const doll = createDoll($('doll'), car.build);
+  const repairCost = () => car.repairCost + repairPlan(car.build, car.dmg).cost;
   function report() {
-    let note = ''; if (o.season) { note = o.season.onRace({ order: [...race.finishOrder], dnf: race.cars.filter((c) => !c.finished).map((c) => c.id) }); }
+    let note = ''; if (o.season) { note = o.season.onRace({ order: [...race.finishOrder], dnf: race.cars.filter((c) => !c.finished).map((c) => c.id), repairs: { cost: repairCost(), pits: car.pits } }); }
     const order = standings(), pos = order.indexOf(car) + 1, best = Math.min(...car.lapTimes), list = $('laps'); list.textContent = '';
     order.slice(0, 10).concat(pos > 10 ? [car] : []).forEach((c) => { const li = document.createElement('li'), p = order.indexOf(c) + 1; li.textContent = `${p}. ${c === car ? 'You' : names.get(c.id)}${c === car ? '' : c.finished ? '' : ' (still racing)'}`; if (c === car) li.style.color = 'var(--accent)'; list.append(li); });
     const own = car.lapTimes.map((x, i) => `L${i + 1} ${clock(x)}${x === best ? '*' : ''}`).join('  ');
-    $('total').textContent = `You finished ${ordinal(pos)} of ${N}. Total ${clock(race.time)}, best lap ${clock(best)}. ${own}. Contacts: ${race.events.filter((e) => e.kind === 'contact' && e.cars.includes(car.id)).length}. Barrier hits: ${race.events.filter((e) => e.kind === 'wall' && e.cars[0] === car.id).length}.${note ? ' ' + note : ''}`;
+    $('total').textContent = `You finished ${ordinal(pos)} of ${N}. Total ${clock(race.time)}, best lap ${clock(best)}. ${own}. Contacts: ${race.events.filter((e) => e.kind === 'contact' && e.cars.includes(car.id)).length}. Barrier hits: ${race.events.filter((e) => e.kind === 'wall' && e.cars[0] === car.id).length}.${!o.season && (car.pits || repairCost()) ? ` Pit stops: ${car.pits}. Repairs would have cost ${money(repairCost())} (not charged on the test track).` : ''}${note ? ' ' + note : ''}`;
+    $('again').hidden = true; // the only way on from the final results is to leave
     $('results').hidden = false;
   }
 
   const FX_FULL = 95, FX_END = 230;
   const blur = createSpeedBlur(o.renderer); let paused0 = false, blurS = 0, blurAcc = 0, blurPrev = 0, blurAmt = 0, blurX = 0.5, blurY = 0.4;
-  let shMap = SHADOW_MAP; // halves (to 1024) on a machine that is struggling
+  const anime = createAnimeFx(o.renderer), hv = new THREE.Vector3(); let animeAmt = 0, headX = 0, headZ = 1, animeX = 0.5, animeY = 0.9, animeBack = false; view.setAnime(animeOn);
+  /** A comic-style impact starburst where something hit (only while the anime effects are on). size 0..1. */
+  let lastHit = -9; const animeHit = (wx: number, wy: number, wz: number, size: number) => { if (!ANIME_IMPACTS || !animeOn || quality.step >= 3) return; const nowT = performance.now() / 1000; if (nowT - lastHit < 0.25 && size < 0.8) return; lastHit = nowT; hv.set(wx, wy, wz).project(camera); if (hv.z > 1 || Math.abs(hv.x) > 1.15 || Math.abs(hv.y) > 1.15) return; anime.hit(hv.x * 0.5 + 0.5, hv.y * 0.5 + 0.5, size * Math.min(1, Math.max(0.3, 22 / Math.hypot(wx - camera.position.x, wy - camera.position.y, wz - camera.position.z)))); };
+  let shMap = Math.min(SHADOW_MAP, o.renderer.capabilities.maxTextureSize); view.key.shadow.mapSize.set(shMap, shMap); // steps down (2048, then 1024) on a machine that is struggling
+  const setShadowMap = (n: number) => { if (n >= shMap) return; shMap = n; view.key.shadow.mapSize.set(n, n); view.key.shadow.map?.dispose(); view.key.shadow.map = null; };
+  // the first frames also draw the scene looking every way, so nothing (textures, buffers) is uploaded for the first time when the camera is turned round
+  const warmCam = camera.clone(); let warmN = 18;
+  /** a car's model shows damage in steps (see art/car.ts): when any part moves to another step the model is rebuilt to match (a rebuild is rare: a few per race) */
+  function refit(i: number) {
+    const m = models[i], c = race.cars[i], sig = damageSig(c.dmg); if (sig === m.sig) return;
+    view.scene.remove(m.full.group, m.proxy.group); m.full.dispose(); m.proxy.dispose();
+    const full = buildCar(entry.cars[i].build, c.dmg), proxy = full.proxy; view.scene.add(full.group, proxy.group);
+    const fs: FadeState = { v: m.fs.v, dir: m.fs.dir }, ps: FadeState = { v: m.ps.v, dir: m.ps.dir }; attachFade(full.group, fs); attachFade(proxy.group, ps);
+    models[i] = { full, proxy, fs, ps, sig };
+  }
   function placeCar(i: number, a: number, dt: number, paused: boolean, isPlayer: boolean) {
+    refit(i);
     const c = race.cars[i], m = models[i], p = prev[i];
     const x = p.x + (c.x - p.x) * a, y = p.y + (c.y - p.y) * a, z = p.z + (c.z - p.z) * a, h = p.h + wrapAngle(c.heading - p.h) * a, ground = groundHeight(TRACK, c.s, c.lat);
     const dist = Math.hypot(x - camera.position.x, z - camera.position.z), band = 14, fFull = isPlayer ? 1 : Math.max(0, Math.min(1, (quality.near + band - dist) / (2 * band))), showFull = fFull > 0, showProxy = fFull < 1;
@@ -173,28 +240,39 @@ export function startRace(o: RaceOptions) {
   }
 
   return {
-    camera, scene: view.scene, view,
+    camera, scene: view.scene, view, /** test hook */ sim: race, carId: car.id,
+    /** ask for a pit stop at the next pit entry (or take the request back) */
+    togglePit() { if (ai) { say('THE AI DECIDES WHEN TO PIT'); return; } if (car.pit || car.finished || o.qualifying) return; pitReq = !pitReq; say(pitReq ? 'BOX THIS LAP  ·  TAKE THE PIT ENTRY' : 'STAYING OUT', 1.4); },
     cycleRide(next: (r: RideHeight) => RideHeight) { if (!ai) ride = next(ride); },
     setAi(v: boolean) { ai = v; controls(); say(v ? `AI DRIVING  ·  ${approach.toUpperCase()}` : 'YOU HAVE CONTROL'); },
     setApproach(a: Approach) { approach = a; controls(); say(a.toUpperCase()); },
     pause(v: boolean) { audio?.pause(v); },
     cycleView() { mode = mode === 'race' ? 'follow' : 'race'; viewBtn(); },
     toggleFps() { showFps = !showFps; viewBtn(); },
+    /** True once the player has taken the flag but the race is not yet over (Pause then Leave should finish the race, not abandon it). */
+    playerHome() { return phase === 'asked' || phase === 'waiting'; },
+    /** Run the rest of the race and show the final results. */
+    closeOut,
     toggleBlur() { blurOn = !blurOn; if (!blurOn) blurS = 0; viewBtn(); },
+    toggleAnime() { animeOn = !animeOn; view.setAnime(animeOn); viewBtn(); },
     /** Draw the race (with the speed blur when it is on). */
-    render() { const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 ? 0 : blurAmt), blurX, blurY); }, // forceBlur: test hook
+    render() { if (settling) return;
+      if (warmN > 0) { // looks every way once, drawn into a few pixels with the shadow map left alone, so it costs almost nothing
+        if (warmN % 3 === 0) { const r = o.renderer, vp = r.getViewport(new THREE.Vector4()), sh = r.shadowMap.autoUpdate; warmCam.copy(camera); warmCam.rotateY(((18 - warmN) / 3 + 1) * Math.PI / 3); warmCam.updateMatrixWorld(true); r.shadowMap.autoUpdate = false; r.setViewport(0, 0, 8, 5); r.render(view.scene, warmCam); r.setViewport(vp); r.shadowMap.autoUpdate = sh; }
+        warmN--; }
+      const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 ? 0 : blurAmt), blurX, blurY); if (animeOn && quality.step < 3) { const hk = (window as unknown as { __hover?: { forceAnime?: number; forceHit?: number[] | null } }).__hover; if (hk?.forceHit) { const fh = hk.forceHit as unknown as number[][]; for (const q of Array.isArray(fh[0]) ? fh : [hk.forceHit]) anime.hit(q[0], q[1], q[2], q[3] ?? 0, q[4]); hk.forceHit = null; } anime.render(hk?.forceAnime ?? (paused0 ? 0 : animeAmt), animeX, animeY, animeBack); } }, // forceAnime / forceHit: test hooks // forceBlur: test hook
     mute() { if (audio) $('mute').textContent = audio.toggleMute() ? 'Sound off' : 'Sound on'; },
     frame(dt: number, paused: boolean) {
-      paused0 = paused;
+      paused0 = paused; if (!paused) anime.update(dt);
       fpsAcc += dt; fpsN++;
       if (fpsAcc > 0.5) { if (showFps) $('fpsline').textContent = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms  ·  ${N} cars  ·  tier ${quality.step}/${quality.near} m  ·  built in ${buildMs} ms  ·  rival edge ${(o.edge ?? 0).toFixed(2)}`; const fps = fpsN / fpsAcc;
         warm++;
         if (warm > 8) quality.slow = fps < 30 ? quality.slow + 1 : Math.max(0, quality.slow - 1);
-        if (warm > 8 && quality.slow >= 3) { quality.slow = 0; quality.step++; if (quality.step >= 2 && shMap > 1024) { shMap = 1024; view.key.shadow.mapSize.set(1024, 1024); view.key.shadow.map?.dispose(); view.key.shadow.map = null; } if (quality.step > 2) quality.near = Math.max(35, quality.near - 12); o.onQuality?.(); }
+        if (warm > 8 && quality.slow >= 3) { quality.slow = 0; quality.step++; if (quality.step >= 2) setShadowMap(1024); if (quality.step > 2) quality.near = Math.max(35, quality.near - 12); o.onQuality?.(); }
         fpsAcc = fpsN = 0; }
       const w = $('racecanvas'); camera.aspect = w.clientWidth / Math.max(1, w.clientHeight);
       if (!paused) {
-        t += dt; acc += dt; while (acc >= STEP) { if (!settling) tick(); acc -= STEP; }
+        t += dt; acc += dt; while (acc >= STEP) { if (!settling) tick(); acc -= STEP; } checkEnd();
         bannerFor -= dt; shake *= Math.exp(-7 * dt); view.tick(dt); view.update(t, boardInfo);
       }
       // draw between the last two simulation steps so motion stays smooth on any screen
@@ -217,11 +295,11 @@ export function startRace(o: RaceOptions) {
         const cx = chase.x - Math.sin(camYaw) * back, cz = chase.z - Math.cos(camYaw) * back, cy = Math.max(ground + (mode === 'race' ? 4 : 1.8), camY + height);
         let px = cx + jig(), py = cy + jig(), pz = cz + jig(), lx = cx + Math.sin(camYaw) * reach, ly = cy - Math.tan(pitch) * reach, lz = cz + Math.cos(camYaw) * reach;
         { const k = 1 - Math.exp(-(orbDrag ? 24 : 6) * dt); orbYaw += (tYaw - orbYaw) * k; orbPitch += (tPitch - orbPitch) * k; } // ease toward the mouse, or back to the chosen camera on release
-        const orb = Math.abs(orbYaw) + Math.abs(orbPitch);
+        const yawNow = orbYaw + (lookBack ? Math.PI : 0), orb = Math.abs(yawNow) + Math.abs(orbPitch);
         if (orb > 0.0005) { // the whole camera rig swings about the car (camera and what it looks at together), so passing through the default view has no step in height or aim
           const fx = x, fy = y + 1.2, fz = z, dx = px - fx, dy = py - fy, dz = pz - fz, r = Math.hypot(dx, dy, dz);
-          const el0 = Math.asin(Math.max(-1, Math.min(1, dy / r))), el = Math.max(0.05, Math.min(1.45, el0 + orbPitch)), c = Math.cos(orbYaw), sn = Math.sin(orbYaw);
-          const az = Math.atan2(dx, dz) + orbYaw;
+          const el0 = Math.asin(Math.max(-1, Math.min(1, dy / r))), el = Math.max(0.05, Math.min(1.45, el0 + orbPitch)), c = Math.cos(yawNow), sn = Math.sin(yawNow);
+          const az = Math.atan2(dx, dz) + yawNow;
           const turn = (ax: number, az0: number) => [ax * c + az0 * sn, az0 * c - ax * sn] as const; // rotate a horizontal offset about the car's vertical axis
           const [lx2, lz2] = turn(lx - fx, lz - fz);
           px = fx + r * Math.cos(el) * Math.sin(az); py = Math.max(ground + 1, fy + r * Math.sin(el)); pz = fz + r * Math.cos(el) * Math.cos(az);
@@ -235,7 +313,14 @@ export function startRace(o: RaceOptions) {
           const want = Math.min(1, Math.max(0, (speed - 22) / 65) * 0.7 + Math.min(1, blurAcc / 14) * 0.4 * Math.min(1, speed / 10));
           blurS += (want - blurS) * (1 - Math.exp(-5 * Math.min(dt, 0.05)));
           blurAmt = blurOn && quality.step < 2 ? blurS * 0.055 : 0;
+          animeAmt = animeOn ? Math.min(1, Math.max(0, (blurS - 0.15) / 0.8)) : 0;
           if (blurAmt > 0.004) { camera.updateMatrixWorld(); const v = new THREE.Vector3(x, y + 0.6, z).project(camera); blurX = v.x * 0.5 + 0.5; blurY = v.y * 0.5 + 0.5; }
+          if (animeOn) { // the anime lines all radiate from the spot the camera is heading for (far down the direction of travel); when the camera looks the other way, from the spot it came from and the flow reverses
+            camera.updateMatrixWorld(); const sp0 = Math.hypot(car.vx, car.vz), e = camera.matrixWorld.elements;
+            if (sp0 > 3) { const kh = 1 - Math.exp(-9 * Math.min(dt, 0.05)); headX += (car.vx / sp0 - headX) * kh; headZ += (car.vz / sp0 - headZ) * kh; const hl = Math.hypot(headX, headZ) || 1; headX /= hl; headZ /= hl; }
+            animeBack = headX * -e[8] + headZ * -e[10] < 0; const sg = animeBack ? -1 : 1;
+            hv.set(e[12] + headX * sg * 800, e[13], e[14] + headZ * sg * 800).project(camera); animeX = Math.min(3, Math.max(-2, hv.x * 0.5 + 0.5)); animeY = Math.min(3, Math.max(-2, hv.y * 0.5 + 0.5));
+          }
         }
         camera.fov = fov; camera.updateProjectionMatrix();
         // gantry beams would hang between the camera and the car, so they step aside as it passes
@@ -267,9 +352,12 @@ export function startRace(o: RaceOptions) {
         const load = Math.abs(car.steer) * Math.min(1, Math.max(0, (speed - 9) / 17));
         audio?.drive({ speed, throttle: car.throttle, power: car.power, load, slide: car.slide, rough: roughness(TRACK, car.s, car.lat) * (car.airborne ? 0 : 1) });
         const order = standings(), pos = order.indexOf(car) + 1;
-        $('speed').textContent = String(Math.round(speed * 3.6));
+        $('speed').textContent = String(Math.round(speed * 3.6)); doll.update(car.dmg);
         boardClock -= dt; if (boardClock <= 0) { boardClock = 0.5; boardInfo = { lap: `LAP ${Math.max(1, order[0].lap)}/${LAPS}`, rows: order.slice(0, 6).map((c, i) => `${String(i + 1).padStart(2)}  ${c === car ? 'YOU' : (names.get(c.id) ?? '').toUpperCase().slice(0, 13)}`) }; }
-        $('lapline').textContent = `P${pos}/${N}  ·  LAP ${Math.max(1, car.lap)}/${LAPS}`;
+        $('lapline').textContent = o.qualifying ? (car.lap > 0 ? 'FLYING LAP' : 'QUALIFYING  ·  RUN-UP') : `P${pos}/${N}  ·  LAP ${Math.max(1, car.lap)}/${LAPS}`;
+        { const dl = $('dmgline'), ds = describe(car.dmg), g = pitGeo(TRACK), toSa = ahead(TRACK, car.s, g.sa), inZone = zoneD(TRACK, car.s) >= 0;
+          const pitTxt = car.pit ? `IN THE BOX  ·  ${car.pit.hold.toFixed(1)} s` : car.road ? (pitReq || car.wantPit ? 'PIT LANE  ·  LIMITER  ·  BOXING' : 'PIT LANE  ·  LIMITER') : pitReq ? (toSa > 0 && toSa < 900 ? `BOX THIS LAP  ·  PIT ENTRY ${Math.round(toSa)} m ON THE LEFT` : inZone ? 'BOX THIS LAP  ·  PIT ENTRY' : 'BOX THIS LAP') : '';
+          const txt = [...(car.pit ? [] : ds), pitTxt].filter(Boolean).join('  ·  '); dl.hidden = !txt; dl.textContent = txt; const pb = $('pitbtn'); pb.setAttribute('aria-pressed', String(pitReq || !!car.pit)); }
         { const b = Math.round(car.boost * 100), el = $('assist'), bad = car.malus > 0; el.hidden = b < 1 && !bad; if (bad) el.textContent = `RACE CONTROL MALUS −10%  ·  ${car.malus.toFixed(1)} s`; else if (b >= 1) el.textContent = `RACE CONTROL ASSIST +${b}%`; }
         $('times').textContent = `${clock(car.lap > 0 ? race.time - car.lapStart : 0)}${car.lapTimes.length ? `   best ${clock(Math.min(...car.lapTimes))}` : ''}`;
         document.querySelectorAll<HTMLElement>('#ridebar span').forEach((e) => { e.classList.toggle('on', e.dataset.r === car.ride); e.classList.toggle('pend', e.dataset.r === car.pending && car.pending !== car.ride); });
@@ -289,6 +377,6 @@ export function startRace(o: RaceOptions) {
         drawMap();
       }
     },
-    dispose() { blur.dispose(); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); audio?.close(); },
+    dispose() { gone = true; window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', bu); blur.dispose(); anime.dispose(); farBake.dispose(); $('finish-continue').removeEventListener('click', onContinue); $('finish-leave').removeEventListener('click', closeOut); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); doll.dispose(); audio?.close(); },
   };
 }

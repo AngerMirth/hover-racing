@@ -7,6 +7,7 @@ import { buildVenue, type BoardInfo } from './venue.ts';
 import { makeScatter, type Spot } from './scatter.ts';
 import { BRANDS, drawBrand, brandMaterial, type Brand } from '../art/brands.ts';
 import { type Track, elevAt, groundHeight, halfAt, sampleAt, project } from './track.ts';
+import { PIT, laneOuter, leftHalf, pitGeo, wallT, zoneD } from './pit.ts';
 
 const FONT = "'Chakra Petch', 'Arial Narrow', sans-serif";
 const repeat = (t: THREE.Texture) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
@@ -16,7 +17,7 @@ const HAZE = '#f3c48c';
 /** Where the sun is, as a direction from the world (the key light and the painted sun in the sky both use it, so shadows point away from it). */
 export type Identity = 'prestige' | 'urban' | 'remote';
 /** The key light's shadow box (metres across = 2 x SHADOW_HALF) follows the player; shadows fade out toward its edge. */
-export const SHADOW_HALF = 36, SHADOW_MAP = 2048, SHADOW_DIST = 90;
+export const SHADOW_HALF = 56, SHADOW_MAP = 2048, SHADOW_DIST = 300;
 export const SUN = new THREE.Vector3(24, 17, -11).normalize();
 
 /** A strip following the track. at(s, i) returns [lateral, height] for across-step i. */
@@ -89,7 +90,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   dome.renderOrder = -10; dome.frustumCulled = false; scene.add(dome);
 
   const key = new THREE.DirectionalLight('#ffd49a', LIGHT.keyPower); key.castShadow = true; key.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
-  Object.assign(key.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, far: 220 }); key.shadow.normalBias = 0.03; key.shadow.intensity = 0.82;
+  Object.assign(key.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, far: 640 }); key.shadow.normalBias = 0.03; key.shadow.intensity = 0.82;
   scene.add(key, key.target, new THREE.HemisphereLight('#9fcfff', '#e3a56c', 1.15));
 
   // the land: broad hand-painted patches of two or three greens and ochres, repeated across the whole ground
@@ -142,7 +143,9 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     c.strokeStyle = '#d9604c'; c.lineWidth = 9; for (let k = -256; k < 512; k += 96) { c.beginPath(); c.moveTo(k, 256); c.lineTo(k + 256, 0); c.stroke(); }
     c.fillStyle = INK; c.fillRect(0, 0, 4, 256); c.fillRect(252, 0, 4, 256);
   }));
-  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 1, 3, (s, i) => [side * (core(s) + i * (halfAt(t, s) - core(s))), elevAt(t, s) - 0.01], 14, tn('#ffffff', { map: runoffTex })));
+  // the barrier line on the left is the pit wall's line through the pit zone (race/pit.ts): `hw` is the half-width on a side, `outer` the far edge of the paved ground
+  const hw = (side: number, s: number) => (side < 0 ? leftHalf(t, s) : halfAt(t, s)), outer = (side: number, s: number) => (side < 0 ? laneOuter(t, s) : halfAt(t, s));
+  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 1, 3, (s, i) => [side * (core(s) + i * (hw(side, s) - core(s))), elevAt(t, s) - 0.01], 14, tn('#ffffff', { map: runoffTex })));
   // raised kerbs at the inside edge of the racing surface through corners (painted for now; they do not yet act on the car)
   const kerbTex = repeat(canvas(32, 64, (c) => { c.fillStyle = '#fff3d6'; c.fillRect(0, 0, 32, 64); c.fillStyle = '#e8412f'; c.fillRect(0, 0, 32, 32); c.fillStyle = INK; c.fillRect(0, 0, 32, 3); c.fillRect(0, 32, 32, 3); c.fillRect(0, 0, 3, 64); c.fillRect(29, 0, 3, 64); }));
   const kerbMat = tn('#ffffff', { map: kerbTex }); for (const k of [kerbMat]) { k.polygonOffset = true; k.polygonOffsetFactor = -2; k.polygonOffsetUnits = -4; }
@@ -170,7 +173,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     c.fillStyle = '#93a24c'; c.fillRect(32, 0, 32, 64); c.fillStyle = '#7f9444'; for (let i = 0; i < 6; i++) c.fillRect(34 + r() * 26, r() * 60, 3, 8);
     c.fillStyle = INK; c.fillRect(0, 0, 2, 64);
   }));
-  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 2, 4, (s, i) => { const h = halfAt(t, s), e = elevAt(t, s), drop = Math.max(10, (e - gy) * 3); return [side * (h + [0, 7, 7 + drop][i]), i === 2 ? gy : e - 0.02]; }, 20, tn('#ffffff', { map: vergeTex })));
+  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 2, 4, (s, i) => { const h = outer(side, s), e = elevAt(t, s), drop = Math.max(10, (e - gy) * 3); return [side * (h + [0, 7, 7 + drop][i]), i === 2 ? gy : e - 0.02]; }, 20, tn('#ffffff', { map: vergeTex })));
 
   const chevrons = repeat(canvas(256, 256, (c) => { c.fillStyle = '#2b2540'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#ffc23d'; for (let y = 0; y < 256; y += 85) { c.beginPath(); c.moveTo(0, y); c.lineTo(128, y + 55); c.lineTo(256, y); c.lineTo(256, y + 30); c.lineTo(128, y + 85); c.lineTo(0, y + 30); c.fill(); } }));
   chevrons.repeat.set(4, 1);
@@ -198,16 +201,48 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const wallTex = repeat(canvas(4096, 64, (c) => wallOrder.forEach((id, k) => drawBrand(c, BRANDS[id], k * 256, 0, 256, 64))));
   for (const side of [1, -1]) {
     const tex = wallTex.clone(); tex.needsUpdate = true;
-    const g = ribbon(t, 0, t.length, 1, 3, (s, i) => [side * halfAt(t, s), (side > 0 ? i : 1 - i) * 1.15 + elevAt(t, s)], 1, tn('#ffffff', { map: tex }));
+    const fh = (s: number) => (side < 0 && zoneD(t, s) >= 0 ? wallT(t, s) / PIT.wall : 1); // the left barrier stands only where the pit wall does: the entry and exit roads are open
+    const g = ribbon(t, 0, t.length, 1, 3, (s, i) => [side * hw(side, s), (side > 0 ? i : 1 - i) * 1.15 * fh(s) + elevAt(t, s)], 1, tn('#ffffff', { map: tex }));
     const uv = g.geometry.getAttribute('uv'); for (let k = 0; k < uv.count; k++) { const across = uv.getX(k), s = uv.getY(k); uv.setXY(k, (side > 0 ? s : -s) / 70, side > 0 ? across : 1 - across); }
     // the coping: a bright cap (teal on the right-hand wall, ember on the left) with an inked underside
-    scene.add(g, ribbon(t, 0, t.length, 1, 3, (s, i) => [side * halfAt(t, s), 1.15 + i * 0.12 + elevAt(t, s)], 1, lit(side > 0 ? PALETTE.teal : PALETTE.ember)));
+    scene.add(g, ribbon(t, 0, t.length, 1, 3, (s, i) => [side * hw(side, s), (1.15 + i * 0.12) * fh(s) + elevAt(t, s)], 1, lit(side > 0 ? PALETTE.teal : PALETTE.ember)));
+  }
+
+  // the pit road (race/pit.ts): entry road, lane and exit road as one carriageway beside the track, with the pit wall between them and the box markings along the lane
+  {
+    const g = pitGeo(t), s0 = g.sa, s1 = g.sa + g.span, rowS = s0 + PIT.run, rowE = rowS + PIT.boxes * PIT.boxW;
+    const laneTex = repeat(canvas(256, 256, (c) => {
+      c.fillStyle = '#626b84'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#59627a'; for (let y = 0; y < 256; y += 128) c.fillRect(10, y, 236, 64);
+      c.fillStyle = INK; c.fillRect(0, 0, 4, 256); c.fillRect(252, 0, 4, 256); c.fillStyle = '#fff3d6'; c.fillRect(4, 0, 8, 256); c.fillRect(244, 0, 8, 256);
+      c.fillStyle = '#ffc23d'; for (let y = 0; y < 256; y += 64) c.fillRect(150, y + 8, 7, 30); // the edge of the fast strip
+    }));
+    scene.add(ribbon(t, s0, s1, 4, 3, (s, i) => { const hl = leftHalf(t, s), T = wallT(t, s), o = laneOuter(t, s); return [-(hl + T + (i / 4) * (o - hl - T)), elevAt(t, s) - 0.005]; }, 20, tn('#ffffff', { map: laneTex })));
+    // the pit wall: thick, with a steel top and a plain lane-side face (the track-side face is the ordinary barrier above)
+    const wallM = tn('#d8d0c0'), steelM = new THREE.MeshBasicMaterial({ color: '#2a2540', toneMapped: false, side: THREE.DoubleSide }), // two-sided: the ribbons run outward from the track, which faces them down
+     topM = new THREE.MeshBasicMaterial({ color: '#c9c2d2', toneMapped: false, side: THREE.DoubleSide }), h = 1.15, fh = (s: number) => wallT(t, s) / PIT.wall;
+    scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-(leftHalf(t, s) + wallT(t, s) * i), h * fh(s) + elevAt(t, s) + 0.01], 1, topM)); // the wall's top: a pale concrete deck the masts and lamp posts stand on
+    scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-(leftHalf(t, s) + wallT(t, s)), (1 - i) * h * fh(s) + elevAt(t, s)], 1, wallM));
+    // the garages' side of the lane: a low wall along its outer edge
+    const outerWall = tn('#8d86a0'); scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-laneOuter(t, s), i * 1.1 + elevAt(t, s)], 1, outerWall), ribbon(t, s0, s1, 1, 3, (s, i) => [-laneOuter(t, s) - i * 0.5, 1.1 + elevAt(t, s) + 0.01], 1, steelM));
+    // the boxes: a painted rectangle for every car along the outer side of the lane
+    const boxTex = repeat(canvas(128, 256, (c) => { c.strokeStyle = '#fff3d6'; c.lineWidth = 9; c.strokeRect(6, 6, 116, 244); c.fillStyle = 'rgba(255,194,61,.5)'; c.fillRect(6, 120, 116, 14); }));
+    const boxMat = tn('#ffffff', { map: boxTex, transparent: true, depthWrite: false }); boxMat.polygonOffset = true; boxMat.polygonOffsetFactor = -3; boxMat.polygonOffsetUnits = -6;
+    scene.add(ribbon(t, rowS, rowE, 1, 3, (s, i) => [-(g.W + PIT.col - 3.4 + i * 6.8), elevAt(t, s) + 0.03], PIT.boxW, boxMat));
+    // the speed-limiter line across the entry and a 'PIT' board on the wall: painted for the player to see where the lane begins
+    const entryTex = repeat(canvas(64, 64, (c) => { c.fillStyle = '#ffc23d'; c.fillRect(0, 0, 64, 64); c.fillStyle = INK; c.fillRect(0, 0, 64, 6); c.fillRect(0, 58, 64, 6); for (let k = -64; k < 128; k += 32) { c.beginPath(); c.moveTo(k, 64); c.lineTo(k + 16, 64); c.lineTo(k + 48, 0); c.lineTo(k + 32, 0); c.fill(); } }));
+    const eMat = tn('#ffffff', { map: entryTex }); eMat.polygonOffset = true; eMat.polygonOffsetFactor = -3; eMat.polygonOffsetUnits = -6;
+    scene.add(ribbon(t, s0 + PIT.run - 6, s0 + PIT.run, 1, 1, (s, i) => [-(g.W + PIT.wall + i * PIT.lane), elevAt(t, s) + 0.03], 3, eMat));
   }
 
   // repeated trackside objects give the eye something to measure speed against
   const scatter = makeScatter(scene);
   const posts: { x: number; y: number; z: number }[] = [];
-  for (let s = 0; s < t.length; s += 18) for (const side of [1, -1]) { const a = sampleAt(t, s); posts.push({ x: a.x + a.tz * side * (halfAt(t, s) + 2), y: elevAt(t, s), z: a.z - a.tx * side * (halfAt(t, s) + 2) }); }
+  for (let s = 0; s < t.length; s += 18) for (const side of [1, -1]) {
+    // along the pit road the lamp posts stand on the pit wall between the track and the lane, and only where the wall stands
+    const zd = side < 0 ? zoneD(t, s) : -1, inZone = zd >= 0, onWall = inZone && wallT(t, s) >= PIT.wall - 0.01; if (inZone && !onWall) continue;
+    const off = onWall ? leftHalf(t, s) + PIT.wall / 2 : halfAt(t, s) + 2, a = sampleAt(t, s);
+    posts.push({ x: a.x + a.tz * side * off, y: elevAt(t, s) + (onWall ? 1.15 : 0), z: a.z - a.tx * side * off });
+  }
   scatter(new THREE.BoxGeometry(0.22, 5, 0.22), tn(PALETTE.steelDark), posts.map((p) => ({ ...p, y: p.y + 2.5 })), true, true);
   scatter(new THREE.BoxGeometry(0.5, 0.6, 0.5), tn(PALETTE.sun, { emissive: new THREE.Color(PALETTE.sun), emissiveIntensity: 0.25 }), posts.map((p) => ({ ...p, y: p.y + 5.2 })), true);
 
@@ -216,7 +251,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const legs = (() => { const a = new THREE.BoxGeometry(0.22, 0.9, 0.22); a.translate(-3, -1.1, -0.14); const b = a.clone().translate(6, 0, 0); return outlineMerge([a, b]); })();
   sponsors.forEach((id, k) => {
     const list: { x: number; y: number; z: number; ry: number }[] = [];
-    for (let s = k * 35 + 12, n = 0; s < t.length; s += 9 * 35, n++) { const side = (n + k) % 2 ? 1 : -1, a = sampleAt(t, s), lat = side * (halfAt(t, s) + 4.6); list.push({ x: a.x + a.tz * lat, y: 1.55 + elevAt(t, s), z: a.z - a.tx * lat, ry: Math.atan2(-side * a.tz, side * a.tx) }); }
+    for (let s = k * 35 + 12, n = 0; s < t.length; s += 9 * 35, n++) { const side = (n + k) % 2 ? 1 : -1, a = sampleAt(t, s), lat = side * (halfAt(t, s) + 4.6); if (side < 0 && zoneD(t, s) >= 0) continue; list.push({ x: a.x + a.tz * lat, y: 1.55 + elevAt(t, s), z: a.z - a.tx * lat, ry: Math.atan2(-side * a.tz, side * a.tx) }); }
     scatter(new THREE.PlaneGeometry(8, 1.7), brandMaterial(BRANDS[id], 512, 108, THREE.DoubleSide), list);
     scatter(legs, tn(PALETTE.steelDark), list);
   });
@@ -270,9 +305,12 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     (round ? bushes : canopies).push({ x, y: ly + (round ? 3.6 : 4.2) * k, z, sx: k, sy: k * (round ? 1.15 : 1), sz: k, ry, c: palette[(r() * palette.length) | 0] });
   }
   if (trees.length) {
-    scatter(new THREE.CylinderGeometry(0.22, 0.34, 2, 6), tn('#7a4f3a'), trees, true);
-    scatter(new THREE.ConeGeometry(2.1, 5.4, 7), tn('#ffffff'), canopies, true);
-    scatter(new THREE.IcosahedronGeometry(2.4, 0), tn('#ffffff'), bushes, true);
+    // the same palette colour per tree on both tiers of a fir; shaded dark under the canopy and lighter toward the tips, and every tree casts a shadow
+    const fir = tn('#ffffff', { scenery: { base: -2.7, h: 5, lo: 0.58, hi: 1.12 } }), fir2 = tn('#ffffff', { scenery: { base: -2, h: 3.6, lo: 0.78, hi: 1.14 } });
+    scatter(new THREE.CylinderGeometry(0.22, 0.34, 2, 6), tn('#7a4f3a', { scenery: { base: -1, h: 2, lo: 0.7 } }), trees, true, true);
+    scatter(new THREE.ConeGeometry(2.1, 5.4, 7), fir, canopies, true, true);
+    scatter(new THREE.ConeGeometry(1.45, 4, 7), fir2, canopies.map((c) => ({ ...c, y: c.y + 2.5 * (c.sy ?? 1), sx: (c.sx ?? 1) * 0.92, sz: (c.sz ?? 1) * 0.92 })), true, true);
+    scatter(new THREE.IcosahedronGeometry(2.4, 0), tn('#ffffff', { scenery: { base: -2.4, h: 4.6, lo: 0.62, hi: 1.1 } }), bushes, true, true);
   }
 
   // the city beyond: pastel towers in warm haze. Inked only where the ink would not look black through the fog.
@@ -302,10 +340,10 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const box = (w: number, h: number, d: number, y: number) => new THREE.BoxGeometry(w, h, d).translate(0, y, 0);
   const taper = new THREE.CylinderGeometry(0.28, 0.5, 1, 4).rotateY(Math.PI / 4), drum = new THREE.CylinderGeometry(0.5, 0.5, 1, 14), crown = new THREE.CylinderGeometry(0.6, 0.6, 0.05, 14).translate(0, 0.46, 0);
   const shapes = [new THREE.BoxGeometry(1, 1, 1), outlineMerge([box(1, 0.62, 1, -0.19), box(0.64, 0.38, 0.64, 0.31)]), outlineMerge([drum, crown]), outlineMerge([taper, box(0.04, 0.3, 0.04, 0.65)])];
-  const towerMat = tn('#ffffff', { map: windows });
+  const towerMat = tn('#ffffff', { map: windows, scenery: { base: -0.5, h: 10, lo: 0.58 } });
   const away = (p: Spot) => { const q = project(t, p.x, p.z).sample; return Math.hypot(p.x - q.x, p.z - q.z); };
   const nearSet = new Set(towers.filter((p) => away(p) < 170));
-  shapes.forEach((g, v) => { const mine = towers.filter((p) => p.v === v); scatter(g, towerMat, mine.filter((p) => nearSet.has(p)), true); scatter(g, towerMat, mine.filter((p) => !nearSet.has(p))); });
+  shapes.forEach((g, v) => { const mine = towers.filter((p) => p.v === v); scatter(g, towerMat, mine.filter((p) => nearSet.has(p)), true, true); scatter(g, towerMat, mine.filter((p) => !nearSet.has(p)), false, true); });
   if (identity === 'urban') {
     // rooftop billboards carrying the sponsors, sized to read from the pulled-back camera
     const ids = ['aurelia', 'ferro', 'skyline', 'prism', 'cyclone', 'lance', 'hover'], flat = towers.filter((p) => p.v < 2 && (p.sy ?? 0) > 26 && nearSet.has(p)).slice(0, 56), slab = new THREE.BoxGeometry(26.6, 9, 0.5).translate(0, 0, -0.32), bar = new THREE.BoxGeometry(22, 3, 0.5);
@@ -337,7 +375,8 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
       const hh = 40 + r() * 70; mesas.push({ x, y: landY(x, z) + hh / 2 - 3, z, sx: 60 + r() * 90, sy: hh, sz: 50 + r() * 80, ry: r() * 6, c: rc[(r() * rc.length) | 0] });
     }
     const rg = new THREE.IcosahedronGeometry(1, 0);
-    scatter(rg, tn('#ffffff'), rocks.filter((q) => !q.far), true); scatter(rg, tn('#ffffff'), rocks.filter((q) => q.far)); scatter(new THREE.CylinderGeometry(0.8, 1, 1, 7), tn('#ffffff'), mesas);
+    const rockMat = tn('#ffffff', { scenery: { base: -1, h: 3, lo: 0.66 } }), mesaMat = tn('#ffffff', { scenery: { base: -0.5, h: 30, lo: 0.6 } });
+    scatter(rg, rockMat, rocks.filter((q) => !q.far), true, true); scatter(rg, rockMat, rocks.filter((q) => q.far), false, true); scatter(new THREE.CylinderGeometry(0.8, 1, 1, 7), mesaMat, mesas, false, true);
     const white = tn('#dfe7f2'), blades: THREE.Group[] = [];
     for (let tries = 0; blades.length < 9 && tries < 3000; tries++) {
       const x = x0 - 300 + r() * (x1 - x0 + 600), z = z0 - 300 + r() * (z1 - z0 + 600), d = Math.hypot(x - project(t, x, z).sample.x, z - project(t, x, z).sample.z); if (d < 120 || d > 460) continue;
@@ -354,6 +393,10 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(p, 3));
   const sparks = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#ff8a2a', size: 0.3, transparent: true, depthWrite: false, toneMapped: false }));
   sparks.frustumCulled = false; scene.add(sparks);
+  // anime style: sparks become inked four-point glints
+  const glint = canvas(64, 64, (c) => { c.beginPath(); for (let i = 0; i < 8; i++) { const a = (i * Math.PI) / 4 - Math.PI / 2, r = i % 2 ? 9 : 29; c.lineTo(32 + Math.cos(a) * r, 32 + Math.sin(a) * r); } c.closePath(); c.fillStyle = '#fff3b0'; c.fill(); c.lineWidth = 4; c.strokeStyle = INK; c.lineJoin = 'round'; c.stroke(); });
+  const sparkMat = sparks.material as THREE.PointsMaterial, glintMat = new THREE.PointsMaterial({ map: glint, size: 0.85, transparent: true, alphaTest: 0.4, depthWrite: false, toneMapped: false });
+  let anime = false;
   let next = 0;
   // wind: long, faint streaks that flow past the car along its direction of travel, starting beside and above it (never far ahead)
   const SN = 56, sp = new Float32Array(SN * 6), sc = new Float32Array(SN * 8), sx = Array.from({ length: SN }, () => ({ lat: 0, h: 0, ahead: -99, len: 1 }));
@@ -364,9 +407,9 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   // dust and smoke: flat soft discs that swell and fade. A tiny shader gives each puff its own size, colour and fade without sorting.
   const DN = 280, dp = new Float32Array(DN * 3).fill(-99), dcol = new Float32Array(DN * 3), dpf = new Float32Array(DN * 2), dv = Array.from({ length: DN }, () => ({ x: 0, y: 0, z: 0, age: 0, life: 0, size: 1, grow: 1 }));
   const dgeo = new THREE.BufferGeometry(); dgeo.setAttribute('position', new THREE.BufferAttribute(dp, 3)); dgeo.setAttribute('aColor', new THREE.BufferAttribute(dcol, 3)); dgeo.setAttribute('aPuff', new THREE.BufferAttribute(dpf, 2));
-  const dustMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uScale: { value: 620 } },
-    vertexShader: 'attribute vec3 aColor; attribute vec2 aPuff; varying vec3 vC; varying float vA; uniform float uScale; void main(){ vC = aColor; vA = aPuff.x; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = aPuff.y * uScale / max(1.0, -mv.z); gl_Position = projectionMatrix * mv; }',
-    fragmentShader: 'varying vec3 vC; varying float vA; void main(){ float r = length(gl_PointCoord - 0.5); if (r > 0.5) discard; gl_FragColor = vec4(vC, vA * 0.7 * smoothstep(0.5, 0.4, r)); }' });
+  const dustMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uScale: { value: 620 }, uAnime: { value: 0 } },
+    vertexShader: 'attribute vec3 aColor; attribute vec2 aPuff; varying vec3 vC; varying float vA; uniform float uScale; uniform float uAnime; void main(){ vC = aColor; vA = aPuff.x; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = aPuff.y * uScale / max(1.0, -mv.z) * mix(1.0, smoothstep(0.1, 0.5, aPuff.x), uAnime); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'varying vec3 vC; varying float vA; uniform float uAnime; void main(){ vec2 q = gl_PointCoord - 0.5; float r = length(q); if (r > 0.5) discard; if (uAnime > 0.5) { if (vA < 0.1) discard; vec3 col = mix(vC * 0.8, mix(vC, vec3(1.0), 0.5), step(length(q - vec2(-0.1, 0.1)), 0.32)); gl_FragColor = vec4(mix(col, vec3(0.078, 0.071, 0.122), step(0.42, r)), 1.0); return; } gl_FragColor = vec4(vC, vA * 0.7 * smoothstep(0.5, 0.4, r)); }' });
   const dust = new THREE.Points(dgeo, dustMat); dust.frustumCulled = false; scene.add(dust);
   const tones = ['#b89a72', '#e8d6b4', '#bdb6c9'].map((c) => new THREE.Color(c));
   let dnext = 0;
@@ -383,8 +426,12 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     /** Everything alive in the world, as a pure function of the race clock: light drift, flags, crowds, screens, traffic. */
     update(time: number, info?: BoardInfo) { key.intensity = LIGHT.keyPower * sun(time) / 0.95; venue.update(time, info); for (const f of extras) f(time); },
     /** Call each frame with the car's position and velocity; amount is 0..1. */
+    /** Switch the anime look for impacts (glint sparks, cartoon puffs). Only has an effect when the comic impacts are enabled. */
+    setAnime(on: boolean, impacts = false) { anime = on; sparks.material = on && impacts ? glintMat : sparkMat; dustMat.uniforms.uAnime.value = on && impacts ? 1 : 0; },
+    /** Wind streaks, flowing past the car. */
     streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false) {
-      streakMat.opacity = amount * 0.5; streaks.visible = amount > 0.01; if (!streaks.visible) return;
+      streaks.visible = amount > 0.01;
+      streakMat.opacity = amount * 0.5; if (!streaks.visible) return;
       const sp2 = Math.hypot(vx, vz) || 1, k = 1 - Math.exp(-9 * dt);
       wdx += (vx / sp2 - wdx) * k; wdz += (vz / sp2 - wdz) * k; const wl = Math.hypot(wdx, wdz) || 1, dx = wdx / wl, dz = wdz / wl;
       const len = Math.min(7, 1.2 + 0.07 * sp2) * (0.6 + 0.4 * amount);
@@ -414,7 +461,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
       for (let k = 0; k < CN; k++) { const c = cv[k]; if (c.life <= 0) continue; c.life -= dt; c.y -= 22 * dt; cp[k * 3] += c.x * dt; cp[k * 3 + 2] += c.z * dt; let y = cp[k * 3 + 1] + c.y * dt; if (y < 0.08) { y = 0.08; c.y = Math.abs(c.y) * 0.35; c.x *= 0.6; c.z *= 0.6; } cp[k * 3 + 1] = c.life > 0 ? y : -99; }
       cg.attributes.position.needsUpdate = true;
       for (let k = 0; k < MAX; k++) { const s = v[k]; if (s.life <= 0) continue; s.life -= dt; s.y -= 20 * dt; p[k * 3] += s.x * dt; p[k * 3 + 1] = s.life > 0 ? Math.max(0.05, p[k * 3 + 1] + s.y * dt) : -99; p[k * 3 + 2] += s.z * dt; } sg.attributes.position.needsUpdate = true; },
-    dispose() { scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { if (m === outlineMaterial) continue; (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); },
+    dispose() { glintMat.map?.dispose(); glintMat.dispose(); scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { if (m === outlineMaterial) continue; (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); },
   };
 }
 

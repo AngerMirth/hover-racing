@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PANELS, PRESETS, emitterLayout, newSave, nextRide, parseSave } from '../src/core/build.ts';
+import { emitterSide, grind, newDamage } from '../src/race/damage.ts';
 
 test('emitter layouts are mirrored for every count', () => {
   for (const n of [4, 5, 6, 7, 8] as const) {
@@ -29,4 +30,14 @@ test('camera chase point: no lag on a straight, a small bounded lag through a fa
   let ang = 0; for (let i = 0; i < 180; i++) { ang += 0.6 * dt; car.vx = 60 * Math.sin(ang); car.vz = 60 * Math.cos(ang); car.x += car.vx * dt; car.z += car.vz * dt; stepChase(ch, car, 60, 1.4, dt); corner = Math.max(corner, Math.hypot(car.x - ch.x, car.z - ch.z)); }
   assert.ok(corner > 0.8 && corner < 4, `corner offset ${corner.toFixed(2)} m`); // noticeable, never floaty
   car.x += 500; stepChase(ch, car, 60, 1.4, dt); assert.ok(Math.hypot(car.x - ch.x, car.z - ch.z) < 1e-9);
+});
+
+test('emitter sides agree everywhere: the model, the damage rules and the paper doll all put even indices on the car\'s right', () => {
+  // a car heading +z has +x on its LEFT, so the right-hand emitters are the ones at model -x
+  for (let n = 4; n <= 8; n++) emitterLayout(n as 4).forEach(([sx], i) => assert.equal(sx, emitterSide(i, n), `n=${n} i=${i}`));
+  // wearing the car's right side (negative contact lat, the side the sim calls -lat) must hurt an emitter that is drawn on the right
+  for (const n of [4, 6, 8] as const) {
+    const d = newDamage({ ...PRESETS[0].build, emitters: n }); grind(d, -1, 1.5, 5);
+    const worst = d.em.indexOf(Math.min(...d.em)); assert.ok(emitterLayout(n)[worst][0] < 0, `n=${n}: the hurt emitter is on the right`);
+  }
 });

@@ -7,10 +7,10 @@ import type { World } from './types.ts';
 
 /**
  * The race field for one league's round, built from the PERSISTENT teams and drivers of the season (the grid never changes mid-season).
- * Same shape as `makeField`, which stays for the Test track sandbox. The player sits at `slot` until qualifying exists (Stage 5).
+ * Same shape as `makeField`, which stays for the Test track sandbox. With `gridOrder` (from qualifying) the grid is that order; without it the player sits at `slot`.
  * Placeholder compromises: rival cars are example builds, their regard for the player is drawn from personality (the relationship system replaces it).
  */
-export function fieldFromWorld(w: World, leagueId: string, seed: number, playerBuild: CarBuild, edge = 0, slot = 11) {
+export function fieldFromWorld(w: World, leagueId: string, seed: number, playerBuild: CarBuild, edge = 0, slot = 11, gridOrder?: string[]) {
   const s = currentSeason(w), rivals: FieldCar[] = [], relations: RaceRelation[] = [];
   let me: FieldCar | null = null;
   for (const id of s.grids[leagueId]) {
@@ -25,8 +25,9 @@ export function fieldFromWorld(w: World, leagueId: string, seed: number, playerB
     relations.push({ from: id, to: '', regard: Math.max(0.1, Math.min(0.9, 0.55 - (d.persona.aggression - 0.5) * 0.5 + (r() - 0.5) * 0.3)), respect: 0.35 + 0.3 * r() });
   }
   if (!me) throw new Error(`the player is not on the ${leagueId} grid`);
-  const luck = (f: FieldCar) => f.driver.pace + rng(seed, 'grid', f.driver.id)() * 0.25, order = [...rivals].sort((a, b) => luck(b) - luck(a));
-  order.splice(Math.min(slot, order.length), 0, me);
+  let order: FieldCar[];
+  if (gridOrder) { const all = [...rivals, me], pos = new Map(gridOrder.map((id, i) => [id, i] as const)); order = all.sort((a, b) => (pos.get(a.driver.id) ?? 99) - (pos.get(b.driver.id) ?? 99)); } // set by qualifying
+  else { const luck = (f: FieldCar) => f.driver.pace + rng(seed, 'grid', f.driver.id)() * 0.25; order = [...rivals].sort((a, b) => luck(b) - luck(a)); order.splice(Math.min(slot, order.length), 0, me); }
   for (const x of relations) x.to = me.driver.id;
   const entry: Pick<RaceEntry, 'cars' | 'drivers' | 'relations'> = { cars: order.map((o) => o.entry), drivers: order.map((o) => o.driver), relations };
   return { entry, field: order };

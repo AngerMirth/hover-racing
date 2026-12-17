@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { canvas, rng } from '../art/kit.ts';
 import { INK, PALETTE } from '../art/tokens.ts';
 import { bake, outlineHull, outlineMaterial, toon, type ToonOptions } from '../art/toon.ts';
+import { PIT, pitGeo } from './pit.ts';
 import { BRANDS, TEAM_IDS, brandMaterial, drawBrand, ledStrip, type Brand } from '../art/brands.ts';
 import { type Track, elevAt, halfAt, sampleAt, project } from './track.ts';
 import { makeScatter, type Spot } from './scatter.ts';
@@ -140,8 +141,8 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
     stand(mk(), 1, -150, 70, { tiers: 9, rise: 1.25, depth: 2.4, suites: true, brand: BRANDS.aurelia, led: 0 });
     stand(mk(), 1, 84, 200, { tiers: 6, rise: 1.3, depth: 2.5, brand: BRANDS.ferro, led: 1 });
     stand(mk(), 1, 214, 330, { tiers: 7, rise: 1.2, depth: 2.3, roof: false, brand: BRANDS.prism, led: 2 });
-    stand(mk(), -1, 118, 250, { tiers: 7, rise: 1.3, depth: 2.4, brand: BRANDS.skyline, led: 1 });
-    stand(mk(), -1, -240, -112, { tiers: 6, rise: 1.3, depth: 2.4, brand: BRANDS.prism, led: 2 });
+    stand(mk(), -1, 372, 492, { tiers: 7, rise: 1.3, depth: 2.4, brand: BRANDS.skyline, led: 1 });
+    stand(mk(), -1, -262, -172, { tiers: 6, rise: 1.3, depth: 2.4, brand: BRANDS.prism, led: 2 });
     for (let z = 226; z < 330; z += 16) { flag(W + 11, 8.5, z); }
   } else {
     stand(mk(), 1, -90, 90, { tiers: 5, rise: 1.2, depth: 2.4, brand: BRANDS.aurelia });
@@ -153,22 +154,19 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
   let crewMesh: THREE.InstancedMesh | null = null, crewHull: THREE.InstancedMesh | null = null;
   if (full) {
     const g = new THREE.Group(); root.add(g); standGroups.push(g);
-    const bays = TEAM_IDS.length, bayW = 20, zA = -100, zB = zA + bays * bayW, xF = -(W + 12), depth = 16, xC = xF - depth / 2;
-    // the lane: slate, white edge lines, painted bay numbers
-    const laneTex = canvas(256, 512, (c) => { c.fillStyle = '#5a6479'; c.fillRect(0, 0, 256, 512); c.fillStyle = '#fff3d6'; c.fillRect(0, 0, 8, 512); c.fillRect(248, 0, 8, 512); c.fillStyle = '#ffc23d'; for (let y = 0; y < 512; y += 64) c.fillRect(124, y + 8, 8, 32); c.fillStyle = INK; c.fillRect(0, 0, 3, 512); c.fillRect(253, 0, 3, 512); });
-    laneTex.wrapS = laneTex.wrapT = THREE.RepeatWrapping; laneTex.repeat.set(1, (zB - zA) / 20);
-    const lane = new THREE.Mesh(new THREE.PlaneGeometry(10, zB - zA), tn('#ffffff', { map: laneTex })); lane.rotation.x = -Math.PI / 2; lane.position.set(-(W + 7), 0.03, (zA + zB) / 2); lane.receiveShadow = true; root.add(lane);
+    // the lane itself (a drivable road with a wall, 20 boxes, entry and exit) is built by the track scene from race/pit.ts; the garages stand along its outer edge, one per team over two boxes
+    const pg = pitGeo(t), bays = TEAM_IDS.length, bayW = 2 * PIT.boxW, zA = (pg.sa > t.length / 2 ? pg.sa - t.length : pg.sa) + PIT.run, // pit zone start in this frame: z runs negative before the line, pitGeo's `sa` is wrapped into 0..length
+       zB = zA + bays * bayW, xF = -(W + PIT.wall + PIT.lane + 1), depth = 16, xC = xF - depth / 2;
     plinth(g, -(W + 2), xF - depth - 4, zA - 6, zB + 6);
     box(g, M.concrete, depth, 5.6, zB - zA, xC, 2.8, (zA + zB) / 2);
-    box(g, M.steel, 0.6, 1.4, zB - zA, -(W + 2.4), 0.7, (zA + zB) / 2); // the pit wall
     TEAM_IDS.forEach((id, i) => {
       const b = BRANDS[id], z = zA + bayW * (i + 0.5);
-      box(g, M.dark, 0.7, 4.7, 14.2, xF + 0.1, 2.35, z);
-      box(g, tn(b.c1), 0.5, 1.9, 14, xF - 0.1, 4.45, z); box(g, tn(b.c2), 0.52, 0.35, 14, xF - 0.1, 3.4, z);
-      plane(g, brandMaterial(b, 512, 108), 15, 2.5, xF + 0.4, 6.7, z, Math.PI / 2);
-      box(g, M.lamp, 0.3, 0.22, 13.5, xF + 0.3, 5.15, z);
+      box(g, M.dark, 0.7, 4.7, 18.2, xF + 0.1, 2.35, z);
+      box(g, tn(b.c1), 0.5, 1.9, 18, xF - 0.1, 4.45, z); box(g, tn(b.c2), 0.52, 0.35, 18, xF - 0.1, 3.4, z);
+      plane(g, brandMaterial(b, 512, 108), 19, 2.5, xF + 0.4, 6.7, z, Math.PI / 2);
+      box(g, M.lamp, 0.3, 0.22, 17.5, xF + 0.3, 5.15, z);
       box(g, M.concrete, 1.0, 5.6, 1.0, xF + 0.2, 2.8, zA + bayW * i);
-      for (let k = 0; k < 3; k++) crew.push({ i, x: -(W + 4.6) - r() * 2.2, z: z + (k - 1) * 3.2 + (r() - 0.5) * 1.4 });
+      for (let k = 0; k < 4; k++) crew.push({ i, x: -(W + PIT.col + 2.9) - r() * 0.4, z: z + (k - 1.5) * 5.4 + (r() - 0.5) * 1.2 });
     });
     // the paddock club on top: a terrace, a glass band, a cantilevered roof with a branded and animated fascia
     box(g, M.concrete, 6, 0.7, zB - zA, xF + 2.6, 5.7, (zA + zB) / 2);
@@ -206,10 +204,15 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
 
   // ---- light masts and flag poles ----
   const mast = mergeGeometries([new THREE.BoxGeometry(0.55, 26, 0.55).translate(0, 13, 0), new THREE.BoxGeometry(7, 2.6, 0.9).translate(0, 26.6, 0)], false)!;
-  const masts: Spot[] = [];
+  const masts: Spot[] = [], pg0 = { ...pitGeo(t) }; if (pg0.sa > t.length / 2) pg0.sa -= t.length; // the pit zone in this frame, where z runs negative before the line
   // the venue is laid out along a straight; a circuit with a short start straight (the Proving Loop) must not get masts out in its bends
   const clear = (x: number, z: number, margin: number) => { const wp = root.localToWorld(new THREE.Vector3(x, 0, z)), q = project(t, wp.x, wp.z).sample; return Math.hypot(wp.x - q.x, wp.z - q.z) >= halfAt(t, q.s) + margin; };
-  for (let z = -230; z <= 630; z += 76) for (const s of [-1, 1]) if (clear(s * (W + 6), z, 6)) masts.push({ x: s * (W + 6), y: 0, z });
+  for (let z = -230; z <= 630; z += 76) for (const s of [-1, 1]) {
+    // beside the pit road the masts stand ON the pit wall, between the track and the lane (the entry and exit roads have no wall, so none there)
+    const inPit = s < 0 && z > pg0.sa - 6 && z < pg0.sa + pg0.span + 6, mx = inPit ? -(W + PIT.wall / 2) : s * (W + 6);
+    if (inPit && (z < pg0.sa + PIT.nose + 10 || z > pg0.sa + pg0.span - PIT.nose - 10)) continue;
+    if (clear(mx, z, inPit ? 0 : 6)) masts.push({ x: mx, y: inPit ? 1.15 : 0, z });
+  }
   const mastRoot = new THREE.Group(); root.add(mastRoot);
   { const m2 = new THREE.InstancedMesh(mast, tn(PALETTE.steelDark), masts.length), dm = new THREE.Object3D(); const hg = outlineHull([mast]); const h2 = hg ? new THREE.InstancedMesh(hg.geometry, outlineMaterial, masts.length) : null; masts.forEach((p, i) => { dm.position.set(p.x, p.y, p.z); dm.updateMatrix(); m2.setMatrixAt(i, dm.matrix); h2?.setMatrixAt(i, dm.matrix); }); m2.castShadow = false; mastRoot.add(m2); if (h2) { h2.renderOrder = -1; mastRoot.add(h2); }
     const lampMat = lit('#fff6d8'), lampGeo = new THREE.PlaneGeometry(6.2, 1.7), lamps = new THREE.InstancedMesh(lampGeo, lampMat, masts.length); masts.forEach((p, i) => { dm.position.set(p.x - Math.sign(p.x) * 0.55, 26.6, p.z); dm.rotation.y = -Math.sign(p.x) * Math.PI / 2; dm.updateMatrix(); lamps.setMatrixAt(i, dm.matrix); }); mastRoot.add(lamps); }

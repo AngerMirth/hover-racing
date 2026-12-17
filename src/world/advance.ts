@@ -1,10 +1,11 @@
 import { leagueOf, roundDays } from './config.ts';
-import type { LeagueRound, SeasonRec, TeamRec, World, WorldEvent, EventKind } from './types.ts';
+import type { LeagueRound, Weekend, SeasonRec, TeamRec, World, WorldEvent, EventKind } from './types.ts';
 
 export const currentSeason = (w: World): SeasonRec => { const s = w.seasons[w.seasons.length - 1]; if (!s) throw new Error('no season'); return s; };
 export const configOf = (w: World, s = currentSeason(w)) => w.configs[s.config];
 export const playerTeam = (w: World): TeamRec => { const t = Object.values(w.teams).find((x) => x.player); if (!t) throw new Error('no player team'); return t; };
 export const playerLeague = (w: World) => playerTeam(w).leagueId!;
+const playerTeamDriver = (w: World) => playerTeam(w).entries[0].driverId;
 /** The next scheduled event (the championship decides it, not the player), or null when the calendar is finished. */
 export function nextRound(w: World) {
   const s = currentSeason(w), c = configOf(w, s), i = s.next, round = c.calendar[i];
@@ -45,7 +46,12 @@ export function startSeason(w: World): WorldEvent[] {
 /** Everything that can happen comes from an explicit player action: there is no tick and no clock. */
 export type Action =
   | { type: 'travelToNext' }
+  | { type: 'approveCar' }
+  | { type: 'recordQualifying'; roundId: string; order: string[]; times: Record<string, number> }
   | { type: 'recordRound'; roundId: string; results: Record<string, LeagueRound> };
+
+/** The stage of the weekend in progress (an old save at an event with no record starts at the first garage stage). */
+export const weekendOf = (s: SeasonRec, roundId: string): Weekend | null => s.phase !== 'atEvent' ? null : s.weekend && s.weekend.round === roundId ? s.weekend : { round: roundId, stage: 'garageQ' };
 
 export function advance(world: World, action: Action): { world: World; events: WorldEvent[] } {
   const w = structuredClone(world), s = currentSeason(w), c = configOf(w, s), out: WorldEvent[] = [];
@@ -53,10 +59,23 @@ export function advance(world: World, action: Action): { world: World; events: W
   const nr = nextRound(w);
   if (action.type === 'travelToNext') {
     if (!nr) throw new Error('no event left on the calendar'); if (s.phase !== 'between') throw new Error('already at the event');
-    w.day = Math.max(w.day, nr.day); s.phase = 'atEvent'; emit(w, out, 'RoundStarted', { round: nr.round.id });
+    w.day = Math.max(w.day, nr.day); s.phase = 'atEvent'; s.weekend = { round: nr.round.id, stage: 'garageQ' }; emit(w, out, 'RoundStarted', { round: nr.round.id });
     return { world: w, events: out };
   }
   if (!nr || s.phase !== 'atEvent') throw new Error('not at an event');
+  const wk = weekendOf(s, nr.round.id)!;
+  if (action.type === 'approveCar') {
+    if (wk.stage === 'garageQ') s.weekend = { ...wk, stage: 'qualifying' }; else if (wk.stage === 'garageR') s.weekend = { ...wk, stage: 'race' }; else throw new Error('the car is not in the garage');
+    return { world: w, events: out };
+  }
+  if (action.type === 'recordQualifying') {
+    if (wk.stage !== 'qualifying') throw new Error('qualifying is not the current event'); if (action.roundId !== nr.round.id) throw new Error('wrong event');
+    const grid = new Set(s.grids[Object.keys(s.grids).find((l) => s.grids[l].includes(playerTeamDriver(w)))!]);
+    if (action.order.length !== grid.size || new Set(action.order).size !== grid.size || action.order.some((id) => !grid.has(id))) throw new Error('the grid order must list every car exactly once');
+    s.weekend = { ...wk, stage: 'garageR', quali: { order: action.order, times: action.times } }; emit(w, out, 'QualifyingCompleted', { round: nr.round.id, league: playerLeague(w), data: { pole: action.order[0] } });
+    return { world: w, events: out };
+  }
+  if (action.type !== 'recordRound') throw new Error('unknown action');
   if (action.roundId !== nr.round.id) throw new Error(`the scheduled event is ${nr.round.id}, not ${action.roundId}`);
   const ids = Object.keys(action.results); if (!ids.length) throw new Error('no results');
   for (const lid of ids) {
@@ -65,7 +84,7 @@ export function advance(world: World, action: Action): { world: World; events: W
   }
   s.results[nr.round.id] = { ...(s.results[nr.round.id] ?? {}), ...action.results };
   for (const lid of ids) emit(w, out, 'RaceCompleted', { league: lid, round: nr.round.id });
-  s.next++; s.phase = 'between'; emit(w, out, 'RoundCompleted', { round: nr.round.id });
+  s.next++; s.phase = 'between'; delete s.weekend; emit(w, out, 'RoundCompleted', { round: nr.round.id });
   for (const t of c.terms) if (!s.emitted.terms.includes(t.id) && t.rounds.every((r) => s.results[r])) { s.emitted.terms.push(t.id); emit(w, out, 'TermCompleted', { term: t.id }); }
   for (const lg of c.leagues) if (!s.emitted.champs.includes(lg.id) && c.calendar.every((r) => s.results[r.id]?.[lg.id])) { s.emitted.champs.push(lg.id); emit(w, out, 'ChampionshipCompleted', { league: lg.id }); }
   if (c.leagues.every((lg) => s.emitted.champs.includes(lg.id))) { s.status = 'complete'; emit(w, out, 'SeasonCompleted'); }

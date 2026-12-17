@@ -2,6 +2,9 @@
 import type { DriverProfile, RaceEntry, RaceEvent, RaceReport, RideHeight, DriverAssistSpec } from '../core/types.ts';
 import { GRAVITY, carStats, handlingAt, type CarStats } from '../core/stats.ts';
 import { RIDE } from '../core/build.ts';
+import type { CarBuild } from '../core/types.ts';
+import { type Damage, type Hit, damagedStats, grind, newDamage, repairPlan, rollHit } from './damage.ts';
+import { PIT, type PitState, lateralRange, pitOnRoad, pitService, zoneD } from './pit.ts';
 import { type Track, groundHeight, halfAt, project, roughness, surfaceHeight, elevAt } from './track.ts';
 
 export const STEP = 1 / 60;
@@ -17,7 +20,7 @@ export const SLIDE_FELT = 0.3, SLIDE_CATCH = 0.8;
 const slideBleed = (slide: number) => clamp((slide - SLIDE_CATCH) / (1 - SLIDE_CATCH), 0, 1);
 
 /** The only way to control a car, whether it comes from keys, touch or an AI driver. */
-export interface Commands { steer: number; throttle: number; ride: RideHeight }
+export interface Commands { steer: number; throttle: number; ride: RideHeight; /** want a pit stop (a rival asks whenever it has lost a part; the player when they press the button) */ pit?: boolean }
 export interface CarState {
   id: string; team: string; stats: CarStats; assist: DriverAssistSpec;
   x: number; y: number; z: number; vx: number; vy: number; vz: number; heading: number; yawRate: number;
@@ -36,9 +39,14 @@ export interface CarState {
   shake: number;                          // composure lost to contact (0..1.2): momentum persists, the nose wobbles, control is dulled
   airborne: boolean; spinning: boolean; wrongWay: number; impactCooldown: number;
   progress: number; lap: number; lapStart: number; lapTimes: number[]; finished: boolean;
+  build: CarBuild; dmg: Damage;           // the car as built, and what is hurt on it (see race/damage.ts); `stats` is always the damaged car
+  pull: number;                           // yaw bias toward the weak side from lopsided emitter damage
+  wantPit: boolean; pit: PitState | null; pits: number; repairCost: number; bay: number; road: boolean; // pit stops: asked for, being serviced, how many, what the repairs cost, which box, on the pit road (limiter on)
 }
+/** recompute a car's stats from its damage */
+export function applyDamage(c: CarState) { const d = damagedStats(c.build, c.dmg); c.stats = d.stats; c.pull = d.pull; }
 export interface RaceState {
-  track: Track; laps: number; seed: number; time: number; countdown: number; cars: CarState[]; events: RaceEvent[];
+  track: Track; laps: number; flying: boolean; seed: number; time: number; countdown: number; cars: CarState[]; events: RaceEvent[];
   finishOrder: string[]; touch: Map<string, number>; profiles: Record<string, DriverProfile>; relations: Map<string, { regard: number; respect: number }>;
 }
 /** How `from` feels about `to`. Neutral when nothing is known. */
@@ -60,17 +68,21 @@ export function surfaceGrip(r: RaceState, s: number, lap: number) {
 /** Put a stationary car straight onto a ride height (used on the grid). */
 export function setRide(c: CarState, ride: RideHeight) { c.ride = c.pending = ride; c.arm = 0; c.target = RIDE[ride]; c.y = c.ground + RIDE[ride]; }
 
+/** A qualifying lap is a flying lap: the car starts this far (m) before the line and the lap is timed from the line. */
+export const QUALI_RUNUP = 220;
 export function createRace(entry: RaceEntry, track: Track): RaceState {
+  // one box per car, a team's cars side by side
+  const boxOf = new Map<number, number>(); let nb = 0; for (const tm of new Set(entry.cars.map((c) => c.teamId))) entry.cars.forEach((c, i) => { if (c.teamId === tm) boxOf.set(i, nb++ % PIT.boxes); });
   const cars = entry.cars.map((c, i): CarState => {
-    const s = (track.length - 8 - (i >> 1) * 12 - (i % 2) * 5) % track.length, p = track.samples[Math.floor(s / track.step)], lat = entry.cars.length > 1 ? (i % 2 ? -4 : 4) : 0;
+    const s = entry.format.kind === 'qualifying' ? track.length - QUALI_RUNUP : (track.length - 8 - (i >> 1) * 12 - (i % 2) * 5) % track.length, p = track.samples[Math.floor(s / track.step)], lat = entry.cars.length > 1 ? (i % 2 ? -4 : 4) : 0;
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
     return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 },
       x, z, y: elevAt(track, at.s) + RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: elevAt(track, at.s), index: at.index, s: at.s, lat: at.lat,
-      pending: 'medium', arm: 0, boost: 0, hit: 99, latPrev: 0, edge: c.edge ?? 0, tainted: false, bestClean: Infinity, outside: 0, strikes: 0, malus: 0, penalty: 0, eff: null as unknown as CarStats, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false };
+      pending: 'medium', arm: 0, boost: 0, hit: 99, latPrev: 0, edge: c.edge ?? 0, tainted: false, bestClean: Infinity, outside: 0, strikes: 0, malus: 0, penalty: 0, eff: null as unknown as CarStats, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false, build: c.build, dmg: newDamage(c.build), pull: 0, wantPit: false, pit: null, pits: 0, repairCost: 0, bay: boxOf.get(i) ?? 0, road: false };
   });
   cars.forEach((c, i) => { c.eff = c.stats; setRide(c, entry.cars[i].ride ?? 'medium'); });
   const relations = new Map((entry.relations ?? []).map((x) => [`${x.from}>${x.to}`, { regard: x.regard, respect: x.respect }] as const));
-  return { track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3.2 + 0.8 * noise(entry.seed, 91), cars, events: [], finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
+  return { flying: entry.format.kind === 'qualifying', track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3.2 + 0.8 * noise(entry.seed, 91), cars, events: [], finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
 }
 
 /**
@@ -106,7 +118,7 @@ function assist(r: RaceState, dt: number) {
  */
 export const LIMITS = { cut: 0.1, secs: 5, grace: 0.6, warnings: 2, ease: 5, recover: 3.5 };
 function limits(r: RaceState, c: CarState, dt: number) {
-  const t = r.track, beyond = Math.abs(c.lat) - CAR_R > t.core && halfAt(t, c.s) > t.core + 1, returning = (Math.abs(c.lat) - c.latPrev) / dt < -1, forced = c.spinning || c.airborne || c.shake > 0.3 || c.hit < LIMITS.recover || c.finished;
+  const t = r.track, beyond = Math.abs(c.lat) - CAR_R > t.core && halfAt(t, c.s) > t.core + 1, returning = (Math.abs(c.lat) - c.latPrev) / dt < -1, forced = (c.lat < 0 && zoneD(t, c.s) >= 0) || c.spinning || c.airborne || c.shake > 0.3 || c.hit < LIMITS.recover || c.finished;
   c.latPrev = Math.abs(c.lat); c.hit += dt;
   if (beyond && !forced && !returning && c.malus <= 0) {
     const before = c.outside; c.outside += dt;
@@ -141,9 +153,16 @@ const CAR_R = 1.05, OFFSETS = [1.55, 0, -1.55], INERTIA = 2.7, BOUNCE = 0.04, RU
 const CONTACT_SLIDE_CAP = 0.6, LOSS_KICK = 1.2;
 /** How much a hit at lever arm `l` (m, + forward of the centre of gravity) upsets a car: the tail is the most sensitive, the nose deflects, the middle mostly just moves. */
 const upset = (l: number) => 0.2 + 1.0 * Math.max(0, -l / 1.75) + 0.55 * Math.max(0, l / 1.35);
+/** roll for damage from a hard hit and apply it; each break is reported as a 'damage' event */
+function hurt(r: RaceState, c: CarState, hit: Hit) {
+  if (r.flying || c.pit || c.finished) return;
+  let k = 0; const base = 7000 + r.events.length * 31 + r.cars.indexOf(c) * 7, what = rollHit(c.dmg, hit, c.stats.mass, () => noise(r.seed, base + k++));
+  if (!what.length) return; applyDamage(c);
+  for (const w of what) r.events.push({ time: r.time, kind: 'damage', cars: [c.id], detail: w });
+}
 function collide(r: RaceState, dt: number) {
   for (const [k, v] of r.touch) { if (v - dt <= 0) r.touch.delete(k); else r.touch.set(k, v - dt); }
-  const cs = r.cars, upsetShake = new Float64Array(cs.length), upsetYaw = new Float64Array(cs.length);
+  const cs = r.cars, upsetShake = new Float64Array(cs.length), upsetYaw = new Float64Array(cs.length), grindLat = new Float64Array(cs.length), grindLev = new Float64Array(cs.length), grindOn = new Uint8Array(cs.length);
   for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) {
     const a = cs[i], b = cs[j];
     if (Math.abs(a.x - b.x) > 7 || Math.abs(a.z - b.z) > 7 || Math.abs(a.y - b.y) > 1.1) continue;
@@ -179,12 +198,18 @@ function collide(r: RaceState, dt: number) {
         const twist = dy * upset(lev) * sp * (1.15 - 0.25 * c.stats.shield);
         upsetYaw[idx] += twist;
       }
+      // emitters are what touches when cars run side by side: sustained grinding wears the one on that side, slowly
+      for (const [idx, c, nx, nz, ffx, ffz, lv] of [[i, a, dx, dz, fax, faz, la], [j, b, -dx, -dz, fbx, fbz, lb]] as const) { const lat = nx * ffz - nz * ffx; if (Math.abs(lat) > 0.6 && !c.airborne) { grindOn[idx] = 1; grindLat[idx] = lat; grindLev[idx] = lv; } }
       const key = `${i}-${j}`;
-      if (power > 1.2 && !r.touch.has(key)) { r.touch.set(key, 0.4); r.events.push({ time: r.time, kind: 'contact', cars: [a.id, b.id], detail: power.toFixed(1) }); }
+      if (power > 1.2 && !r.touch.has(key)) {
+        r.touch.set(key, 0.4); r.events.push({ time: r.time, kind: 'contact', cars: [a.id, b.id], detail: power.toFixed(1) });
+        for (const [c, nx, nz, ffx, ffz, lv] of [[a, dx, dz, fax, faz, la], [b, -dx, -dz, fbx, fbz, lb]] as const) hurt(r, c, { kind: 'car', power, fwd: nx * ffx + nz * ffz, lat: nx * ffz - nz * ffx, lever: lv });
+      }
     }
   }
   for (let n = 0; n < cs.length; n++) {
     const c = cs[n];
+    if (grindOn[n] && !r.flying && !c.pit) { grind(c.dmg, grindLat[n], grindLev[n], dt); applyDamage(c); }
     if (!upsetYaw[n] && !upsetShake[n]) continue;
     const net = Math.abs(upsetYaw[n]), dir = Math.sign(upsetYaw[n]);
     c.shake = Math.min(1.2, c.shake + Math.min(0.6, upsetShake[n] * 0.5 + net * 0.4)); c.hit = 0;
@@ -201,9 +226,18 @@ function startSpin(r: RaceState, c: CarState, cause = 'slide') {
   c.yawRate += (c.slideDir || 1) * LOSS_KICK;
   r.events.push({ time: r.time, kind: 'spin', cars: [c.id], detail: cause });
 }
-function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
+function stepCar(r: RaceState, c: CarState, command: Commands, dt: number) {
+  let cmd = command;
   const t = r.track, k = c.eff, live = r.countdown <= 0;
   const event = (kind: string, detail?: string) => r.events.push({ time: r.time, kind, cars: [c.id], detail });
+
+  if (c.pit) cmd = { ...cmd, steer: 0, throttle: 0 }; // being serviced: hands off
+  if (cmd.pit !== undefined && !c.pit) c.wantPit = cmd.pit;
+  const road = pitOnRoad(t, c.s, c.lat);
+  if (road !== c.road) { c.road = road; event('pit', road ? 'lane' : 'out'); }
+  // whoever drives onto the pit road with something to repair is stopping for it (B only asks to be driven there): the assist takes the box
+  if (road && !c.pit && !c.wantPit && repairPlan(c.build, c.dmg).items.length) c.wantPit = true;
+  if (live) pitService(r, c, dt, event);
 
   // ride height: a request waits, then the emitters travel, and the car's character follows their real position
   if (c.adjustable && cmd.ride !== c.pending) { c.pending = cmd.ride; c.arm = cmd.ride === c.ride ? 0 : SWITCH_DELAY; }
@@ -253,6 +287,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   else if (th < 0) af = vf > 0.5 ? k.brake * h.brake * th * (air ? 0.15 : 1) : 9 * th * (1 - clamp(-vf / 16, 0, 1));
   af -= vf * Math.abs(vf) * 0.0006 * k.drag + (Math.abs(c.throttle) < 0.05 ? clamp(vf, -1, 1) * 2.2 : 0);
   vf += af * dt;
+  if (road && vf > PIT.vlim) vf = Math.max(PIT.vlim, vf - PIT.limDecel * dt); // the pit limiter
 
   // sideways grip is limited, so cars slide when asked for more than they have
   if (grounded) {
@@ -264,7 +299,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   // heading: control surfaces steer; stability pulls the nose toward the direction of travel
   const slip = Math.atan2(vl, Math.abs(vf));
   const cap = Math.min(2.1, (k.grip * h.grip * 1.2) / Math.max(speed, 8)) * k.turn * h.under * Math.min(1, 0.35 + speed / 18) * (1 - 0.35 * sk);
-  const target = c.steer * cap * (c.spinning ? 0.35 : 1) * (vf < -0.5 ? -1 : 1) + (vf < 0 ? 0 : slip * k.stability * (1 + 1.2 * sk) * Math.min(1, speed / 20) * (1 - 0.7 * c.slide))
+  const target = c.steer * cap * (c.spinning ? 0.35 : 1) * (vf < -0.5 ? -1 : 1) + (vf < 0 ? 0 : slip * k.stability * (1 + 1.2 * sk) * Math.min(1, speed / 20) * (1 - 0.7 * c.slide)) + (c.spinning ? 0 : c.pull * Math.min(1, speed / 30))
     + c.slideDir * Math.max(0, c.slide - SLIDE_FELT * 0.6) ** 1.3 * 2.1 * (0.3 + 0.7 * esc) * (countering ? 0.25 : 1);
   c.yawRate += (target - c.yawRate) * approach(grounded ? h.yaw : 0.7, dt);
 
@@ -280,9 +315,9 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
 
   let at = project(t, c.x, c.z, c.index);
   // barriers
-  const limit = halfAt(t, at.s) - HALF_CAR;
-  if (Math.abs(at.lat) > limit) {
-    const side = Math.sign(at.lat), nx = at.sample.tz * side, nz = -at.sample.tx * side, over = Math.abs(at.lat) - limit;
+  const [loLat, hiLat] = lateralRange(t, at.s, c.lat, HALF_CAR);
+  if (at.lat > hiLat || at.lat < loLat) {
+    const side = at.lat > hiLat ? 1 : -1, nx = at.sample.tz * side, nz = -at.sample.tx * side, over = side > 0 ? at.lat - hiLat : loLat - at.lat;
     c.x -= nx * over; c.z -= nz * over;
     const into = c.vx * nx + c.vz * nz;
     if (into > 0) {
@@ -291,7 +326,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
       let along = Math.atan2(at.sample.tx, at.sample.tz);
       if (Math.abs(wrapAngle(along - c.heading)) > Math.PI / 2) along += Math.PI;
       c.yawRate += wrapAngle(along - c.heading) * Math.min(1, into / 18) * 2.6;
-      if (into > 6 && !c.impactCooldown) { event('wall', into.toFixed(1)); c.impactCooldown = 0.35; }
+      if (into > 6 && !c.impactCooldown) { event('wall', into.toFixed(1)); c.impactCooldown = 0.35; hurt(r, c, { kind: 'wall', power: into, fwd: nx * fx + nz * fz, lat: nx * lx + nz * lz, lever: 1.5 * (nx * fx + nz * fz) }); }
     }
     c.vx *= 1 - 0.35 * dt; c.vz *= 1 - 0.35 * dt;
     at = project(t, c.x, c.z, at.index);
@@ -318,7 +353,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
       const loss = 1 - Math.min(0.22, hit * 0.025); c.vx *= loss; c.vz *= loss;
       c.yawRate += c.steer * hit * 0.12; // landing crooked unsettles the car
       if (Math.abs(c.steer) > 0.3 && !c.spinning) { c.slideDir = Math.sign(c.steer); c.slide = Math.min(0.9, c.slide + hit * 0.025); }
-      event('bottomed', hit.toFixed(1)); c.impactCooldown = 0.35;
+      event('bottomed', hit.toFixed(1)); c.impactCooldown = 0.35; hurt(r, c, { kind: 'land', power: hit, fwd: 0, lat: 0, lever: 0 });
     }
   }
 
@@ -339,7 +374,7 @@ function stepCar(r: RaceState, c: CarState, cmd: Commands, dt: number) {
   if (live && !c.finished && c.progress >= c.lap * t.length) {
     if (c.lap > 0) { const lt = r.time - c.lapStart; c.lapTimes.push(lt); if (!c.tainted) c.bestClean = Math.min(c.bestClean, lt); event('lap', String(c.lap)); }
     c.tainted = false;
-    c.lapStart = c.lap > 0 ? r.time : 0; c.lap++;
+    c.lapStart = c.lap > 0 || r.flying ? r.time : 0; c.lap++;
     if (c.lap > r.laps) { c.finished = true; c.lap = r.laps; event('finish'); r.finishOrder.push(c.id); }
   }
 }
