@@ -11,6 +11,8 @@ import { LIGHT, LIGHT_DIR, applyTokens } from '../art/tokens.ts';
 import { syncOutline } from '../art/toon.ts';
 import { type LookTarget, workshopArt } from '../art/workshop.ts';
 import { DIO, createDiorama } from '../art/diorama.ts';
+import { createHome } from '../art/home.ts';
+import { FLAT } from '../home/flat.ts';
 import { createInput } from './input.ts';
 import { renderScale, startRace } from './race.ts';
 import { fieldEdge, paceIndex, updateIndex } from '../core/adaptive.ts';
@@ -44,7 +46,9 @@ async function start() {
   await Promise.race([Promise.all([document.fonts.load("italic 700 40px 'Chakra Petch'"), document.fonts.load("700 40px 'Chakra Petch'")]), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
   applyTokens(); const stage = createStage(), { renderer, scene, camera } = stage; (window as unknown as { __hover: unknown }).__hover = { renderer, scene };
   // the workshop has two presentations: the 3D diorama (default) and the older 2D illustrated room, switchable on the Saves page for comparison
-  const art2d = workshopArt($('shop')), dio = createDiorama(scene, stage.key);
+  const art2d = workshopArt($('shop')), dio = createDiorama(scene, stage.key), home = createHome(scene);
+  // the player's home: only reachable from the HQ, never from a race weekend. Self-contained: it does not touch the save or the season.
+  let homeOn = false; const homeKeys = new Set<string>();
   let d3 = true; try { d3 = localStorage.getItem('hover.scene') !== '2d'; } catch { /* storage may be unavailable */ }
   const shop = {
     update: (t: number) => (d3 ? dio.update(t) : art2d.update(t)), sun: (t: number) => (d3 ? dio.sun(t) : art2d.sun(t)),
@@ -56,7 +60,7 @@ async function start() {
   const hot0: Record<string, [string, string]> = {}; for (const id of ['hot-track', 'hot-configure', 'hot-inspect', 'hot-report']) { const h = $(id); hot0[id] = [h.style.getPropertyValue('--x'), h.style.getPropertyValue('--y')]; }
   let car: CarModel | null = null, t = 0, yaw = 0.72, pitch = 0.27, dist = 9.4, spin = true, carYaw = 0.8;
   const rebuild = () => { car?.dispose(); if (car) scene.remove(car.group); car = buildCar(build(), damaged); scene.add(car.group); car.update(t, 1, drive()); };
-  Object.assign((window as unknown as { __hover: object }).__hover, { fz: (v: number | null) => dio._fz(v), proj: (x: number, y: number, z: number) => { const v = new THREE.Vector3(x, y, z).project(camera), r = renderer.domElement.getBoundingClientRect(); return [r.left + (v.x * 0.5 + 0.5) * r.width, r.top + (-v.y * 0.5 + 0.5) * r.height]; }, venue: (v: 'hq' | 'circuit') => { dio.setVenue(v); modeUi(); }, skip: (n: number) => { t += n; }, visit: (seed: number) => shop.newVisit(seed, t), reduce: (on: boolean) => shop.reduce(on), look: (to: LookTarget) => shop.look(to, t), focus: (on: boolean) => shop.focus(on, true), raceScene: () => race?.scene ?? null, raceView: () => race?.view ?? null, raceCamera: () => race?.camera ?? null }); // test hooks
+  Object.assign((window as unknown as { __hover: object }).__hover, { fz: (v: number | null) => dio._fz(v), proj: (x: number, y: number, z: number) => { const v = new THREE.Vector3(x, y, z).project(camera), r = renderer.domElement.getBoundingClientRect(); return [r.left + (v.x * 0.5 + 0.5) * r.width, r.top + (-v.y * 0.5 + 0.5) * r.height]; }, venue: (v: 'hq' | 'circuit') => { dio.setVenue(v); modeUi(); }, skip: (n: number) => { t += n; }, visit: (seed: number) => shop.newVisit(seed, t), reduce: (on: boolean) => shop.reduce(on), look: (to: LookTarget) => shop.look(to, t), focus: (on: boolean) => shop.focus(on, true), home: () => home, raceScene: () => race?.scene ?? null, raceView: () => race?.view ?? null, raceCamera: () => race?.camera ?? null }); // test hooks
   let race: ReturnType<typeof startRace> | null = null;
   const input = createInput({ ride: () => { if (race) return race.cycleRide(nextRide); save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused, pit: () => race?.togglePit() });
   const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: !inspect });
@@ -199,9 +203,15 @@ async function start() {
     $('shop').dataset.gate = d3 ? '1' : '0'; if (!d3) setFocus(null); buildChips(); if (roomNow && !dio.rooms().some((r) => r.id === roomNow)) setFocus(null);
     $('ridegrp').hidden = !inspect; $('inspgrp').hidden = !inspect; $('hint').hidden = !inspect; $('shop').classList.toggle('inspect', inspect); $('hot-inspect').setAttribute('aria-pressed', String(inspect));
     $('hint').innerHTML = 'Drag to orbit, scroll to zoom. <kbd data-key="forward">W</kbd> <kbd data-key="reverse">S</kbd> thrust, <kbd data-key="left">A</kbd> <kbd data-key="right">D</kbd> steer, <kbd data-key="ride">Space</kbd> ride height.';
-    stage.hangar.visible = inspect; stage.catcher.visible = !inspect && !d3; stands.visible = !inspect; dio.show(d3 && !inspect); $('shop').classList.toggle('d3', d3); const sc = stage.key.shadow.camera as THREE.OrthographicCamera, sz = d3 && !inspect ? (dio.venue() === 'circuit' ? 24 : [14, 17, 20, 22, 24][dio.level()]) : 6; Object.assign(sc, { left: -sz, right: sz, top: sz, bottom: -sz }); sc.updateProjectionMatrix(); stage.key.shadow.normalBias = d3 && !inspect ? 0.07 : 0.02; stage.key.shadow.bias = d3 && !inspect ? -0.0008 : -0.0004; stage.key.position.copy(LIGHT_DIR).multiplyScalar(d3 && !inspect && dio.level() > 2 ? 36 : 11); stage.key.shadow.map?.dispose(); stage.key.shadow.map = null; resize();
+    stage.hangar.visible = inspect; stage.catcher.visible = !inspect && !d3; stands.visible = !inspect && !homeOn; dio.show(d3 && !inspect && !homeOn); home.show(homeOn); $('shop').classList.toggle('home', homeOn); $('homeui').hidden = !homeOn; $('gohome').hidden = homeOn || inspect || !d3 || dio.venue() !== 'hq'; if (car) car.group.visible = !homeOn; $('shop').classList.toggle('d3', d3); const sc = stage.key.shadow.camera as THREE.OrthographicCamera, sz = homeOn ? 9 : d3 && !inspect ? (dio.venue() === 'circuit' ? 24 : [14, 17, 20, 22, 24][dio.level()]) : 6; Object.assign(sc, { left: -sz, right: sz, top: sz, bottom: -sz }); sc.updateProjectionMatrix(); stage.key.shadow.normalBias = d3 && !inspect ? 0.07 : 0.02; stage.key.shadow.bias = d3 && !inspect ? -0.0008 : -0.0004; stage.key.position.copy(LIGHT_DIR).multiplyScalar(homeOn ? 14 : d3 && !inspect && dio.level() > 2 ? 36 : 11); stage.key.shadow.map?.dispose(); stage.key.shadow.map = null; resize();
   }
   const toggleInspect = () => { inspect = !inspect; shop.focus(false, true); if (inspect) spin = true; modeUi(); };
+  const setHome = (on: boolean) => { if (on && (view !== 'workshop' || dio.venue() !== 'hq' || inspect)) return; homeOn = on; homeKeys.clear(); if (on) { setFocus(null); $('hometitle').textContent = FLAT.name; } modeUi(); };
+  tap('gohome', () => setHome(true)); tap('homeback', () => setHome(false));
+  // while at home the walking keys belong to the avatar, not to the car controls (capture phase, so the car input never sees them); Esc goes back to the HQ
+  const WALKKEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
+  addEventListener('keydown', (e) => { if (!homeOn || paused) return; if (e.code === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); setHome(false); return; } if (WALKKEYS.includes(e.code)) { e.stopImmediatePropagation(); e.preventDefault(); homeKeys.add(e.code); } }, true);
+  addEventListener('keyup', (e) => { homeKeys.delete(e.code); }, true); addEventListener('blur', () => homeKeys.clear());
   tap('hot-inspect', toggleInspect); tap('dk-exit', toggleInspect);
   for (const r of ['low', 'medium', 'high'] as const) { const b = document.createElement('button'); b.dataset.r = r; b.textContent = r === 'medium' ? 'Mid' : r[0].toUpperCase() + r.slice(1); b.onclick = () => { save.settings.rideHeight = r; markDirty(); hud(); b.blur(); }; rides.append(b); }
 
@@ -408,6 +418,11 @@ async function start() {
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
     if (race) { race.frame(dt, paused); race.render(); return; }
     const showing = view === 'workshop';
+    if (showing && homeOn && !paused) {
+      const k = (c: string) => (homeKeys.has(c) ? 1 : 0), cw = el.clientWidth, ch = el.clientHeight;
+      home.update(dt, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'), k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown')); if (cw && ch) home.frame(camera, cw, ch);
+      stage.key.intensity = LIGHT.keyPower * 0.95; renderer.render(scene, camera); return;
+    }
     if (paused || !showing || !car) { if (showing && paused) renderer.render(scene, camera); return; }
     t += dt; if (spin && inspect) yaw += dt * 0.22;
     car.update(t, dt, drive()); stage.key.intensity = LIGHT.keyPower * (inspect ? 1 : (0.95 + (((window as unknown as { __hover: { sunLock?: number } }).__hover.sunLock ?? shop.sun(t)) - 0.95) * (d3 ? 0.3 : 1)) / 0.95); if (!inspect) shop.update(t);
