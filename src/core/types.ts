@@ -76,10 +76,10 @@ export interface CareerState {
 }
 
 /** Saved only outside races. There is deliberately no race state in here. */
-import type { HomeSave } from '../home/grid.ts';
+import type { HomesSave } from '../home/grid.ts';
 export interface SaveGame {
   /** the player's flat: furniture, colours and room styles (absent until they first decorate) */
-  home?: HomeSave;
+  home?: HomesSave;
   version: 1 | 2;
   savedAt: number;
   career: CareerState;
