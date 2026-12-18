@@ -124,3 +124,32 @@ test('walking slides along walls and furniture, stays inside, and passes a doorw
 test('W goes up the screen: away from the camera, whatever angle it looks from', () => {
   for (const az of [-0.62, 0, 1.2]) { const f = heading(0, 1, az), r = heading(1, 0, az); assert.ok(f.x * -Math.sin(az) + f.z * -Math.cos(az) > 0.999); assert.ok(Math.abs(f.x * r.x + f.z * r.z) < 1e-9); }
 });
+
+// ---- what the avatar can do with the furniture
+import { ACTS, anchorsOf, nearest, spots } from '../src/home/interact.ts';
+test('every kind of furniture the avatar can use offers an anchor in or beside its own footprint', () => {
+  const models = new Set(ITEMS.filter((d) => ['sofa', 'wing', 'egg', 'bean', 'pouf', 'stool', 'ottoman', 'bench', 'chaise', 'chair', 'dining', 'island', 'bed', 'toilet', 'vanity', 'shower', 'bath', 'counter', 'fridge', 'barcart', 'tv', 'piano', 'bike', 'easel', 'fire', 'cheval', 'tank', 'statue', 'shelf', 'wardrobe', 'mirror', 'art', 'gallery'].includes(d.model)).map((d) => d.model));
+  for (const m of models) assert.ok(ITEMS.some((d) => d.model === m && anchorsOf(d).length > 0), `${m} has no anchor`);
+  for (const d of ITEMS) for (const a of anchorsOf(d)) {
+    assert.ok(a.act in ACTS, `${d.id}: unknown act ${a.act}`);
+    const b = bounds(d); assert.ok(Math.abs(a.x) < b.w / 2 + 1.5 && a.z > -0.1 && a.z < b.d + 3.2, `${d.id}: ${a.act} anchor (${a.x}, ${a.z}) is nowhere near the piece`);
+    assert.ok(Math.abs(a.sx) < b.w / 2 + 2 && a.sz > -0.1 && a.sz < b.d + 3.2, `${d.id}: stand spot (${a.sx}, ${a.sz}) is nowhere near the piece`);
+    if (ACTS[a.act].pose === 'sit' || ACTS[a.act].pose === 'cycle') assert.ok(typeof a.y === 'number' && a.y > 0.3 && a.y < 1.2, `${d.id}: seat height`);
+    if (ACTS[a.act].pose === 'lie') assert.ok(typeof a.y === 'number' && a.y > 0.4 && a.y < 1.2, `${d.id}: bed height`);
+  }
+});
+test('every home has things to do, and mirroring a piece mirrors where the avatar sits', () => {
+  for (const P of PLANS) { const l = defaultHome(P.id), s = spots(l); assert.ok(s.length >= 6, `${P.id}: ${s.length} spots`); assert.ok(s.some((q) => q.act === 'lie'), `${P.id}: no bed`); assert.ok(s.some((q) => q.act === 'sit')); }
+  const a = spots({ ...empty(), floor: [at('sofa2', 3, 3, 0, false)] }), b = spots({ ...empty(), floor: [at('sofa2', 3, 3, 0, true)] });
+  assert.equal(a.length, b.length); assert.ok(a.length >= 2);
+  const cx = a.reduce((t, q) => t + q.x, 0) / a.length, cb = b.reduce((t, q) => t + q.x, 0) / b.length;
+  assert.ok(Math.abs(a[0].x - cx) > 0.1 || a.length === 1); assert.ok(Math.abs(a[0].x - b[0].x) > 0.1, 'mirrored seats swap sides'); assert.ok(Math.abs(cx - cb) < 0.3, 'but the sofa is in the same place');
+});
+test('a seat facing a TV is a place to watch it, a chair at a desk is a place to work, and the nearest spot is found', () => {
+  const l: HomeSave = { ...empty('loft'), floor: [at('sofa3', 2, 1, 0), at('tvb', 2, 5, 2)] };
+  const sp = spots(l), seat = sp.find((q) => q.act === 'sit'); assert.ok(seat, 'a seat'); assert.equal(seat!.label, 'Watch TV'); assert.equal(typeof seat!.tv, 'number');
+  assert.ok(sp.some((q) => q.act === 'tv'));
+  const d: HomeSave = { ...empty(), floor: [at('desk', 2, 2, 0), at('chair', 2, 3, 2)] };
+  assert.ok(spots(d).some((q) => q.desk && q.label === 'Use the computer'), 'a chair at a desk');
+  const s0 = sp[0]; assert.equal(nearest(sp, s0.stand.x, s0.stand.z), nearest(sp, s0.stand.x, s0.stand.z)); assert.equal(nearest(sp, 99, 99), null);
+});

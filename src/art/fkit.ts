@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { arch } from './toon.ts';
+import { arch, outlineHull } from './toon.ts';
 
 /** Shared parts for the furniture models: cached toon materials and a small box/cylinder/ball kit. A model's frame: x along its back edge (centred), z out toward its front, y up. */
 const cache = new Map<string, THREE.Material>();
@@ -15,7 +15,12 @@ export function kit() {
   const add: Add = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
   const cyl = (r0: number, r1: number, h: number, m: THREE.Material, x: number, y: number, z: number, seg = 16) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, h, seg), m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
   const ball = (r: number, m: THREE.Material, x: number, y: number, z: number, sy = 1, sx = 1, sz = 1) => { const o = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); o.castShadow = true; g.add(o); return o; };
-  return { g, add, cyl, ball };
+  /** a round bar between two points, so frames and arcs always join up */
+  const rod = (a: [number, number, number], b: [number, number, number], r: number, m: THREE.Material, seg = 6) => {
+    const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A), o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), seg), m);
+    o.position.copy(A).addScaledVector(d, 0.5); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); o.castShadow = o.receiveShadow = true; g.add(o); return o;
+  };
+  return { g, add, cyl, ball, rod };
 }
 export type K = ReturnType<typeof kit>;
 export interface Cols { a: THREE.Material; b: THREE.Material; c1: string; c2: string }
@@ -33,3 +38,6 @@ export function mirrored(src: THREE.Group): THREE.Group {
   });
   return out;
 }
+
+/** an inked mesh that stays separate when the room is merged, so it can move (a fridge door) */
+export function inked(m: THREE.Mesh) { const h = outlineHull([m.geometry]); if (h) m.add(h); return m; }

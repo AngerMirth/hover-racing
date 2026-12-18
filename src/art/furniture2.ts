@@ -21,9 +21,16 @@ const shower: B = (f, o) => {
   k.cyl(0.015, 0.015, 1.8, C.steel, w / 2 - 0.2, 1.0, 0.07, 6); k.cyl(0.13, 0.13, 0.03, C.steel, w / 2 - 0.2, 1.95, 0.2); k.add(0.02, 0.02, 0.14, C.steel, w / 2 - 0.2, 1.97, 0.12); return k.g;
 };
 const bath: B = (f, o) => {
-  const k = kit(), free = o.style === 'free';
-  if (free) { const s = k.cyl(0.42, 0.34, 0.55, f.a, 0, 0.42, 0.5, 24); s.scale.set(2.05, 1, 1.0); const inner = k.cyl(0.36, 0.28, 0.05, C.ceramic, 0, 0.68, 0.5, 24); inner.scale.set(2.0, 1, 0.92); for (const sx of [-0.55, 0.55]) k.cyl(0.04, 0.03, 0.1, C.brass, sx, 0.05, 0.5, 8); k.cyl(0.012, 0.012, 0.9, C.brass, -0.7, 0.5, 0.2, 6); k.cyl(0.05, 0.05, 0.03, C.brass, -0.7, 0.96, 0.2, 8); return k.g; }
-  k.add(1.86, 0.55, 0.84, f.a, 0, 0.275, 0.5); k.add(1.6, 0.04, 0.62, C.ceramic, 0.05, 0.56, 0.5); k.add(0.03, 0.18, 0.03, C.steel, -0.88, 0.7, 0.12); k.add(0.2, 0.02, 0.02, C.steel, -0.8, 0.78, 0.12); return k.g;
+  const k = kit(), free = o.style === 'free', inner = (C.ceramic as THREE.MeshToonMaterial).clone(); inner.side = THREE.DoubleSide;
+  if (free) {
+    const pts = [[0, 0.05], [0.3, 0.05], [0.38, 0.15], [0.43, 0.4], [0.42, 0.6], [0.36, 0.6], [0.35, 0.4], [0.3, 0.2], [0, 0.17]].map(([r, y]) => new THREE.Vector2(r, y));
+    const tub = new THREE.Mesh(new THREE.LatheGeometry(pts, 28), inner); tub.scale.set(2.05, 1, 1.0); tub.position.set(0, 0, 0.5); tub.castShadow = tub.receiveShadow = true; k.g.add(tub);
+    const w = k.cyl(0.31, 0.31, 0.02, waterM(), 0, 0.47, 0.5, 28); w.scale.set(2.0, 1, 0.98);
+    for (const sx of [-0.55, 0.55]) k.cyl(0.04, 0.03, 0.1, C.brass, sx, 0.05, 0.5, 8); k.rod([-0.78, 0.05, 0.5], [-0.78, 0.9, 0.5], 0.012, C.brass); k.rod([-0.78, 0.9, 0.5], [-0.62, 0.78, 0.5], 0.012, C.brass); return k.g;
+  }
+  k.add(1.8, 0.12, 0.78, f.a, 0, 0.06, 0.5); k.add(1.86, 0.55, 0.08, f.a, 0, 0.275, 0.12); k.add(1.86, 0.55, 0.08, f.a, 0, 0.275, 0.88);
+  for (const sx of [-1, 1]) k.add(0.08, 0.55, 0.68, f.a, sx * 0.89, 0.275, 0.5);
+  k.add(1.7, 0.02, 0.68, waterM(), 0, 0.43, 0.5); k.cyl(0.015, 0.015, 0.2, C.steel, -0.8, 0.65, 0.17, 6); k.add(0.03, 0.03, 0.14, C.steel, -0.8, 0.74, 0.24); return k.g;
 };
 const washer: B = (f) => { const k = kit(); k.add(0.84, 0.88, 0.7, f.a, 0, 0.44, 0.38); const d = k.cyl(0.26, 0.26, 0.03, C.dark, 0, 0.42, 0.74); d.rotation.x = Math.PI / 2; const gl = k.cyl(0.2, 0.2, 0.02, glassM(), 0, 0.42, 0.76); gl.rotation.x = Math.PI / 2; k.add(0.3, 0.06, 0.02, C.dark, 0, 0.8, 0.74); return k.g; };
 
@@ -37,7 +44,12 @@ const plant: B = (f, o) => {
 };
 const lamp: B = (f, o) => {
   const k = kit(), st = String(o.style);
-  if (st === 'arc') { k.cyl(0.2, 0.22, 0.12, C.marble, -0.25, 0.06, 0.8); const a = k.cyl(0.015, 0.015, 1.5, f.a, -0.1, 1.0, 0.62, 6); a.rotation.x = 0.35; a.rotation.z = -0.25; k.cyl(0.18, 0.3, 0.26, C.lamp, 0.25, 1.78, 0.34, 18); return k.g; }
+  if (st === 'arc') {
+    k.cyl(0.2, 0.22, 0.12, C.marble, -0.3, 0.06, 0.75);
+    const P0 = new THREE.Vector3(-0.3, 0.12, 0.75), P1 = new THREE.Vector3(-0.3, 2.4, 0.7), P2 = new THREE.Vector3(0.28, 1.75, 0.42), pt = (t: number) => P0.clone().multiplyScalar((1 - t) ** 2).addScaledVector(P1, 2 * (1 - t) * t).addScaledVector(P2, t * t);
+    let prev = pt(0); for (let i = 1; i <= 10; i++) { const q = pt(i / 10); k.rod(prev.toArray(), q.toArray(), 0.016, f.a, 6); k.ball(0.018, f.a, q.x, q.y, q.z); prev = q; }
+    k.cyl(0.16, 0.3, 0.26, C.lamp, P2.x, P2.y - 0.1, P2.z, 18); return k.g;
+  }
   if (st === 'tripod') { for (const a of [0, 2.1, 4.2]) { const l = k.cyl(0.015, 0.015, 1.3, f.a, Math.sin(a) * 0.14, 0.64, 0.5 + Math.cos(a) * 0.14, 6); l.rotation.set(Math.cos(a) * 0.18, 0, -Math.sin(a) * 0.18); } k.cyl(0.18, 0.24, 0.3, C.lamp, 0, 1.45, 0.5, 18); return k.g; }
   k.cyl(0.16, 0.18, 0.03, f.a, 0, 0.015, 0.5); k.cyl(0.015, 0.015, 1.4, f.a, 0, 0.72, 0.5, 6); k.cyl(0.16, 0.2, 0.28, C.lamp, 0, 1.55, 0.5); return k.g;
 };
@@ -71,7 +83,18 @@ const pool: B = (f) => {
   const r = rng(5); for (let i = 0; i < 7; i++) k.ball(0.04, lit(['#ffd23a', '#2f6fe0', '#c8402f', '#6a3fa0', '#f4f1ea', '#3f9a54', '#2a2d38'][i]), -0.5 + (i % 4) * 0.09 + r() * 0.04, 0.95, 0.8 + Math.floor(i / 4) * 0.1); return k.g;
 };
 const barcart: B = (f) => { const k = kit(); for (const s of [-1, 1]) for (const sz of [0.25, 0.75]) k.add(0.03, 0.9, 0.03, f.a, s * 0.3, 0.45, sz); for (const y of [0.3, 0.85]) k.add(0.66, 0.03, 0.56, C.woodD, 0, y, 0.5); for (const [x, c] of ([[-0.2, '#2f9a54'], [-0.05, '#c8402f'], [0.1, '#d8b04a'], [0.22, '#9fd6ff']] as [number, string][])) k.cyl(0.04, 0.045, 0.26, mat(c, 0.6), x, 1.0, 0.45, 8); k.cyl(0.08, 0.07, 0.1, C.ceramic, 0.15, 0.37, 0.6); return k.g; };
-const bike: B = (f) => { const k = kit(); k.add(0.1, 0.06, 0.7, C.dark, 0, 0.04, 0.5); k.cyl(0.25, 0.25, 0.08, f.a, 0, 0.45, 0.72).rotation.z = Math.PI / 2; k.add(0.06, 0.8, 0.06, f.a, 0, 0.5, 0.45).rotation.x = 0.3; k.add(0.34, 0.06, 0.2, C.black, 0, 0.78, 0.28); k.add(0.5, 0.05, 0.05, C.dark, 0, 1.08, 0.7); k.add(0.06, 0.4, 0.06, f.a, 0, 0.9, 0.7); return k.g; };
+const bike: B = (f) => {
+  const k = kit(), fa = f.a, dk = C.dark;
+  const R0: [number, number, number] = [0, 0.06, 0.2], BB: [number, number, number] = [0, 0.34, 0.5], ST: [number, number, number] = [0, 0.78, 0.34], HUB: [number, number, number] = [0, 0.36, 0.8], HB: [number, number, number] = [0, 1.0, 0.7], FF: [number, number, number] = [0, 0.06, 0.9];
+  k.add(0.56, 0.05, 0.07, dk, 0, 0.03, 0.2); k.add(0.56, 0.05, 0.07, dk, 0, 0.03, 0.9);
+  k.rod(R0, BB, 0.035, fa); k.rod(BB, ST, 0.035, fa); k.rod([0, 0.62, 0.4], HUB, 0.035, fa); k.rod(BB, HUB, 0.03, fa); k.rod(HUB, FF, 0.03, fa); k.rod(HUB, HB, 0.032, fa);
+  const wheel = k.cyl(0.27, 0.27, 0.07, C.steel, 0, 0.36, 0.8, 24); wheel.rotation.z = Math.PI / 2; const hub = k.cyl(0.07, 0.07, 0.1, dk, 0, 0.36, 0.8, 12); hub.rotation.z = Math.PI / 2;
+  k.rod([0, 0.74, 0.34], [0, 0.87, 0.32], 0.03, C.steel); k.add(0.2, 0.06, 0.28, C.black, 0, 0.9, 0.32); k.add(0.11, 0.05, 0.12, C.black, 0, 0.89, 0.52);
+  k.add(0.44, 0.03, 0.03, dk, 0, 1.02, 0.7); for (const s of [-1, 1]) { k.rod([s * 0.22, 1.02, 0.7], [s * 0.22, 0.98, 0.84], 0.022, C.black); k.rod([s * 0.2, 1.02, 0.7], [s * 0.2, 1.02, 0.7], 0.02, dk); }
+  k.add(0.3, 0.1, 0.08, dk, 0, 1.08, 0.72);
+  for (const s of [-1, 1]) { k.cyl(0.03, 0.03, 0.04, dk, s * 0.1, 0.34, 0.5, 8).rotation.z = Math.PI / 2; k.rod([s * 0.1, 0.34, 0.5], [s * 0.17, 0.2 + (s > 0 ? 0.28 : 0), 0.5 + (s > 0 ? -0.02 : 0)], 0.022, dk); k.add(0.1, 0.03, 0.14, C.black, s * 0.19, 0.2 + (s > 0 ? 0.28 : 0), 0.5); }
+  return k.g;
+};
 
 const rugTex = new Map<string, THREE.Texture>();
 function rugMap(style: string, c1: string, c2: string) {

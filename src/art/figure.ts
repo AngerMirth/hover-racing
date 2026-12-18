@@ -19,7 +19,8 @@ export function ik(root: V, target: V, a: number, b: number, pole: V) {
   return { mid: root.clone().addScaledVector(dir, along).addScaledVector(p, h), end };
 }
 
-export type ArmGoal = { kind: 'rest' | 'cross' | 'hip' | 'tablet' | 'tool' } | { kind: 'world'; at: V };
+export type ArmKind = 'rest' | 'cross' | 'hip' | 'tablet' | 'tool' | 'lap' | 'sprawl' | 'headhand' | 'face' | 'wash' | 'keys' | 'type' | 'bar' | 'paint' | 'warm' | 'drink' | 'up' | 'stir' | 'reach';
+export type ArmGoal = { kind: ArmKind } | { kind: 'world'; at: V };
 export interface Frame {
   t: number; dt: number; seed: number;
   /** distance walked per second (0 = standing) and the stride phase, advanced by the room */
@@ -27,6 +28,8 @@ export interface Frame {
   lean: number; armL: ArmGoal; armR: ArmGoal;
   /** a point in the room (world space) she is looking at; null = straight ahead */
   look: V | null; mood: Mood; blink: number; gesture: { name: Gesture; p: number } | null;
+  /** home activities: the hip height (sitting), both feet in the avatar's own frame (replaces the stride), and a held can */
+  hip?: number; feet?: [V, V]; prop?: 'can' | null;
 }
 
 /** `look`: palette (default the lead mechanic); `short`: cropped hair (no shoulder-length locks), for other staff built on the same rig */
@@ -76,6 +79,7 @@ export function createMechanic(opts: { look?: Look; short?: boolean } = {}) {
   // held things
   const tablet = new THREE.Group(); tablet.visible = false; torso.add(tablet);
   part(new THREE.BoxGeometry(0.17, 0.23, 0.02), M.dark, tablet); const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.19), M.screen); scr.position.z = 0.0115; tablet.add(scr);
+  const can = part(new THREE.CylinderGeometry(0.03, 0.03, 0.11, 10), toon({ color: '#d84a3a', spec: 0.6 }), torso); can.visible = false;
   const spanner = new THREE.Group(); spanner.visible = false; torso.add(spanner);
   const handle = part(new THREE.BoxGeometry(0.03, 0.26, 0.02), M.steel, spanner); handle.position.y = 0.05; const jaw = part(new THREE.TorusGeometry(0.04, 0.014, 6, 12, Math.PI * 1.5), M.steel, spanner); jaw.position.y = 0.2;
 
@@ -87,6 +91,20 @@ export function createMechanic(opts: { look?: Look; short?: boolean } = {}) {
       case 'hip': return { p: v3(s * 0.225, 0.02, 0.05), pole: v3(s, -0.25, -0.6) };
       case 'tablet': return s > 0 ? { p: v3(0.1, 0.12, 0.29), pole: v3(0.5, -1, 0.2) } : { p: v3(-0.02 + Math.sin(t * 1.7) * 0.03, 0.17 + Math.cos(t * 2.1) * 0.025, 0.31), pole: v3(-0.5, -1, 0.3) };
       case 'tool': return s < 0 ? { p: v3(-0.06, 0.12, 0.38 + Math.sin(t * 2.6) * 0.03), pole: v3(-0.6, -1, 0.2) } : { p: v3(0.06, 0.16, 0.36), pole: v3(0.6, -1, 0.2) };
+      case 'lap': return { p: v3(s * 0.17, -0.02, 0.24), pole: v3(s * 0.6, -0.2, -0.6) };
+      case 'sprawl': return { p: v3(s * 0.46, 0.28, -0.1), pole: v3(s * 0.2, -1, 0.1) };
+      case 'headhand': return { p: v3(s * 0.1, 0.62, -0.1), pole: v3(s, 0.2, -0.4) };
+      case 'face': return { p: v3(s * 0.06, 0.58, 0.17), pole: v3(s * 0.9, -0.4, -0.3) };
+      case 'wash': return { p: v3(s * 0.08 + Math.sin(t * 2.4 + s) * 0.025, 0.1, 0.3 + Math.cos(t * 2.4) * 0.03), pole: v3(s * 0.6, -1, -0.2) };
+      case 'keys': return { p: v3(s * 0.12, 0.12 + Math.max(0, Math.sin(t * 2.6 + s * 2)) * 0.04, 0.38), pole: v3(s * 0.5, -1, 0) };
+      case 'type': return { p: v3(s * 0.1, 0.09 + Math.max(0, Math.sin(t * 3.4 + s * 3)) * 0.025, 0.3), pole: v3(s * 0.5, -1, -0.1) };
+      case 'bar': return { p: v3(s * 0.2, 0.17, 0.42), pole: v3(s * 0.6, -1, 0.1) };
+      case 'paint': return s < 0 ? { p: v3(-0.04 + Math.sin(t * 0.6) * 0.1, 0.38 + Math.cos(t * 0.8) * 0.08, 0.5), pole: v3(-0.6, -1, 0.1) } : { p: v3(s * 0.225, 0.02, 0.05), pole: v3(s, -0.25, -0.6) };
+      case 'warm': return { p: v3(s * 0.16, 0.3, 0.46), pole: v3(s * 0.8, -0.5, 0) };
+      case 'drink': return s < 0 ? { p: v3(-0.02, 0.56, 0.2), pole: v3(-0.8, -0.2, -0.4) } : { p: v3(s * 0.235, -0.1, 0.02), pole: v3(s * 0.3, -1, -0.4) };
+      case 'up': return { p: v3(s * 0.1 + Math.sin(t * 2.2 + s) * 0.03, 0.65, 0.02), pole: v3(s, 0.1, -0.3) };
+      case 'stir': return s < 0 ? { p: v3(-0.05 + Math.sin(t * 1.3) * 0.06, 0.1, 0.4 + Math.cos(t * 1.3) * 0.06), pole: v3(-0.6, -1, 0.2) } : { p: v3(s * 0.225, 0.02, 0.05), pole: v3(s, -0.25, -0.6) };
+      case 'reach': return { p: v3(s * 0.08, 0.2, 0.48), pole: v3(s * 0.6, -1, 0) };
       case 'world': return { p: torso.worldToLocal(g.at.clone()), pole: v3(s * 0.7, -1, -0.2) };
       default: return { p: v3(s * 0.235, -0.1, 0.02), pole: v3(s * 0.3, -1, -0.4) };
     }
@@ -96,18 +114,20 @@ export function createMechanic(opts: { look?: Look; short?: boolean } = {}) {
   const hips = [v3(-0.095, 0, 0), v3(0.095, 0, 0)];
   return {
     group: root,
+    /** change the clothes: jacket and trousers */
+    recolour(suit: string, suitD: string) { M.suit.color.set(suit); M.suitD.color.set(suitD); },
     head: () => head,
     /** meshes that can be clicked */
     hit: [chest, skull, hairBack, ...legs.map((l) => l.th)] as THREE.Object3D[],
     animate(f: Frame) {
       const k = clamp(f.speed / 1.2, 0, 1), g = f.gesture ? Math.sin(Math.PI * clamp(f.gesture.p, 0, 1)) : 0, gn = f.gesture?.name;
       // ---- legs: feet follow a stride cycle (planted when standing), body bobs a little
-      const bob = Math.abs(Math.cos(f.phase)) * 0.028 * k, hipY = HIP - 0.035 + bob - (gn === 'sigh' ? 0.02 * g : 0);
+      const bob = Math.abs(Math.cos(f.phase)) * 0.028 * k, hipY = f.hip ?? (HIP - 0.035 + bob - (gn === 'sigh' ? 0.02 * g : 0));
       root.updateMatrixWorld(true);
       legs.forEach((l, i) => {
         const ph = f.phase + (l.s > 0 ? 0 : Math.PI), fz = Math.sin(ph) * 0.3 * k, lift = Math.max(0, Math.cos(ph)) * 0.14 * k;
-        const hip = hips[i].clone().setY(hipY), foot = v3(l.s * (0.105 - 0.01 * k), 0.04 + lift, fz + 0.02);
-        const r = ik(hip, foot, T, S, v3(0, 0.2, 1)); place(l.th, hip, r.mid); place(l.sh, r.mid, r.end); l.foot.position.set(r.end.x, 0.04 + lift, r.end.z + 0.06); l.foot.rotation.x = -Math.max(0, Math.cos(ph)) * 0.35 * k;
+        const hip = hips[i].clone().setY(hipY), foot = f.feet ? f.feet[i].clone() : v3(l.s * (0.105 - 0.01 * k), 0.04 + lift, fz + 0.02);
+        const r = ik(hip, foot, T, S, f.feet ? v3(0, 1, 0.3) : v3(0, 0.2, 1)); place(l.th, hip, r.mid); place(l.sh, r.mid, r.end); l.foot.position.set(r.end.x, foot.y, r.end.z + 0.06); l.foot.rotation.x = f.feet ? -0.1 : -Math.max(0, Math.cos(ph)) * 0.35 * k;
       });
       // ---- torso: lean (task and gesture), a little sway and breathing
       const wantLean = f.lean + (gn === 'lean' ? 0.22 * g : 0) + (gn === 'sigh' ? 0.1 * g : 0);
@@ -129,6 +149,7 @@ export function createMechanic(opts: { look?: Look; short?: boolean } = {}) {
       arms.forEach((a, i) => {
         const goal = goalPoint(i ? f.armL : f.armR, a.s, f), sp = SH.clone(); sp.x *= a.s; sp.y += sh;
         const r = ik(sp, goal.p.clone().add(v3(0, sh * 0.5, 0)), A, B, goal.pole); place(a.up, sp, r.mid); place(a.fo, r.mid, r.end); a.hand.position.copy(r.end); cuffs[i].position.copy(r.mid.clone().lerp(r.end, 0.8)); cuffs[i].quaternion.copy(a.fo.quaternion);
+        if (i === 0) { can.visible = f.prop === 'can'; if (can.visible) can.position.copy(r.end).add(v3(0, 0.03, 0.02)); }
         if (i === 1 && f.armL.kind === 'tablet') { tablet.position.copy(r.end).add(v3(0.03, 0.06, 0.05)); tablet.rotation.set(-0.5, -0.2, 0); }
         if (i === 0 && f.armR.kind === 'tool') { spanner.position.copy(r.end); spanner.rotation.set(0.9, 0, 0.5); }
       });

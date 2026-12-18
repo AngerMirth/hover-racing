@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { arch, bake } from './toon.ts';
+import { inked } from './fkit.ts';
 import { canvas, rng } from './kit.ts';
 import { createMechanic } from './figure.ts';
-import { blink } from './life.ts';
+import { blink, idleGesture } from './life.ts';
+import { createActivity, type Activity, type Anim } from './habit.ts';
+import { spots } from '../home/interact.ts';
 import { buildItem } from './furniture.ts';
 import { FLOORS, WALLS, def, type ItemDef } from '../home/catalogue.ts';
 import { blockers, cellRect, cellsOf, defaultHome, pose, wallPose, type Hung, type HomeSave, type Placed } from '../home/grid.ts';
@@ -78,12 +81,13 @@ export function createHome(scene: THREE.Scene) {
   const skyMat = (key: string, kind: Plan['sky'], repeat: number, offset: number) => { let m = skyMats.get(key); if (!m) { const t = skyTex(kind).clone(); t.needsUpdate = true; t.repeat.x = repeat; t.offset.x = offset; m = new THREE.MeshBasicMaterial({ toneMapped: false, map: t }); skyMats.set(key, m); } return m; };
 
   let layout: HomeSave = defaultHome(), blocks: Box[] = blockers(layout), picks: { box: THREE.Box3; at: Target }[] = [];
+  const anims = new Map<number, Anim>(), dividers: { g: THREE.Group; axis: 'x' | 'z'; at: number; from: number; to: number }[] = []; let keep = new Set<THREE.Object3D>(), life: Activity | undefined;   // pieces with moving parts (fridge doors, TV screens)
   const clearGroup = (g: THREE.Group) => { for (const c of [...g.children]) { c.traverse((o) => { (o as THREE.Mesh).geometry?.dispose(); }); g.remove(c); } };
-  /** a half wall pokes 10 cm past its end where another half wall meets it, so the corner is solid */
+  /** a half wall pokes 5 cm past its end where another half wall meets it, so the corner is solid */
   const meets = (q: Part, atEnd: number) => P.parts.some((o) => o !== q && o.axis !== q.axis && o.at === atEnd && o.from <= q.at && o.to >= q.at);
   /** (re)build the room shell and everything in it from the layout */
   function build(l: HomeSave) {
-    setPlan(plan(l.flat)); layout = l; blocks = blockers(l); picks = []; clearGroup(room); clearGroup(rugs);
+    setPlan(plan(l.flat)); layout = l; blocks = blockers(l); picks = []; anims.clear(); dividers.length = 0; keep = new Set(); clearGroup(room); clearGroup(rugs);
     const fs = FLOORS[l.style.floor] ?? FLOORS[0], ws = WALLS[l.style.wall] ?? WALLS[0], ft = floorTex(fs.id), wt = wallTex(ws.id);
     const M = { floor: arch({ map: ft, color: '#ffffff', spec: l.flat === 'penthouse' ? 0.3 : 0.05 }), wall: arch({ map: wt, color: '#ffffff', spec: 0 }), wallR: arch({ map: wt, color: '#dcdcdc', spec: 0 }), trim: arch({ color: P.trim, spec: l.flat === 'penthouse' ? 0.7 : 0.4 }), marble: arch({ color: '#e9e5dd', spec: 0.5 }) };
     const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, uv = false) => {
@@ -113,12 +117,13 @@ export function createHome(scene: THREE.Scene) {
     }
     box(W + 0.6, 0.12, 0.4, M.trim, cx + 0.15, HT + 0.06, wz); box(0.4, 0.12, D + 0.3, M.trim, F.x1 + 0.15, HT + 0.06, cz);
     box(W, 0.12, 0.05, skirt, cx, 0.06, F.z0 + 0.03); box(0.05, 0.12, D, skirt, F.x1 - 0.03, 0.06, cz);
-    // half walls dividing the home into rooms
-    const T = 0.2;
+    // half walls dividing the home into rooms: separate pieces (not baked into the room) so one can sink out of the way when the avatar is behind it
+    const T = 0.1, mk = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, g: THREE.Group) => { const e = inked(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m)); e.position.set(x, y, z); e.castShadow = e.receiveShadow = true; g.add(e); };
     for (const q of P.parts) {
-      const e0 = meets(q, q.from) ? 0.1 : 0, e1 = meets(q, q.to) ? 0.1 : 0, a = q.from - e0, b = q.to + e1, len = b - a, mid = (a + b) / 2;
-      if (q.axis === 'x') { box(T, P.partH, len, M.wallR, P.x0 + q.at, P.partH / 2, P.z0 + mid); box(T + 0.06, 0.06, len + 0.06, M.trim, P.x0 + q.at, P.partH + 0.03, P.z0 + mid); }
-      else { box(len, P.partH, T, M.wallR, P.x0 + mid, P.partH / 2, P.z0 + q.at); box(len + 0.06, 0.06, T + 0.06, M.trim, P.x0 + mid, P.partH + 0.03, P.z0 + q.at); }
+      const e0 = meets(q, q.from) ? 0.05 : 0, e1 = meets(q, q.to) ? 0.05 : 0, a = q.from - e0, b = q.to + e1, len = b - a, mid = (a + b) / 2, g = new THREE.Group();
+      if (q.axis === 'x') { mk(T, P.partH, len, M.wallR, P.x0 + q.at, P.partH / 2, P.z0 + mid, g); mk(T + 0.05, 0.06, len + 0.05, M.trim, P.x0 + q.at, P.partH + 0.03, P.z0 + mid, g); }
+      else { mk(len, P.partH, T, M.wallR, P.x0 + mid, P.partH / 2, P.z0 + q.at, g); mk(len + 0.05, 0.06, T + 0.05, M.trim, P.x0 + mid, P.partH + 0.03, P.z0 + q.at, g); }
+      room.add(g); keep.add(g); dividers.push({ g, axis: q.axis, at: q.at, from: q.from, to: q.to });
     }
     // structural columns
     for (const [i, j] of P.posts) { const x = P.x0 + i + 0.5, z = P.z0 + j + 0.5; box(0.5, HT, 0.5, M.marble, x, HT / 2, z); box(0.66, 0.14, 0.66, M.trim, x, 0.07, z); box(0.62, 0.12, 0.62, M.trim, x, HT - 0.06, z); }
@@ -126,12 +131,14 @@ export function createHome(scene: THREE.Scene) {
     l.floor.forEach((p, n) => {
       const d = def(p.id); if (!d) return; const g = buildItem(p.id, p.colour, n * 7 + p.i * 3 + p.j, !!p.flip), s = pose(P, d, p); g.position.set(s.x, 0, s.z); g.rotation.y = s.yaw;
       (d.layer === 'rug' ? rugs : room).add(g); g.updateMatrixWorld(true); picks.push({ box: new THREE.Box3().setFromObject(g), at: { kind: 'floor', index: n } });
+      const dr = g.userData.doors as Anim['doors'] | undefined, sc = g.userData.screens as Anim['screens'] | undefined;
+      if (dr || sc) { anims.set(n, { doors: dr ?? [], screens: sc ?? [] }); for (const q of dr ?? []) keep.add(q.pivot); }
     });
     l.wall.forEach((h, n) => {
       const d = def(h.id); if (!d) return; const g = buildItem(h.id, h.colour, n * 5 + h.at), s = wallPose(P, d, h); g.position.set(s.x, 0, s.z); g.rotation.y = s.yaw;
       room.add(g); g.updateMatrixWorld(true); picks.push({ box: new THREE.Box3().setFromObject(g).expandByScalar(0.02), at: { kind: 'wall', index: n } });
     });
-    bake(room, new Set()); bake(rugs, new Set(), { outline: false });
+    bake(room, keep); bake(rugs, new Set(), { outline: false }); life?.reset();
   }
   build(layout);
 
@@ -144,6 +151,21 @@ export function createHome(scene: THREE.Scene) {
   const reset = () => { const s = clearSpot(P.spawn.x, P.spawn.z); Object.assign(me, { x: s.x, z: s.z, yaw: P.spawn.yaw, vx: 0, vz: 0, speed: 0 }); cam.x = me.x; cam.z = me.z; };
   let asp = 1.6, view = 0, viewTo = 0;   // view: 0 follows the avatar, 1 shows the whole home for decorating
   const clampCam = () => { const mx = Math.max(0, (W - 6.5 * Math.min(1, asp / 1.6)) / 2), mz = Math.max(0, (D - 3.4) / 2); return { x: cx + Math.max(-mx, Math.min(mx, me.x - cx)), z: cz + Math.max(-mz, Math.min(mz, me.z - cz)) }; };
+
+  life = createActivity({ fig, me, parent: root, spots: () => spots(layout), anims: () => anims, clearSpot });
+
+  /** a half wall between the camera and the avatar sinks to a low kerb so the avatar is never hidden behind it (all stand up again while decorating) */
+  const sinkDividers = (dt: number) => {
+    const dx = Math.sin(AZ), dz = Math.cos(AZ);
+    for (const d of dividers) {
+      let hide = false;
+      if (!viewTo) {
+        const along = d.axis === 'x' ? dx : dz, wx = d.axis === 'x' ? P.x0 + d.at : P.z0 + d.at, p = d.axis === 'x' ? me.x : me.z, q = d.axis === 'x' ? me.z : me.x, qd = d.axis === 'x' ? dz : dx, lo = (d.axis === 'x' ? P.z0 : P.x0) + d.from, hi = (d.axis === 'x' ? P.z0 : P.x0) + d.to;
+        const t = (wx - p) / along; if (t > 0.1 && t < 3.2) { const at = q + qd * t; hide = at > lo - 0.35 && at < hi + 0.35; }
+      }
+      const cur = d.g.scale.y, want = hide ? 0.28 : 1; if (cur !== want) { const nx = cur + (want - cur) * Math.min(1, dt * 7); d.g.scale.y = Math.abs(nx - want) < 0.004 ? want : nx; }
+    }
+  };
 
   // ---- decorating helpers: the ghost under the cursor and the highlight on the selection
   const ghostMat = (ok: boolean) => new THREE.MeshLambertMaterial({ color: ok ? '#7dffa8' : '#ff6a5a', emissive: ok ? '#1c6b3a' : '#7a1c12', transparent: true, opacity: 0.7, depthWrite: false });
@@ -158,21 +180,25 @@ export function createHome(scene: THREE.Scene) {
     root, reset, get blocks() { return blocks; }, get layout() { return layout; }, get plan() { return P; },
     /** rebuild the room from a layout (on its plan) and keep the avatar out of the furniture; a different home puts the avatar at its door */
     apply(l: HomeSave) { const moved = l.flat !== layout.flat; build(l); if (moved) reset(); else { const s = clearSpot(me.x, me.z); me.x = s.x; me.z = s.z; } },
-    show(on: boolean) { root.visible = on; if (!on) { marks.clear(); viewTo = view = 0; } if (on) reset(); },
+    show(on: boolean) { root.visible = on; if (!on) { marks.clear(); viewTo = view = 0; } life!.reset(); if (on) reset(); },
     pos: () => ({ x: me.x, z: me.z, yaw: me.yaw }),
+    /** the E key: do the nearest thing, or stop doing it; `prompt()` is what the screen should offer right now */
+    spotList: () => spots(layout), interact: () => life!.interact(), prompt: () => life!.prompt(), busy: () => life!.busy, state: () => life!.state(),
     /** test hook: put the avatar somewhere (still collides on the next step) */
     tp(x: number, z: number) { me.x = x; me.z = z; cam.x = x; cam.z = z; },
     /** advance by dt seconds; `ix`/`iz` is the held direction on the screen (D/A and W/S) */
     update(dt: number, ix: number, iz: number) {
       me.t += dt; view += (viewTo - view) * Math.min(1, dt * 5); if (Math.abs(viewTo - view) < 0.002) view = viewTo;
-      if (viewTo) { ix = 0; iz = 0; }
+      if (viewTo) { ix = 0; iz = 0; if (life!.busy) life!.reset(); }
+      sinkDividers(dt);
+      if (life!.update(dt, ix, iz)) { const c = clampCam(), kc = Math.min(1, dt * 4); cam.x += (c.x - cam.x) * kc; cam.z += (c.z - cam.z) * kc; return; }
       const want = heading(ix, iz, AZ), mag = Math.min(1, Math.hypot(ix, iz)), k = Math.min(1, dt * ACCEL);
       me.vx += (want.x * WALK * mag - me.vx) * k; me.vz += (want.z * WALK * mag - me.vz) * k;
       const before = { x: me.x, z: me.z }, p = walk(before, me.vx * dt, me.vz * dt, R, F, blocks); me.x = p.x; me.z = p.z;
       const step = Math.hypot(me.x - before.x, me.z - before.z); me.speed = step / Math.max(dt, 1e-3); me.phase += step * 5.2;
       if (me.speed > 0.15) { let dy = Math.atan2(me.vx, me.vz) - me.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); me.yaw += dy * Math.min(1, dt * 10); }
       fig.group.position.set(me.x, 0, me.z); fig.group.rotation.y = me.yaw;
-      fig.animate({ t: me.t, dt, seed: 3, speed: me.speed > 0.15 ? me.speed : 0, phase: me.phase, lean: me.speed > 0.15 ? 0.06 : 0, armL: { kind: 'rest' }, armR: { kind: 'rest' }, look: null, mood: 'focused', blink: blink(me.t, 3), gesture: null });
+      fig.animate({ t: me.t, dt, seed: 3, speed: me.speed > 0.15 ? me.speed : 0, phase: me.phase, lean: me.speed > 0.15 ? 0.06 : 0, armL: { kind: 'rest' }, armR: { kind: 'rest' }, look: null, mood: 'focused', blink: blink(me.t, 3), gesture: me.speed > 0.15 ? null : idleGesture(me.t, 3) });
       const c = clampCam(), kc = Math.min(1, dt * 4); cam.x += (c.x - cam.x) * kc; cam.z += (c.z - cam.z) * kc;
     },
     /** the close, fixed-angle camera that follows the avatar; `side` is the width in pixels of a panel covering the right edge while decorating */

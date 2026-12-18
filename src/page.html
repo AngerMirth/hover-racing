@@ -224,8 +224,9 @@ body { background:#0c0f14; }
 .dc-home{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:7px 9px;width:100%} .dc-home b{font:700 12px var(--display);letter-spacing:.06em;text-transform:uppercase} .dc-home span{font:500 11px var(--body);color:var(--k-dim);line-height:1.3} .dc-home.on{background:#3b2f19;border-color:var(--k-accent)}
 .dc-wide{width:100%;padding:7px;font:700 11px var(--display);letter-spacing:.08em;text-transform:uppercase}
 #dc-foot{border-top:1px solid var(--k-line);padding:8px 10px;color:var(--k-dim);font:500 12px var(--body)}
-#shop.home #ui > :not(#homeui):not(#decor){display:none !important}
-#shop.deco #homehint{display:none}
+#shop.home #ui > :not(#homeui):not(#decor):not(#homeprompt){display:none !important}
+#shop.deco #homehint,#shop.deco #homeprompt{display:none}
+#homeprompt{position:absolute;left:50%;bottom:7%;transform:translateX(-50%);z-index:6;cursor:pointer;color:var(--k-text);background:rgba(14,16,26,.78);border:2px solid var(--k-text);border-radius:999px;padding:.55em 1.3em;font:700 14px var(--display);letter-spacing:.08em;text-transform:uppercase;box-shadow:0 3px 0 var(--ink);white-space:nowrap} #homeprompt[hidden]{display:none} #homeprompt kbd{margin-right:.5em} #homeprompt:hover{background:rgba(40,46,70,.92)} #homeprompt.leave{border-style:dashed}
 @media (max-width:700px){#decor{width:200px}} #shop.home #bubble{display:none}
 #wkgrp{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 #wkleave.armed{background:#7a2a22;border-color:#e0604f;color:#fff}
@@ -255,7 +256,7 @@ body { background:#0c0f14; }
     <div id="ui">
       <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="wkfps" role="switch" aria-pressed="false" title="Show frame rate and draw calls for this screen">FPS</button><button id="cashnow" title="Open the finances">$0</button><button id="gohome" hidden title="Walk around your place">Go home</button><button id="wkcash" title="Testing only: add $100,000,000 to the team's cash">+ $100M (testing)</button></div>
       <div id="roomchips"></div>
-      <div id="homeui" hidden><button id="homeback">&#9666; Back to HQ</button><button id="homedeco">Decorate</button><span id="hometitle"></span><span id="homehint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span></div>
+      <div id="homeui" hidden><button id="homeback">&#9666; Back to HQ</button><button id="homedeco">Decorate</button><span id="hometitle"></span><span id="homehint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <kbd>E</kbd> use</span></div><button id="homeprompt" hidden></button>
       <div id="decor" hidden><div id="dc-tabs"></div><div id="dc-list"></div><div id="dc-sel"></div><div id="dc-foot"></div></div>
       <button class="hot" id="hot-track" style="--x:14.5;--y:33;--d:0s">To the season</button>
       <button class="hot" id="hot-configure" style="--x:27;--y:73;--d:.6s">Configure car</button>

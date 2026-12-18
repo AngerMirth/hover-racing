@@ -209,12 +209,13 @@ async function start() {
   const toggleInspect = () => { inspect = !inspect; shop.focus(false, true); if (inspect) spin = true; modeUi(); };
   // decorating: the home's layout lives in the save (save.home), so every edit marks the save as changed
   const decor = createDecor({ home, el, camera, root: $('decor'), layout: () => home.layout, commit: (l) => { const h = readHomes(save.home); h.by[l.flat] = l; h.at = l.flat; save.home = h; markDirty(); home.apply(l); }, switchHome: (flat) => { const h = readHomes(save.home); h.at = flat; save.home = h; markDirty(); home.apply(h.by[flat] ?? defaultHome(flat)); $('hometitle').textContent = home.plan.name; modeUi(); }, setOpen: (on) => { $('shop').classList.toggle('deco', on); $('homedeco').textContent = on ? 'Done' : 'Decorate'; } });
-  const setHome = (on: boolean) => { if (on && (view !== 'workshop' || dio.venue() !== 'hq' || inspect)) return; if (!on) decor.close(); homeOn = on; homeKeys.clear(); if (on) { setFocus(null); { const h = readHomes(save.home); home.apply(h.by[h.at] ?? defaultHome(h.at)); $('hometitle').textContent = home.plan.name; } } modeUi(); };
+  const setHome = (on: boolean) => { if (!on) { homePrompt = ''; $('homeprompt').hidden = true; } if (on && (view !== 'workshop' || dio.venue() !== 'hq' || inspect)) return; if (!on) decor.close(); homeOn = on; homeKeys.clear(); if (on) { setFocus(null); { const h = readHomes(save.home); home.apply(h.by[h.at] ?? defaultHome(h.at)); $('hometitle').textContent = home.plan.name; } } modeUi(); };
   tap('homedeco', () => { if (decor.active()) decor.close(); else decor.open(); });
+  let homePrompt = ''; tap('homeprompt', () => home.interact());
   tap('gohome', () => setHome(true)); tap('homeback', () => setHome(false));
   // while at home the walking keys belong to the avatar, not to the car controls (capture phase, so the car input never sees them); Esc goes back to the HQ
   const WALKKEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
-  addEventListener('keydown', (e) => { if (!homeOn || paused) return; if (decor.active()) { if (decor.key(e.code) || WALKKEYS.includes(e.code)) { e.stopImmediatePropagation(); e.preventDefault(); } return; } if (e.code === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); setHome(false); return; } if (WALKKEYS.includes(e.code)) { e.stopImmediatePropagation(); e.preventDefault(); homeKeys.add(e.code); } }, true);
+  addEventListener('keydown', (e) => { if (!homeOn || paused) return; if (decor.active()) { if (decor.key(e.code) || WALKKEYS.includes(e.code)) { e.stopImmediatePropagation(); e.preventDefault(); } return; } if (e.code === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); setHome(false); return; } if (e.code === 'KeyE') { e.stopImmediatePropagation(); e.preventDefault(); if (!e.repeat) home.interact(); return; } if (WALKKEYS.includes(e.code)) { e.stopImmediatePropagation(); e.preventDefault(); homeKeys.add(e.code); } }, true);
   addEventListener('keyup', (e) => { homeKeys.delete(e.code); }, true); addEventListener('blur', () => homeKeys.clear());
   tap('hot-inspect', toggleInspect); tap('dk-exit', toggleInspect);
   for (const r of ['low', 'medium', 'high'] as const) { const b = document.createElement('button'); b.dataset.r = r; b.textContent = r === 'medium' ? 'Mid' : r[0].toUpperCase() + r.slice(1); b.onclick = () => { save.settings.rideHeight = r; markDirty(); hud(); b.blur(); }; rides.append(b); }
@@ -424,6 +425,7 @@ async function start() {
     const showing = view === 'workshop';
     if (showing && homeOn && !paused) {
       const k = (c: string) => (homeKeys.has(c) ? 1 : 0), cw = el.clientWidth, ch = el.clientHeight;
+      { const pr = home.prompt(), key = pr ? pr.label : ''; if (key !== homePrompt) { homePrompt = key; const el2 = $('homeprompt'); el2.hidden = !pr; el2.innerHTML = pr ? `<kbd>E</kbd> ${pr.label}` : ''; el2.classList.toggle('leave', !!pr?.leave); } }
       home.update(dt, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'), k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown')); if (cw && ch) home.frame(camera, cw, ch, decor.width());
       stage.key.intensity = LIGHT.keyPower * 0.95; renderer.render(scene, camera); return;
     }

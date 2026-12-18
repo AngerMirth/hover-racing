@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { canvas, rng } from './kit.ts';
 import { COLOURS, def, type Opts } from '../home/catalogue.ts';
-import { C, glassM, kit, lampOn, lit, mat, mirrored, type Cols, type K } from './fkit.ts';
+import { C, inked, glassM, kit, lampOn, lit, mat, mirrored, type Cols, type K } from './fkit.ts';
 import { DECOR } from './furniture2.ts';
 
 /**
@@ -39,7 +39,7 @@ const sofa: B = (f, o) => {
   return k.g;
 };
 const wing: B = (f, o, s) => { const g = sofa(f, { style: 'classic', w: 1 }, s), k = kit(), W = 0.9; k.add(W - 0.04, 0.98, 0.14, f.a, 0, 0.5, 0.12); for (const e of [-1, 1]) k.add(0.1, 0.46, 0.34, f.b, e * (W / 2 - 0.09), 0.78, 0.26); void o; g.add(k.g); return g; };
-const egg: B = (f) => { const k = kit(); k.cyl(0.3, 0.3, 0.03, C.dark, 0, 0.015, 0.5); k.cyl(0.05, 0.05, 0.4, C.dark, 0, 0.22, 0.5, 8); k.ball(0.43, f.b, 0, 0.82, 0.48, 1.12, 1, 0.9); k.ball(0.3, f.a, 0, 0.7, 0.62, 1.0, 1, 0.8); k.ball(0.2, f.a, 0, 0.5, 0.7, 0.5, 1.3, 1); return k.g; };
+const egg: B = (f) => { const k = kit(); k.cyl(0.3, 0.3, 0.03, C.dark, 0, 0.015, 0.5); k.cyl(0.05, 0.05, 0.4, C.dark, 0, 0.22, 0.5, 8); { const sm = (f.b as THREE.MeshToonMaterial).clone(); sm.side = THREE.DoubleSide; const sh = new THREE.Mesh(new THREE.SphereGeometry(0.43, 22, 14, Math.PI * 0.9, Math.PI * 1.2, 0, Math.PI * 0.86), sm); sh.position.set(0, 0.82, 0.48); sh.scale.set(1, 1.12, 0.9); sh.castShadow = sh.receiveShadow = true; k.g.add(sh); } k.ball(0.3, f.a, 0, 0.42, 0.58, 0.5, 1, 0.9); k.ball(0.2, f.a, 0, 0.5, 0.7, 0.5, 1.3, 1); return k.g; };
 const bean: B = (f) => { const k = kit(); k.ball(0.42, f.a, 0, 0.3, 0.5, 0.72); k.ball(0.28, f.b, 0, 0.5, 0.42, 0.6, 1, 0.9); return k.g; };
 const pouf: B = (f) => { const k = kit(); k.cyl(0.33, 0.35, 0.38, f.a, 0, 0.19, 0.5); k.cyl(0.29, 0.29, 0.03, f.b, 0, 0.405, 0.5); return k.g; };
 const stool: B = (f) => { const k = kit(); k.cyl(0.2, 0.2, 0.05, f.a, 0, 0.5, 0.5); for (const a of [0, 2.1, 4.2]) k.cyl(0.02, 0.025, 0.48, C.woodD, Math.sin(a) * 0.13, 0.24, 0.5 + Math.cos(a) * 0.13, 6); return k.g; };
@@ -58,7 +58,8 @@ function table(k: K, o: Opts, f: Cols, cz = 0.5) {
 const tableB: B = (f, o) => { const k = kit(); table(k, o, f); if (o.style === 'legs' && n(o.w) > 1.2) k.add(0.5, 0.03, 0.34, C.dark, -0.2, n(o.h) + 0.015, 0.5); return k.g; };
 const tvB: B = (f, o) => {
   const k = kit(), st = String(o.style), w = st === 'basic' || st === 'classic' ? 2 : 3;
-  const tv = (tw: number, th: number, y: number, z: number) => { k.add(tw, th, 0.05, C.dark, 0, y, z); k.add(tw - 0.08, th - 0.08, 0.005, C.screen, 0, y, z + 0.028); };
+  const sm = new THREE.MeshBasicMaterial({ color: '#14161e', toneMapped: false }); k.g.userData.screens = [sm];
+  const tv = (tw: number, th: number, y: number, z: number) => { k.add(tw, th, 0.05, C.dark, 0, y, z); k.add(tw - 0.08, th - 0.08, 0.005, sm, 0, y, z + 0.028); };
   if (st === 'basic') { k.add(1.8, 0.04, 0.4, f.a, 0, 0.4, 0.3); for (const s of [-1, 1]) k.add(0.04, 0.4, 0.38, f.b, s * 0.85, 0.2, 0.3); tv(0.9, 0.55, 0.72, 0.28); k.add(0.1, 0.06, 0.1, C.dark, 0, 0.45, 0.28); }
   else if (st === 'classic') { k.add(1.92, 0.5, 0.42, f.a, 0, 0.27, 0.23); for (const x of [-0.48, 0.48]) k.add(0.03, 0.1, 0.02, C.steel, x, 0.34, 0.45); tv(1.3, 0.76, 1.06, 0.2); k.add(0.2, 0.3, 0.05, C.dark, 0, 0.68, 0.2); }
   else if (st === 'wall') { k.add(w - 0.1, 0.36, 0.4, f.a, 0, 0.5, 0.25); k.add(w - 0.14, 0.04, 0.42, f.b, 0, 0.7, 0.25); tv(2.1, 1.2, 1.45, 0.06); for (const x of [-1, 1]) k.add(0.04, 0.6, 0.04, C.dark, x * 1.3, 1.45, 0.06); }
@@ -139,13 +140,25 @@ const island: B = (f, o) => {
   if (big) { k.add(0.5, 0.02, 0.4, C.dark, -0.9, 0.93, z); k.cyl(0.012, 0.012, 0.22, C.brass, -0.9, 1.03, z - 0.15, 6); }
   return k.g;
 };
+/** a fridge with doors that really open (they are separate, inked pieces; `userData.doors` holds their pivots and the way each swings) */
 const fridge: B = (f, o) => {
-  const k = kit(), st = String(o.style), W = st === 'double' ? 1.84 : 0.84, H = st === 'small' ? 1.2 : 1.9;
-  k.add(W, H, 0.66, f.a, 0, H / 2, 0.36);
-  if (st === 'double') { k.add(0.02, H - 0.1, 0.02, C.dark, 0, H / 2, 0.7); k.add(0.03, 0.8, 0.04, C.dark, -0.08, 1.2, 0.72); k.add(0.03, 0.8, 0.04, C.dark, 0.08, 1.2, 0.72); k.add(0.3, 0.4, 0.01, C.dark, -0.55, 1.35, 0.7); k.add(0.86, 0.02, 0.02, C.dark, 0.45, 0.55, 0.7); }
-  else if (st === 'small') { k.add(0.84, 0.02, 0.02, C.dark, 0, 0.9, 0.7); k.add(0.03, 0.3, 0.04, C.dark, 0.3, 1.05, 0.72); k.add(0.03, 0.3, 0.04, C.dark, 0.3, 0.7, 0.72); }
-  else { k.add(0.84, 0.02, 0.02, C.dark, 0, 1.32, 0.7); k.add(0.03, 0.34, 0.04, C.dark, 0.3, 1.55, 0.72); k.add(0.03, 0.5, 0.04, C.dark, 0.3, 0.85, 0.72); }
-  return k.g;
+  const k = kit(), st = String(o.style), dbl = st === 'double', W = dbl ? 1.84 : 0.84, H = st === 'small' ? 1.2 : 1.9, fl = !!o.flip;
+  k.add(W, H, 0.6, f.a, 0, H / 2, 0.33);
+  k.add(W - 0.12, H - 0.16, 0.02, C.white, 0, H / 2, 0.635);
+  const shelves = st === 'small' ? [0.35, 0.75] : [0.4, 0.8, 1.2, 1.6];
+  const prods = ['#d84a3a', '#f2c744', '#3f9a54', '#9fd6ff', '#f4f1ea'];
+  shelves.forEach((y, n) => { k.add(W - 0.16, 0.02, 0.3, C.steel, 0, y, 0.5); for (let c = 0; c < (dbl ? 7 : 3); c++) k.cyl(0.035, 0.035, 0.12, mat(prods[(c + n) % prods.length], 0.4), -(W - 0.3) / 2 + c * ((W - 0.3) / Math.max(1, (dbl ? 6 : 2))), y + 0.07, 0.45 + (c % 2) * 0.08, 8); });
+  const doors: { pivot: THREE.Group; dir: number }[] = [];
+  const door = (hx: number, width: number, dir: number, y0: number, y1: number) => {
+    const piv = new THREE.Group(); piv.position.set(hx, 0, 0.66); k.g.add(piv);
+    const slab = inked(new THREE.Mesh(new THREE.BoxGeometry(width - 0.02, y1 - y0, 0.05), f.a)); slab.position.set(-dir * width / 2, (y0 + y1) / 2, 0.0); slab.castShadow = slab.receiveShadow = true; piv.add(slab);
+    const hnd = new THREE.Mesh(new THREE.BoxGeometry(0.03, Math.min(0.5, (y1 - y0) * 0.5), 0.04), C.dark); hnd.position.set(-dir * (width - 0.1), (y0 + y1) / 2 + (y1 - y0) * 0.15, 0.04); piv.add(hnd);
+    doors.push({ pivot: piv, dir });
+  };
+  if (dbl) { door(-W / 2, W / 2, -1, 0.04, H - 0.02); door(W / 2, W / 2, 1, 0.04, H - 0.02); }
+  else if (st === 'small') door(fl ? W / 2 : -W / 2, W, fl ? 1 : -1, 0.04, H - 0.02);
+  else door(fl ? W / 2 : -W / 2, W, fl ? 1 : -1, 0.04, H - 0.02);
+  k.g.userData.doors = doors; return k.g;
 };
 const bed: B = (f, o) => {
   const k = kit(), w = n(o.w, 1), st = String(o.style), bw = w - 0.08, z0 = 0.04, hb = st === 'basic' ? 0.7 : st === 'classic' ? 0.95 : 1.15;
@@ -168,7 +181,7 @@ const BUILD: Record<string, B> = { sofa, wing, egg, bean, pouf, stool, ottoman, 
 export function buildItem(id: string, colour = 0, seed = 0, flip = false): THREE.Group {
   const d = def(id), b = d && BUILD[d.model]; if (!d || !b) return kit().g;
   const list = COLOURS[d.tint], c = list[((colour % list.length) + list.length) % list.length];
-  const g = b({ a: mat(c.c1), b: mat(c.c2), c1: c.c1, c2: c.c2 }, d.o, seed);
-  return flip && d.layer !== 'wall' ? mirrored(g) : g;
+  const g = b({ a: mat(c.c1), b: mat(c.c2), c1: c.c1, c2: c.c2 }, d.model === 'fridge' ? { ...d.o, flip } : d.o, seed);
+  return flip && d.layer !== 'wall' && d.model !== 'tv' && d.model !== 'fridge' ? mirrored(g) : g;
 }
 void lit;

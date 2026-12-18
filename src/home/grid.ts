@@ -29,8 +29,10 @@ export const inGrid = (p: Plan, i: number, j: number) => i >= 0 && j >= 0 && i <
 export function wallBehind(p: Plan, i: number, j: number, dx: number, dz: number) {
   if (dz === -1 && j === 0) return true;
   if (dx === 1 && i === p.cols - 1) return true;
-  return p.parts.some((q) => q.axis === 'x' ? j >= q.from && j < q.to && ((dx === 1 && i === q.at - 1) || (dx === -1 && i === q.at)) : i >= q.from && i < q.to && ((dz === 1 && j === q.at - 1) || (dz === -1 && j === q.at)));
+  return partBehind(p, i, j, dx, dz);
 }
+/** is the wall behind (i, j) in direction (dx, dz) a half wall (which sticks 5 cm into each cell) rather than an outer wall? */
+export const partBehind = (p: Plan, i: number, j: number, dx: number, dz: number) => p.parts.some((q) => q.axis === 'x' ? j >= q.from && j < q.to && ((dx === 1 && i === q.at - 1) || (dx === -1 && i === q.at)) : i >= q.from && i < q.to && ((dz === 1 && j === q.at - 1) || (dz === -1 && j === q.at)));
 const crossesPart = (p: Plan, cells: [number, number][]) => {
   const has = new Set(cells.map(([i, j]) => key(i, j)));
   return p.parts.some((q) => q.axis === 'x' ? cells.some(([i, j]) => i === q.at - 1 && j >= q.from && j < q.to && has.has(key(q.at, j))) : cells.some(([i, j]) => j === q.at - 1 && i >= q.from && i < q.to && has.has(key(i, q.at))));
@@ -93,7 +95,7 @@ export const cellRect = (p: Plan, i: number, j: number) => ({ x0: p.x0 + i, x1: 
 /** collision boxes for the half walls, columns and furniture the avatar cannot walk through (rugs are flat and walkable) */
 export function blockers(l: HomeSave) {
   const P = plan(l.flat), out: { x0: number; x1: number; z0: number; z1: number }[] = [];
-  for (const q of P.parts) out.push(q.axis === 'x' ? { x0: P.x0 + q.at - 0.1, x1: P.x0 + q.at + 0.1, z0: P.z0 + q.from, z1: P.z0 + q.to } : { x0: P.x0 + q.from, x1: P.x0 + q.to, z0: P.z0 + q.at - 0.1, z1: P.z0 + q.at + 0.1 });
+  for (const q of P.parts) out.push(q.axis === 'x' ? { x0: P.x0 + q.at - 0.05, x1: P.x0 + q.at + 0.05, z0: P.z0 + q.from, z1: P.z0 + q.to } : { x0: P.x0 + q.from, x1: P.x0 + q.to, z0: P.z0 + q.at - 0.05, z1: P.z0 + q.at + 0.05 });
   for (const [i, j] of P.posts) out.push(cellRect(P, i, j));
   for (const p of l.floor) { const d = def(p.id); if (d && d.layer === 'floor') for (const [i, j] of cellsOf(d, p)) out.push(cellRect(P, i, j)); }
   return out;
@@ -101,7 +103,8 @@ export function blockers(l: HomeSave) {
 /** where an item's model goes: the middle of its back edge, and the yaw that turns its +x along its width and +z toward its front */
 export function pose(P: Plan, d: ItemDef, p: { i: number; j: number; rot: number }) {
   const [ax, az] = ALONG[p.rot], [fx, fz] = FWD[p.rot], w = bounds(d).w, cx = P.x0 + p.i + 0.5, cz = P.z0 + p.j + 0.5;
-  return { x: cx - fx * 0.5 + ax * (w / 2 - 0.5), z: cz - fz * 0.5 + az * (w / 2 - 0.5), yaw: Math.atan2(fx, fz) };
+  const off = d.cells.some(([u, v]) => v === 0 && partBehind(P, p.i + ax * u, p.j + az * u, -fx, -fz)) ? 0.05 : 0;   // backed onto a half wall: stand clear of it
+  return { x: cx - fx * (0.5 - off) + ax * (w / 2 - 0.5), z: cz - fz * (0.5 - off) + az * (w / 2 - 0.5), yaw: Math.atan2(fx, fz) };
 }
 /** the middle of a wall slot run and the yaw of a hung item, on the wall surface */
 export function wallPose(P: Plan, d: ItemDef, h: Hung) {
