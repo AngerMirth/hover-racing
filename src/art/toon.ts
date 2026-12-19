@@ -145,19 +145,21 @@ export const outlineMaterial = new THREE.ShaderMaterial({
     }`,
   fragmentShader: `uniform vec3 uInk; uniform float uFade; uniform float uFadeDir; void main() { ${FADE_GLSL} gl_FragColor = vec4(uInk, 1.0); }`,
 });
+/** The ink for people: the same shader at half the width, so a figure reads as drawn with a finer pen than the cars and buildings. */
+export const characterOutline = new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { ...outlineUniforms, uPx: { value: OUTLINE_PX * 0.5 } }, vertexShader: outlineMaterial.vertexShader, fragmentShader: outlineMaterial.fragmentShader });
 /** Tell the outline shader the drawing-buffer size so its width stays constant in real pixels. Call after every renderer.setSize / setPixelRatio. */
 export function syncOutline(renderer: THREE.WebGLRenderer) {
   const v = renderer.getDrawingBufferSize(new THREE.Vector2()); outlineUniforms.uRes.value.copy(v);
-  outlineUniforms.uPx.value = OUTLINE_PX * renderer.getPixelRatio();
+  outlineUniforms.uPx.value = OUTLINE_PX * renderer.getPixelRatio(); characterOutline.uniforms.uPx.value = OUTLINE_PX * 0.5 * renderer.getPixelRatio();
 }
 
 /** One smoothed-normal hull for a whole set of meshes already expressed in a common space (so a box does not split into pieces at its corners). */
-export function outlineHull(geos: THREE.BufferGeometry[]) {
+export function outlineHull(geos: THREE.BufferGeometry[], ink: THREE.Material = outlineMaterial) {
   const flat = geos.map((g) => { const n = g.index ? g.toNonIndexed() : g.clone(); for (const k of Object.keys(n.attributes)) if (k !== 'position') n.deleteAttribute(k); return n; });
   const merged = mergeGeometries(flat, false); flat.forEach((g) => g.dispose());
   if (!merged) return null;
   const smooth = toCreasedNormals(merged, Math.PI); merged.dispose();
-  const hull = new THREE.Mesh(smooth, outlineMaterial); hull.userData.outline = true; hull.frustumCulled = true; hull.renderOrder = -1;
+  const hull = new THREE.Mesh(smooth, ink); hull.userData.outline = true; hull.frustumCulled = true; hull.renderOrder = -1;
   return hull;
 }
 

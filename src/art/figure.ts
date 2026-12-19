@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { outlineHull, toon } from './toon.ts';
+import { characterOutline, outlineHull, toon } from './toon.ts';
+import { canvas } from './kit.ts';
 import { MECHANIC_LOOK, type Look, type Mood } from './mechanic.ts';
 import type { Gesture } from './life.ts';
 import { BUILD_FEMALE, buildFace, buildHair, faceMats, hairFrontZ, type Build, type HairStyle } from './people.ts';
@@ -34,15 +35,21 @@ export interface Frame {
 }
 
 /** `look`: palette (default the lead mechanic); `short`: cropped hair (no shoulder-length locks), for other staff built on the same rig */
+/** Cloth: matte (no highlight, a faint rim) with a fine twill weave so a jacket reads as fabric, not plastic. One shared weave texture. */
+let weave: THREE.Texture | null = null;
+const cloth = (color: string, spec = 0) => {
+  weave ??= (() => { const t = canvas(64, 64, (c, w, h) => { c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) { const v = ((x + y) / 2) % 4 < 2 ? 0 : 1; c.fillStyle = v ? 'rgba(0,0,0,0.09)' : 'rgba(255,255,255,0)'; c.fillRect(x, y, 2, 2); } }); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(7, 7); return t; })();
+  return toon({ color, spec, rim: 0.1, map: weave });
+};
 export function createMechanic(opts: { look?: Look; short?: boolean; hair?: HairStyle; build?: Build; gear?: boolean } = {}) {
   const L = opts.look ?? MECHANIC_LOOK, hairStyle: HairStyle = opts.hair ?? (opts.short ? 'side' : 'long'), bd = { size: 1, shoulders: 1, hips: 1, ...opts.build };
   const outer = new THREE.Group(), root = new THREE.Group(), torso = new THREE.Group(), head = new THREE.Group(); outer.add(root); root.scale.setScalar(bd.size);
   const M = {
-    skin: toon({ color: L.skin, spec: 0.1 }), suit: toon({ color: L.suit, spec: 0.25 }), suitD: toon({ color: L.suitD, spec: 0.2 }), hi: toon({ color: L.hi, spec: 0.5 }), hair: toon({ color: L.hair, spec: 0, size: 0.97 }),
-    boot: toon({ color: '#1d1b26', spec: 0.4 }), dark: toon({ color: '#2a2d38', spec: 0.5 }), eye: toon({ color: '#1b1420', spec: 0 }), lens: toon({ color: '#ffb21e', spec: 0.8 }), mouth: toon({ color: '#7a2f2f', spec: 0 }),
+    skin: toon({ color: L.skin, spec: 0.02 }), suit: cloth(L.suit), suitD: cloth(L.suitD), hi: cloth(L.hi, 0.12), hair: toon({ color: L.hair, spec: 0, size: 0.97 }),
+    boot: toon({ color: '#1d1b26', spec: 0.15 }), dark: toon({ color: '#2a2d38', spec: 0.12 }), eye: toon({ color: '#1b1420', spec: 0 }), lens: toon({ color: '#ffb21e', spec: 0.8 }), mouth: toon({ color: '#7a2f2f', spec: 0 }),
     screen: new THREE.MeshBasicMaterial({ color: '#6fd3ff', toneMapped: false }), steel: toon({ color: '#aab4c4', spec: 0.9 }),
   };
-  const part = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, ink = true) => { const o = new THREE.Mesh(g, m); o.castShadow = true; o.receiveShadow = true; parent.add(o); if (ink) { const h = outlineHull([g]); if (h) o.add(h); } return o; };
+  const part = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, ink = true) => { const o = new THREE.Mesh(g, m); o.castShadow = true; o.receiveShadow = true; parent.add(o); if (ink) { const h = outlineHull([g], characterOutline); if (h) o.add(h); } return o; };
   const capsule = (r: number, len: number) => { const g = new THREE.CapsuleGeometry(r, Math.max(0.001, len - 2 * r), 4, 10); g.translate(0, len / 2, 0); return g; };
   const sphere = (r: number) => new THREE.SphereGeometry(r, 18, 14);
 

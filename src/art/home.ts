@@ -126,7 +126,7 @@ export function createHome(scene: THREE.Scene) {
       room.add(g); keep.add(g); dividers.push({ g, axis: q.axis, at: q.at, from: q.from, to: q.to });
     }
     // structural columns
-    for (const [i, j] of P.posts) { const x = P.x0 + i + 0.5, z = P.z0 + j + 0.5; box(0.5, HT, 0.5, M.marble, x, HT / 2, z); box(0.66, 0.14, 0.66, M.trim, x, 0.07, z); box(0.62, 0.12, 0.62, M.trim, x, HT - 0.06, z); }
+    for (const [i, j] of P.posts) { const x = P.x0 + i + 0.5, z = P.z0 + j + 0.5; box(0.5, HT - 0.04, 0.5, M.marble, x, (HT - 0.04) / 2, z); box(0.66, 0.14, 0.66, M.trim, x, 0.07, z); box(0.62, 0.12, 0.62, M.trim, x, HT - 0.06, z); }
     // furniture
     l.floor.forEach((p, n) => {
       const d = def(p.id); if (!d) return; const g = buildItem(p.id, p.colour, n * 7 + p.i * 3 + p.j, !!p.flip), s = pose(P, d, p); g.position.set(s.x, 0, s.z); g.rotation.y = s.yaw;
