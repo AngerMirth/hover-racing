@@ -3,7 +3,7 @@ import { arch, bake } from './toon.ts';
 import { inked } from './fkit.ts';
 import { canvas, rng } from './kit.ts';
 import { createMechanic } from './figure.ts';
-import { BUILDS, DEFAULT_LOOK, type AvatarLook } from './people.ts';
+import { DEFAULT_LOOK, frameOf, type AvatarLook } from './people.ts';
 import { blink, idleGesture } from './life.ts';
 import { createActivity, type Activity, type Anim } from './habit.ts';
 import { spots } from '../home/interact.ts';
@@ -207,15 +207,15 @@ export function createHome(scene: THREE.Scene) {
     /** the close, fixed-angle camera that follows the avatar; `side` is the width in pixels of a panel covering the right edge while decorating */
     frame(camera: THREE.PerspectiveCamera, w: number, h: number, side = 0) {
       asp = w / h; const e = view * view * (3 - 2 * view), ez = zoom * zoom * (3 - 2 * zoom), es = Math.max(e, ez), usable = Math.max(0.5, (w - side * es) / h);
-      const near = 14 * Math.max(1, 1.62 / asp) * (1 + (HT - 3) * 0.08), far = 19.5 * scale * Math.max(1, 1.72 / usable), d0 = near + (far - near) * e, z = zoom * zoom * (3 - 2 * zoom), d = d0 + (4.5 - d0) * z, tx = cam.x + (cx - cam.x) * e, ty = (0.9 + (HT - 3) * 0.2 * e) * (1 - z) + 1.12 * z, tz = cam.z + (cz - cam.z) * e;
+      const near = 14 * Math.max(1, 1.62 / asp) * (1 + (HT - 3) * 0.08), far = 19.5 * scale * Math.max(1, 1.72 / usable), d0 = near + (far - near) * e, z = zoom * zoom * (3 - 2 * zoom), d = d0 + (4.5 - d0) * z, tx = (cam.x + (me.x - cam.x) * z) + (cx - (cam.x + (me.x - cam.x) * z)) * e, ty = (0.9 + (HT - 3) * 0.2 * e) * (1 - z) + 1.12 * z, tz = (cam.z + (me.z - cam.z) * z) + (cz - (cam.z + (me.z - cam.z) * z)) * e;
       camera.fov = FOV; camera.aspect = asp; camera.near = 2; camera.far = 160;
       camera.position.set(tx + Math.sin(AZ) * Math.cos(ELEV) * d, ty + Math.sin(ELEV) * d, tz + Math.cos(AZ) * Math.cos(ELEV) * d); camera.lookAt(tx, ty, tz);
       if (side * es > 0.5) camera.setViewOffset(w, h, side * es / 2, 0, w, h); else camera.clearViewOffset();
       camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
     },
     /** the character creator: the camera comes in on the avatar, who turns to face it; `turn` spins them (radians) */
-    creator(on: boolean) { zoomTo = on ? 1 : 0; if (on) spin = 0; }, creating: () => zoomTo === 1, turn(d: number) { spin += d; },
-    look: () => look, setLook(l: AvatarLook) { look = l; fig.restyle({ hair: l.hair, hairColour: l.hairColour, skin: l.skin, iris: l.iris }); fig.recolour(l.suit, l.suitD); fig.setBuild(BUILDS.find((b) => b.id === l.build)?.build ?? {}); },
+    creator(on: boolean) { zoomTo = on ? 1 : 0; if (on) { spin = 0; me.vx = 0; me.vz = 0; me.speed = 0; } }, creating: () => zoomTo === 1, turn(d: number) { spin += d; },
+    look: () => look, setLook(l: AvatarLook) { look = l; fig.setBuild(frameOf(l)); fig.restyle({ hair: l.hair, hairColour: l.hairColour, beard: l.beard, skin: l.skin, iris: l.iris }); fig.recolour(l.suit, l.suitD); },
     get shadowHalf() { return 8 * scale; }, head: () => v3(me.x, 1.7, me.z),
     // ---- decorating
     decorating: () => viewTo === 1, setDecorating(on: boolean) { viewTo = on ? 1 : 0; if (!on) marks.clear(); },

@@ -18,24 +18,32 @@ export const HAIR_COLOURS: { name: string; hair: string }[] = [
   { name: 'Black', hair: '#17141a' }, { name: 'Brown', hair: '#3a2a1c' }, { name: 'Chestnut', hair: '#5a3a24' }, { name: 'Auburn', hair: '#7a3a22' }, { name: 'Blonde', hair: '#d8b45a' },
   { name: 'Silver', hair: '#b9bcc6' }, { name: 'Teal', hair: '#2a9a9a' }, { name: 'Pink', hair: '#e0709a' }, { name: 'Blue', hair: '#3a5ad0' },
 ];
-/** body proportions: size scales the whole figure; shoulders and hips are width multipliers (a slighter or sturdier frame) */
-export interface Build { size?: number; shoulders?: number; hips?: number }
-export const BUILD_FEMALE: Build = { size: 0.96, shoulders: 0.9, hips: 1.12 };
-
+/** body proportions: size scales the whole figure; shoulders, hips and waist are width multipliers; sex picks the finer body details (bust, lashes, softer brows and head) */
+export interface Build { size?: number; shoulders?: number; hips?: number; waist?: number; sex?: 'm' | 'f' }
+export const BODY_MALE: Build = { size: 1, shoulders: 1.05, hips: 0.98, waist: 1, sex: 'm' };
+export const BODY_FEMALE: Build = { size: 0.95, shoulders: 0.86, hips: 1.17, waist: 0.88, sex: 'f' };
+export const BUILD_FEMALE = BODY_FEMALE;
+export const BODIES: { id: string; name: string; build: Build }[] = [{ id: 'male', name: 'Male', build: BODY_MALE }, { id: 'female', name: 'Female', build: BODY_FEMALE }];
+/** how wide the frame is, whichever body */
+export const BUILDS: { id: string; name: string; w: number }[] = [{ id: 'slight', name: 'Slight', w: 0.93 }, { id: 'average', name: 'Average', w: 1 }, { id: 'sturdy', name: 'Sturdy', w: 1.13 }];
+export type BeardStyle = 'none' | 'stubble' | 'moustache' | 'goatee' | 'short' | 'full';
+export const BEARDS: { id: BeardStyle; name: string }[] = [{ id: 'none', name: 'None' }, { id: 'stubble', name: 'Stubble' }, { id: 'moustache', name: 'Moustache' }, { id: 'goatee', name: 'Goatee' }, { id: 'short', name: 'Short beard' }, { id: 'full', name: 'Full beard' }];
 export const EYE_COLOURS: { name: string; iris: string }[] = [
   { name: 'Brown', iris: '#3a2a20' }, { name: 'Hazel', iris: '#7a5a2a' }, { name: 'Green', iris: '#3a8a5a' }, { name: 'Blue', iris: '#3a6a9a' }, { name: 'Grey', iris: '#7a8a9a' }, { name: 'Violet', iris: '#7a4aa0' },
 ];
-export const BUILDS: { id: string; name: string; build: Build }[] = [
-  { id: 'standard', name: 'Standard', build: {} }, { id: 'slight', name: 'Slight', build: BUILD_FEMALE },
-  { id: 'broad', name: 'Broad', build: { size: 1.03, shoulders: 1.12, hips: 1.02 } }, { id: 'petite', name: 'Petite', build: { size: 0.92, shoulders: 0.92, hips: 1.04 } },
-];
 /** everything the character creator changes, as saved */
-export interface AvatarLook { hair: HairStyle; hairColour: string; skin: string; iris: string; build: string; suit: string; suitD: string }
-export const DEFAULT_LOOK: AvatarLook = { hair: 'side', hairColour: '#2a1f1a', skin: '#c68a62', iris: '#3a2a20', build: 'standard', suit: '#3f6f9a', suitD: '#2b3d58' };
+export interface AvatarLook { hair: HairStyle; hairColour: string; beard: BeardStyle; skin: string; iris: string; body: string; build: string; suit: string; suitD: string }
+export const DEFAULT_LOOK: AvatarLook = { hair: 'side', hairColour: '#2a1f1a', beard: 'none', skin: '#c68a62', iris: '#3a2a20', body: 'male', build: 'average', suit: '#3f6f9a', suitD: '#2b3d58' };
+/** the frame a look asks for: the body, its width scaled by the build */
+export function frameOf(l: Pick<AvatarLook, 'body' | 'build'>): Build {
+  const b = BODIES.find((x) => x.id === l.body)?.build ?? BODY_MALE, w = BUILDS.find((x) => x.id === l.build)?.w ?? 1;
+  return { ...b, shoulders: b.shoulders! * w, hips: b.hips! * w, waist: b.waist! * w };
+}
 /** a saved look, anything illegal replaced by the default */
 export function readLook(x: unknown): AvatarLook {
   const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>, hex = (v: unknown, d: string) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : d), D = DEFAULT_LOOK;
-  return { hair: HAIR_STYLES.includes(o.hair as HairStyle) ? (o.hair as HairStyle) : D.hair, hairColour: hex(o.hairColour, D.hairColour), skin: hex(o.skin, D.skin), iris: hex(o.iris, D.iris), build: BUILDS.some((b) => b.id === o.build) ? (o.build as string) : D.build, suit: hex(o.suit, D.suit), suitD: hex(o.suitD, D.suitD) };
+  return { hair: HAIR_STYLES.includes(o.hair as HairStyle) ? (o.hair as HairStyle) : D.hair, hairColour: hex(o.hairColour, D.hairColour), beard: BEARDS.some((b) => b.id === o.beard) ? (o.beard as BeardStyle) : D.beard, skin: hex(o.skin, D.skin), iris: hex(o.iris, D.iris),
+    body: BODIES.some((b) => b.id === o.body) ? (o.body as string) : D.body, build: BUILDS.some((b) => b.id === o.build) ? (o.build as string) : D.build, suit: hex(o.suit, D.suit), suitD: hex(o.suitD, D.suitD) };
 }
 
 export type PartFn = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, ink?: boolean) => THREE.Mesh;
@@ -99,4 +107,10 @@ export function buildFace(part: PartFn, M: Mats, head: THREE.Group) {
 /** the goggles' lenses sit on the forehead; this returns the hair-surface z at a height, whatever the style */
 export function hairFrontZ(x: number, y: number) {
   const geo = skullGeo(1.1), m = new THREE.Mesh(geo), rc = new THREE.Raycaster(); rc.set(v3(x, y, 0.6), v3(0, 0, -1)); const h = rc.intersectObject(m)[0]; geo.dispose(); return h ? h.point.z : 0.12;
+}
+
+/** the z of the face surface at (x, y), for placing facial hair and other face details; cached */
+let probe: THREE.Mesh | null = null; const caster = new THREE.Raycaster();
+export function faceZ(x: number, y: number, k = 1) {
+  probe ??= new THREE.Mesh(skullGeo(1)); caster.set(v3(x, y, 0.6), v3(0, 0, -1)); const h = caster.intersectObject(probe)[0]; return (h ? h.point.z : 0.12) * k;
 }

@@ -1,4 +1,4 @@
-import { BUILDS, EYE_COLOURS, HAIR_COLOURS, HAIR_STYLES, SKIN_TONES, type AvatarLook, type HairStyle } from '../art/people.ts';
+import { BEARDS, BODIES, BUILDS, EYE_COLOURS, HAIR_COLOURS, HAIR_STYLES, SKIN_TONES, type AvatarLook, type HairStyle } from '../art/people.ts';
 import { OUTFITS } from '../art/habit.ts';
 import type { Home } from '../art/home.ts';
 
@@ -24,12 +24,14 @@ export function createCreator(o: CreatorDeps) {
     const hc = mk('div', 'dc-row'); for (const c of HAIR_COLOURS) hc.append(swatch(c.hair, c.hair, c.name, l.hairColour === c.hair, () => set({ hairColour: c.hair }))); sect('Hair colour', hc);
     const sk = mk('div', 'dc-row'); for (const c of SKIN_TONES) sk.append(swatch(c.skin, c.skin, c.name, l.skin === c.skin, () => set({ skin: c.skin }))); sect('Skin', sk);
     const ey = mk('div', 'dc-row'); for (const c of EYE_COLOURS) ey.append(swatch(c.iris, c.iris, c.name, l.iris === c.iris, () => set({ iris: c.iris }))); sect('Eyes', ey);
-    const bd = mk('div', 'cr-grid two'); for (const b of BUILDS) { const c = mk('button', 'cr-chip' + (l.build === b.id ? ' on' : ''), b.name); c.onclick = () => set({ build: b.id }); bd.append(c); } sect('Frame', bd);
+    const body = mk('div', 'cr-grid two'); for (const b of BODIES) { const c = mk('button', 'cr-chip' + (l.body === b.id ? ' on' : ''), b.name); c.onclick = () => set({ body: b.id }); body.append(c); } sect('Body', body);
+    const bd = mk('div', 'cr-grid'); for (const b of BUILDS) { const c = mk('button', 'cr-chip' + (l.build === b.id ? ' on' : ''), b.name); c.onclick = () => set({ build: b.id }); bd.append(c); } sect('Build', bd);
+    const fh = mk('div', 'cr-grid'); for (const b of BEARDS) { const c = mk('button', 'cr-chip' + (l.beard === b.id ? ' on' : ''), b.name); c.onclick = () => set({ beard: b.id }); fh.append(c); } sect('Facial hair', fh);
     const cl = mk('div', 'dc-row'); for (const [a, b] of OUTFIT_CHOICES) cl.append(swatch(a, b, 'Outfit', l.suit === a && l.suitD === b, () => set({ suit: a, suitD: b }))); sect('Clothes', cl);
   }
   const body = () => { root.replaceChildren(); const list = mk('div'); list.id = 'cr-list'; const foot = mk('div'); foot.id = 'cr-foot';
     const L = mk('button', '', '\u25C2 Turn'), R = mk('button', '', 'Turn \u25B8'), rnd = mk('button', '', 'Random'), done = mk('button', 'cr-done', 'Done'); L.onclick = () => home.turn(-0.7); R.onclick = () => home.turn(0.7); done.onclick = () => close();
-    rnd.onclick = () => { const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)], [s, d] = pick(OUTFIT_CHOICES); set({ hair: pick(HAIR_STYLES), hairColour: pick(HAIR_COLOURS).hair, skin: pick(SKIN_TONES).skin, iris: pick(EYE_COLOURS).iris, build: pick(BUILDS).id, suit: s, suitD: d }); };
+    rnd.onclick = () => { const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)], [s, d] = pick(OUTFIT_CHOICES); set({ hair: pick(HAIR_STYLES), hairColour: pick(HAIR_COLOURS).hair, skin: pick(SKIN_TONES).skin, iris: pick(EYE_COLOURS).iris, body: pick(BODIES).id, build: pick(BUILDS).id, beard: pick(BEARDS).id, suit: s, suitD: d }); };
     const head = mk('div'); head.id = 'cr-head'; head.append(mk('b', '', 'Character'), mk('span', '', 'Drag the scene to turn them'));
     foot.append(L, R, rnd, done); root.append(head, list, foot); draw(); };
   function open() { if (on) return; on = true; root.hidden = false; o.setOpen(true); home.creator(true); body(); }

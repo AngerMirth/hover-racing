@@ -3,8 +3,8 @@ import { characterOutline, outlineHull, toon } from './toon.ts';
 import { canvas } from './kit.ts';
 import { MECHANIC_LOOK, type Look, type Mood } from './mechanic.ts';
 import type { Gesture } from './life.ts';
-import { BUILD_FEMALE, buildFace, faceMats, hairFrontZ, type Build, type HairStyle } from './people.ts';
-import { buildHair, glowColour, hairGlow, hairTexture, shadeColour } from './hair.ts';
+import { buildFace, faceMats, hairFrontZ, type BeardStyle, type Build, type HairStyle } from './people.ts';
+import { buildBeard, buildHair, glowColour, hairGlow, hairTexture, shadeColour } from './hair.ts';
 
 /**
  * The lead mechanic as a 3D character: the same person as the 2D rig (same palette, shoulder-length dark hair, goggles pushed up, headset round the neck, yellow epaulettes),
@@ -38,16 +38,17 @@ export interface Frame {
 /** `look`: palette (default the lead mechanic); `short`: cropped hair (no shoulder-length locks), for other staff built on the same rig */
 /** Cloth: matte (no highlight, a faint rim) with a fine twill weave so a jacket reads as fabric, not plastic. One shared weave texture. */
 let weave: THREE.Texture | null = null;
+const stubble = (skin: string, hair: string) => '#' + new THREE.Color(skin).lerp(new THREE.Color(hair), 0.42).getHexString();
 const cloth = (color: string, spec = 0) => {
   weave ??= (() => { const t = canvas(64, 64, (c, w, h) => { c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) { const v = ((x + y) / 2) % 4 < 2 ? 0 : 1; c.fillStyle = v ? 'rgba(0,0,0,0.09)' : 'rgba(255,255,255,0)'; c.fillRect(x, y, 2, 2); } }); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(7, 7); return t; })();
   return toon({ color, spec, rim: 0.1, map: weave });
 };
-export function createMechanic(opts: { look?: Look; short?: boolean; hair?: HairStyle; build?: Build; gear?: boolean } = {}) {
-  const L = opts.look ?? MECHANIC_LOOK, hairStyle: HairStyle = opts.hair ?? (opts.short ? 'side' : 'long'), bd = { size: 1, shoulders: 1, hips: 1, ...opts.build };
+export function createMechanic(opts: { look?: Look; short?: boolean; hair?: HairStyle; beard?: BeardStyle; build?: Build; gear?: boolean } = {}) {
+  const L = opts.look ?? MECHANIC_LOOK, hairStyle: HairStyle = opts.hair ?? (opts.short ? 'side' : 'long'), bd: Required<Build> = { size: 1, shoulders: 1, hips: 1, waist: 1, sex: 'm', ...opts.build };
   const outer = new THREE.Group(), root = new THREE.Group(), torso = new THREE.Group(), head = new THREE.Group(); outer.add(root); root.scale.setScalar(bd.size);
   const M = {
     skin: toon({ color: L.skin, spec: 0.02 }), suit: cloth(L.suit), suitD: cloth(L.suitD), hi: cloth(L.hi, 0.12), hair: toon({ color: L.hair, spec: 0, rim: 0, size: 0.97, map: hairTexture(), emissive: glowColour(L.hair), emissiveMap: hairGlow() }), hairD: toon({ color: shadeColour(L.hair), spec: 0, rim: 0, size: 0.97, map: hairTexture(), emissive: glowColour(shadeColour(L.hair)).multiplyScalar(0.5), emissiveMap: hairGlow() }),
-    boot: toon({ color: '#1d1b26', spec: 0.15 }), dark: toon({ color: '#2a2d38', spec: 0.12 }), eye: toon({ color: '#1b1420', spec: 0 }), lens: toon({ color: '#ffb21e', spec: 0.8 }), mouth: toon({ color: '#7a2f2f', spec: 0 }),
+    stub: toon({ color: stubble(L.skin, L.hair), spec: 0, rim: 0 }), boot: toon({ color: '#1d1b26', spec: 0.15 }), dark: toon({ color: '#2a2d38', spec: 0.12 }), eye: toon({ color: '#1b1420', spec: 0 }), lens: toon({ color: '#ffb21e', spec: 0.8 }), mouth: toon({ color: '#7a2f2f', spec: 0 }),
     screen: new THREE.MeshBasicMaterial({ color: '#6fd3ff', toneMapped: false }), steel: toon({ color: '#aab4c4', spec: 0.9 }),
   };
   const part = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, ink = true) => { const o = new THREE.Mesh(g, m); o.castShadow = true; o.receiveShadow = true; parent.add(o); if (ink) { const h = outlineHull([g], characterOutline); if (h) o.add(h); } return o; };
@@ -59,7 +60,8 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   root.add(torso); torso.position.y = HIP;
   const chest = part(new THREE.CapsuleGeometry(0.165, 0.3, 4, 14), M.suit, torso); chest.scale.set(bd.shoulders, 1, 0.72); chest.position.y = 0.26;
   const pelvis = part(sphere(0.17), M.suitD, torso); pelvis.scale.set(bd.hips, 0.7, 0.75); pelvis.position.y = -0.02;
-  const belt = part(new THREE.CylinderGeometry(0.165, 0.165, 0.05, 18), M.dark, torso, false); belt.scale.z = 0.75; belt.position.y = 0.04;
+  const belt = part(new THREE.CylinderGeometry(0.165, 0.165, 0.05, 18), M.dark, torso, false); belt.scale.set(bd.waist, 1, 0.75); belt.position.y = 0.04;
+  const bust = [-1, 1].map((s) => { const b = part(sphere(0.06), M.suit, torso, false); b.scale.set(1, 0.95, 0.8); b.position.set(s * 0.064 * bd.shoulders, 0.315, 0.098); return b; });
   for (const s of [-1, 1]) { const pad = part(new THREE.CylinderGeometry(0.075, 0.085, 0.06, 14), M.hi, torso); pad.position.set(s * 0.2 * bd.shoulders, 0.455, 0); pad.rotation.z = -s * 0.5; pads.push(pad); }
   const neck = part(new THREE.CylinderGeometry(0.05, 0.06, 0.1, 10), M.skin, torso, false); neck.position.y = 0.53;
   const set = part(new THREE.TorusGeometry(0.1, 0.022, 8, 20), M.dark, torso, false); set.rotation.x = Math.PI / 2 - 0.25; set.position.set(0, 0.5, 0.01);
@@ -69,7 +71,8 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   torso.add(head); head.position.y = 0.55; head.scale.setScalar(1.1);
   const mats = { skin: M.skin, hair: M.hair, mouth: M.mouth, ...faceMats(L.iris) };
   const { skull, eyes, brows, mouth } = buildFace(part, mats, head);
-  let hairG = buildHair(hairStyle, part, M.hair, M.hairD, head);
+  let hairG = buildHair(hairStyle, part, M.hair, M.hairD, head), beardG = buildBeard(opts.beard ?? 'none', part, M.hair, M.stub, head);
+  const lashes = eyes.flatMap((g, i) => { const s = i ? 1 : -1; return [0, 1].map((k) => { const l = part(new THREE.BoxGeometry(0.03, 0.007, 0.012), M.dark, g, false); l.position.set(s * (0.027 + k * 0.004), 0.042 + k * 0.006, 0.004); l.rotation.z = -s * (0.45 + k * 0.3); return l; }); });
   // goggles pushed up on the forehead and a headset round the neck: the mechanic and the staff wear them, a person at home does not
   const gearBits: THREE.Object3D[] = [set, ...cups];
   { const strap = part(new THREE.TorusGeometry(0.17, 0.012, 6, 24), M.dark, head, false); strap.rotation.x = Math.PI / 2 + 0.2; strap.position.set(0, 0.262, -0.02); strap.scale.set(1, 1.05, 1); gearBits.push(strap);
@@ -115,16 +118,26 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
     }
   };
 
-  let hy = 0, hp = 0, hr = 0, lean = 0;
+  let hy = 0, hp = 0, hr = 0, lean = 0; const tone = { skin: L.skin, hair: L.hair };
   const hips = [v3(-0.095 * bd.hips, 0, 0), v3(0.095 * bd.hips, 0, 0)];
+  /** the frame: size, shoulder, hip and waist width, and for a female body the bust, lashes, softer brows, a slightly smaller head and fuller lips */
+  const applyBuild = () => {
+    const f = bd.sex === 'f'; root.scale.setScalar(bd.size); chest.scale.x = bd.shoulders; pelvis.scale.x = bd.hips; belt.scale.x = bd.waist; SH.x = 0.2 * bd.shoulders;
+    pads.forEach((q, i) => { q.position.x = (i ? 1 : -1) * 0.2 * bd.shoulders; }); hips[0].x = -0.095 * bd.hips; hips[1].x = 0.095 * bd.hips;
+    bust.forEach((q, i) => { q.visible = f; q.position.x = (i ? 1 : -1) * 0.064 * bd.shoulders; }); lashes.forEach((l) => { l.visible = f; }); brows.forEach((b) => { b.scale.y = f ? 0.72 : 1; });
+    head.scale.setScalar(f ? 1.06 : 1.1); M.mouth.color.set(f ? '#a8444f' : '#7a2f2f');
+  };
+  applyBuild();
   return {
     group: outer, get size() { return bd.size; },
     /** change the frame live (creator): size, shoulder and hip width */
-    setBuild(b: Build) { Object.assign(bd, { size: 1, shoulders: 1, hips: 1, ...b }); root.scale.setScalar(bd.size); chest.scale.x = bd.shoulders; pelvis.scale.x = bd.hips; SH.x = 0.2 * bd.shoulders; pads.forEach((q, i) => { q.position.x = (i ? 1 : -1) * 0.2 * bd.shoulders; }); hips[0].x = -0.095 * bd.hips; hips[1].x = 0.095 * bd.hips; },
+    setBuild(b: Build) { Object.assign(bd, { size: 1, shoulders: 1, hips: 1, waist: 1, sex: 'm' }, b); applyBuild(); },
     /** change the clothes: jacket and trousers */
     recolour(suit: string, suitD: string) { M.suit.color.set(suit); M.suitD.color.set(suitD); },
     /** change the person: hair style and colour, skin, eye colour (a character creator or a trip to the salon) */
-    restyle(o: { hair?: HairStyle; hairColour?: string; skin?: string; iris?: string }) {
+    restyle(o: { hair?: HairStyle; hairColour?: string; beard?: BeardStyle; skin?: string; iris?: string }) {
+      if (o.hairColour) tone.hair = o.hairColour; if (o.skin) tone.skin = o.skin; M.stub.color.set(stubble(tone.skin, tone.hair));
+      if (o.beard !== undefined) { head.remove(beardG); beardG.traverse((m) => { const q = m as THREE.Mesh; if (q.geometry) q.geometry.dispose(); }); beardG = buildBeard(o.beard, part, M.hair, M.stub, head); }
       if (o.hairColour) { M.hair.color.set(o.hairColour); M.hairD.color.set(shadeColour(o.hairColour)); (M.hair as THREE.MeshToonMaterial).emissive.copy(glowColour(o.hairColour)); (M.hairD as THREE.MeshToonMaterial).emissive.copy(glowColour(shadeColour(o.hairColour))).multiplyScalar(0.5); } if (o.skin) M.skin.color.set(o.skin); if (o.iris) mats.iris.color.set(o.iris);
       if (o.hair) { head.remove(hairG); hairG.traverse((m) => { const q = m as THREE.Mesh; if (q.geometry) q.geometry.dispose(); }); hairG = buildHair(o.hair, part, M.hair, M.hairD, head); }
     },
