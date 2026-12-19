@@ -3,7 +3,8 @@ import { characterOutline, outlineHull, toon } from './toon.ts';
 import { canvas } from './kit.ts';
 import { MECHANIC_LOOK, type Look, type Mood } from './mechanic.ts';
 import type { Gesture } from './life.ts';
-import { BUILD_FEMALE, buildFace, buildHair, faceMats, hairFrontZ, type Build, type HairStyle } from './people.ts';
+import { BUILD_FEMALE, buildFace, faceMats, hairFrontZ, type Build, type HairStyle } from './people.ts';
+import { buildHair, glowColour, hairGlow, hairTexture, shadeColour } from './hair.ts';
 
 /**
  * The lead mechanic as a 3D character: the same person as the 2D rig (same palette, shoulder-length dark hair, goggles pushed up, headset round the neck, yellow epaulettes),
@@ -45,7 +46,7 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   const L = opts.look ?? MECHANIC_LOOK, hairStyle: HairStyle = opts.hair ?? (opts.short ? 'side' : 'long'), bd = { size: 1, shoulders: 1, hips: 1, ...opts.build };
   const outer = new THREE.Group(), root = new THREE.Group(), torso = new THREE.Group(), head = new THREE.Group(); outer.add(root); root.scale.setScalar(bd.size);
   const M = {
-    skin: toon({ color: L.skin, spec: 0.02 }), suit: cloth(L.suit), suitD: cloth(L.suitD), hi: cloth(L.hi, 0.12), hair: toon({ color: L.hair, spec: 0, size: 0.97 }),
+    skin: toon({ color: L.skin, spec: 0.02 }), suit: cloth(L.suit), suitD: cloth(L.suitD), hi: cloth(L.hi, 0.12), hair: toon({ color: L.hair, spec: 0, rim: 0, size: 0.97, map: hairTexture(), emissive: glowColour(L.hair), emissiveMap: hairGlow() }), hairD: toon({ color: shadeColour(L.hair), spec: 0, rim: 0, size: 0.97, map: hairTexture(), emissive: glowColour(shadeColour(L.hair)).multiplyScalar(0.5), emissiveMap: hairGlow() }),
     boot: toon({ color: '#1d1b26', spec: 0.15 }), dark: toon({ color: '#2a2d38', spec: 0.12 }), eye: toon({ color: '#1b1420', spec: 0 }), lens: toon({ color: '#ffb21e', spec: 0.8 }), mouth: toon({ color: '#7a2f2f', spec: 0 }),
     screen: new THREE.MeshBasicMaterial({ color: '#6fd3ff', toneMapped: false }), steel: toon({ color: '#aab4c4', spec: 0.9 }),
   };
@@ -54,12 +55,12 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   const sphere = (r: number) => new THREE.SphereGeometry(r, 18, 14);
 
   // ---- body
-  const HIP = 0.86, SH = v3(0.2 * bd.shoulders, 0.44, 0), A = 0.29, B = 0.28, T = 0.44, S = 0.43;
+  const pads: THREE.Mesh[] = [], HIP = 0.86, SH = v3(0.2 * bd.shoulders, 0.44, 0), A = 0.29, B = 0.28, T = 0.44, S = 0.43;
   root.add(torso); torso.position.y = HIP;
   const chest = part(new THREE.CapsuleGeometry(0.165, 0.3, 4, 14), M.suit, torso); chest.scale.set(bd.shoulders, 1, 0.72); chest.position.y = 0.26;
   const pelvis = part(sphere(0.17), M.suitD, torso); pelvis.scale.set(bd.hips, 0.7, 0.75); pelvis.position.y = -0.02;
   const belt = part(new THREE.CylinderGeometry(0.165, 0.165, 0.05, 18), M.dark, torso, false); belt.scale.z = 0.75; belt.position.y = 0.04;
-  for (const s of [-1, 1]) { const pad = part(new THREE.CylinderGeometry(0.075, 0.085, 0.06, 14), M.hi, torso); pad.position.set(s * 0.2 * bd.shoulders, 0.455, 0); pad.rotation.z = -s * 0.5; }
+  for (const s of [-1, 1]) { const pad = part(new THREE.CylinderGeometry(0.075, 0.085, 0.06, 14), M.hi, torso); pad.position.set(s * 0.2 * bd.shoulders, 0.455, 0); pad.rotation.z = -s * 0.5; pads.push(pad); }
   const neck = part(new THREE.CylinderGeometry(0.05, 0.06, 0.1, 10), M.skin, torso, false); neck.position.y = 0.53;
   const set = part(new THREE.TorusGeometry(0.1, 0.022, 8, 20), M.dark, torso, false); set.rotation.x = Math.PI / 2 - 0.25; set.position.set(0, 0.5, 0.01);
   const cups = [-1, 1].map((s) => { const cup = part(sphere(0.038), M.dark, torso, false); cup.position.set(s * 0.1, 0.49, 0.0); return cup; });
@@ -68,7 +69,7 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   torso.add(head); head.position.y = 0.55; head.scale.setScalar(1.1);
   const mats = { skin: M.skin, hair: M.hair, mouth: M.mouth, ...faceMats(L.iris) };
   const { skull, eyes, brows, mouth } = buildFace(part, mats, head);
-  let hairG = buildHair(hairStyle, part, M.hair, head);
+  let hairG = buildHair(hairStyle, part, M.hair, M.hairD, head);
   // goggles pushed up on the forehead and a headset round the neck: the mechanic and the staff wear them, a person at home does not
   const gearBits: THREE.Object3D[] = [set, ...cups];
   { const strap = part(new THREE.TorusGeometry(0.17, 0.012, 6, 24), M.dark, head, false); strap.rotation.x = Math.PI / 2 + 0.2; strap.position.set(0, 0.262, -0.02); strap.scale.set(1, 1.05, 1); gearBits.push(strap);
@@ -117,13 +118,15 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   let hy = 0, hp = 0, hr = 0, lean = 0;
   const hips = [v3(-0.095 * bd.hips, 0, 0), v3(0.095 * bd.hips, 0, 0)];
   return {
-    group: outer, size: bd.size,
+    group: outer, get size() { return bd.size; },
+    /** change the frame live (creator): size, shoulder and hip width */
+    setBuild(b: Build) { Object.assign(bd, { size: 1, shoulders: 1, hips: 1, ...b }); root.scale.setScalar(bd.size); chest.scale.x = bd.shoulders; pelvis.scale.x = bd.hips; SH.x = 0.2 * bd.shoulders; pads.forEach((q, i) => { q.position.x = (i ? 1 : -1) * 0.2 * bd.shoulders; }); hips[0].x = -0.095 * bd.hips; hips[1].x = 0.095 * bd.hips; },
     /** change the clothes: jacket and trousers */
     recolour(suit: string, suitD: string) { M.suit.color.set(suit); M.suitD.color.set(suitD); },
     /** change the person: hair style and colour, skin, eye colour (a character creator or a trip to the salon) */
     restyle(o: { hair?: HairStyle; hairColour?: string; skin?: string; iris?: string }) {
-      if (o.hairColour) M.hair.color.set(o.hairColour); if (o.skin) M.skin.color.set(o.skin); if (o.iris) mats.iris.color.set(o.iris);
-      if (o.hair) { head.remove(hairG); hairG.traverse((m) => { const q = m as THREE.Mesh; if (q.geometry) q.geometry.dispose(); }); hairG = buildHair(o.hair, part, M.hair, head); }
+      if (o.hairColour) { M.hair.color.set(o.hairColour); M.hairD.color.set(shadeColour(o.hairColour)); (M.hair as THREE.MeshToonMaterial).emissive.copy(glowColour(o.hairColour)); (M.hairD as THREE.MeshToonMaterial).emissive.copy(glowColour(shadeColour(o.hairColour))).multiplyScalar(0.5); } if (o.skin) M.skin.color.set(o.skin); if (o.iris) mats.iris.color.set(o.iris);
+      if (o.hair) { head.remove(hairG); hairG.traverse((m) => { const q = m as THREE.Mesh; if (q.geometry) q.geometry.dispose(); }); hairG = buildHair(o.hair, part, M.hair, M.hairD, head); }
     },
     head: () => head,
     /** meshes that can be clicked */

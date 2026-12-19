@@ -5,7 +5,7 @@ import { toon } from './toon.ts';
 
 /**
  * The shared look of every 3D person: a Technic-style figure, person shaped without being realistic. One body, endless individuals: skin tone, hair style and colour, clothes, build.
- * This file builds the HEAD (a rounded-box skull with a jaw, brow-set eyes, nose, ears) and the HAIR (solid sculpted shapes, no strands) and lists the palettes to pick from.
+ * This file builds the HEAD (a rounded-box skull with a jaw, brow-set eyes, nose, ears) and the HAIR (built from overlapping locks in src/art/hair.ts) and lists the palettes to pick from.
  * The rig that poses the body is src/art/figure.ts.
  */
 export type HairStyle = 'bald' | 'crop' | 'side' | 'quiff' | 'long' | 'bob' | 'pony' | 'bun' | 'curly' | 'mohawk';
@@ -21,6 +21,22 @@ export const HAIR_COLOURS: { name: string; hair: string }[] = [
 /** body proportions: size scales the whole figure; shoulders and hips are width multipliers (a slighter or sturdier frame) */
 export interface Build { size?: number; shoulders?: number; hips?: number }
 export const BUILD_FEMALE: Build = { size: 0.96, shoulders: 0.9, hips: 1.12 };
+
+export const EYE_COLOURS: { name: string; iris: string }[] = [
+  { name: 'Brown', iris: '#3a2a20' }, { name: 'Hazel', iris: '#7a5a2a' }, { name: 'Green', iris: '#3a8a5a' }, { name: 'Blue', iris: '#3a6a9a' }, { name: 'Grey', iris: '#7a8a9a' }, { name: 'Violet', iris: '#7a4aa0' },
+];
+export const BUILDS: { id: string; name: string; build: Build }[] = [
+  { id: 'standard', name: 'Standard', build: {} }, { id: 'slight', name: 'Slight', build: BUILD_FEMALE },
+  { id: 'broad', name: 'Broad', build: { size: 1.03, shoulders: 1.12, hips: 1.02 } }, { id: 'petite', name: 'Petite', build: { size: 0.92, shoulders: 0.92, hips: 1.04 } },
+];
+/** everything the character creator changes, as saved */
+export interface AvatarLook { hair: HairStyle; hairColour: string; skin: string; iris: string; build: string; suit: string; suitD: string }
+export const DEFAULT_LOOK: AvatarLook = { hair: 'side', hairColour: '#2a1f1a', skin: '#c68a62', iris: '#3a2a20', build: 'standard', suit: '#3f6f9a', suitD: '#2b3d58' };
+/** a saved look, anything illegal replaced by the default */
+export function readLook(x: unknown): AvatarLook {
+  const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>, hex = (v: unknown, d: string) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : d), D = DEFAULT_LOOK;
+  return { hair: HAIR_STYLES.includes(o.hair as HairStyle) ? (o.hair as HairStyle) : D.hair, hairColour: hex(o.hairColour, D.hairColour), skin: hex(o.skin, D.skin), iris: hex(o.iris, D.iris), build: BUILDS.some((b) => b.id === o.build) ? (o.build as string) : D.build, suit: hex(o.suit, D.suit), suitD: hex(o.suitD, D.suitD) };
+}
 
 export type PartFn = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, ink?: boolean) => THREE.Mesh;
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -47,11 +63,11 @@ function shaped(fn: (u: THREE.Vector3) => THREE.Vector3, w = 40, h = 28) {
 }
 export const skullGeo = (k = 1) => shaped((u) => headPoint(u, k));
 /** the hair cap: the head's shape a little bigger, cut off along a hairline that is high at the front, lower at the temples, lowest at the back (heights in -1..1 of the skull) */
-function capGeo(front: number, side: number, back: number, k: number, up = 1) {
+export function capGeo(front: number, side: number, back: number, k: number, up = 1) {
   return shaped((u) => {
     const phi = Math.atan2(u.x, u.z), c = Math.cos(phi), line = c >= 0 ? side + (front - side) * c ** 1.4 : side + (back - side) * -c;
     if (u.y < line) { const r = Math.sqrt(Math.max(1e-6, 1 - line * line)), h = Math.hypot(u.x, u.z) || 1e-6; u.set((u.x * r) / h, line, (u.z * r) / h); }
-    const p = headPoint(u, k); p.y = HEAD.cy + (p.y - HEAD.cy) * up; return p;
+    const p = headPoint(u, 1.004 + (k - 1.004) * sm(line, line + 0.3, u.y)); p.y = HEAD.cy + (p.y - HEAD.cy) * up; return p;
   }, 44, 30);
 }
 const rbox = (w: number, h: number, d: number, r: number) => new RoundedBoxGeometry(w, h, d, 3, r);
@@ -80,41 +96,6 @@ export function buildFace(part: PartFn, M: Mats, head: THREE.Group) {
   return { skull, eyes, brows, mouth, nose, front };
 }
 
-interface Cap { front: number; side: number; back: number; k: number; up?: number }
-const CAPS: Record<HairStyle, Cap | null> = {
-  bald: null, mohawk: null,
-  crop: { front: 0.42, side: 0.16, back: -0.02, k: 1.03 },
-  side: { front: 0.5, side: 0.24, back: 0.04, k: 1.07 },
-  quiff: { front: 0.5, side: 0.22, back: 0.0, k: 1.06 },
-  long: { front: 0.5, side: 0.02, back: -0.62, k: 1.09 },
-  bob: { front: 0.5, side: 0.1, back: -0.42, k: 1.1 },
-  pony: { front: 0.5, side: 0.24, back: 0.02, k: 1.06 },
-  bun: { front: 0.5, side: 0.24, back: 0.02, k: 1.06 },
-  curly: { front: 0.42, side: 0.0, back: -0.3, k: 1.2, up: 1.08 },
-};
-/** hair: a cap that follows the skull plus solid sculpted pieces; added to `head`, returned as a group so a style can be swapped */
-export function buildHair(style: HairStyle, part: PartFn, mat: THREE.Material, head: THREE.Group) {
-  const g = new THREE.Group(); head.add(g); const cap = CAPS[style], P = (geo: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, ink = true) => { const m = part(geo, mat, g, ink); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); return m; };
-  if (cap) part(capGeo(cap.front, cap.side, cap.back, cap.k, cap.up), mat, g);
-  switch (style) {
-    case 'side': P(rbox(0.17, 0.05, 0.1, 0.022), 0.03, 0.322, 0.1, 0.2, 0, -0.14); break;
-    case 'quiff': P(rbox(0.17, 0.075, 0.16, 0.03), 0, 0.352, 0.055, -0.28, 0, 0); break;
-    case 'long':
-      P(rbox(0.31, 0.36, 0.1, 0.035), 0, 0.03, -0.115);
-      for (const s of [-1, 1]) P(rbox(0.05, 0.31, 0.12, 0.022), s * 0.154, 0.04, -0.035);
-      break;
-    case 'bob':
-      P(rbox(0.32, 0.21, 0.11, 0.035), 0, 0.1, -0.11);
-      for (const s of [-1, 1]) P(rbox(0.055, 0.2, 0.13, 0.024), s * 0.155, 0.1, -0.03);
-      break;
-    case 'pony': { const tie = P(new THREE.SphereGeometry(0.032, 12, 8), 0, 0.225, -0.165); tie.scale.set(1, 0.8, 1); P(capsule(0.045, 0.3), 0, -0.03, -0.215, -0.22); break; }
-    case 'bun': { const b = P(new THREE.SphereGeometry(0.07, 14, 10), 0, 0.345, -0.07); b.scale.set(1, 0.88, 1); break; }
-    case 'curly': for (let i = 0; i < 11; i++) { const a = (i / 11) * Math.PI * 2 + 0.3, t = 0.5 + (i % 3) * 0.17, u = v3(Math.sin(a) * Math.sin(t * 1.7), Math.cos(t * 1.7), Math.cos(a) * Math.sin(t * 1.7)); if (u.z > 0.5 && u.y < 0.55) continue; const p = headPoint(u, 1.2); P(new THREE.SphereGeometry(0.055, 10, 8), p.x, p.y + 0.01, p.z, 0, 0, 0, false); } P(new THREE.SphereGeometry(0.07, 10, 8), 0, 0.37, 0.0, 0, 0, 0, false); break;
-    case 'mohawk': P(rbox(0.05, 0.1, 0.28, 0.022), 0, 0.345, -0.01); P(rbox(0.045, 0.07, 0.1, 0.02), 0, 0.31, 0.12, 0.35); break;
-    default: break;
-  }
-  return g;
-}
 /** the goggles' lenses sit on the forehead; this returns the hair-surface z at a height, whatever the style */
 export function hairFrontZ(x: number, y: number) {
   const geo = skullGeo(1.1), m = new THREE.Mesh(geo), rc = new THREE.Raycaster(); rc.set(v3(x, y, 0.6), v3(0, 0, -1)); const h = rc.intersectObject(m)[0]; geo.dispose(); return h ? h.point.z : 0.12;

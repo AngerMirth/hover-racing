@@ -166,3 +166,16 @@ test('the head is a shaped skull (not a sphere) and every hairstyle, skin tone a
   for (const t of [...SKIN_TONES.map((s) => s.skin), ...HAIR_COLOURS.map((h) => h.hair)]) assert.match(t, /^#[0-9a-f]{6}$/i);
   assert.ok(BUILD_FEMALE.shoulders! < 1 && BUILD_FEMALE.hips! > 1);
 });
+
+// ---- hair locks and the character creator's saved look
+import { lockGeo } from '../src/art/hair.ts';
+import { BUILDS, DEFAULT_LOOK, EYE_COLOURS, readLook } from '../src/art/people.ts';
+import * as THREE_ from 'three';
+test('a hair lock is a tapered tube with strand uv, and a saved look is validated', () => {
+  const g = lockGeo([new THREE_.Vector3(0, 0.3, 0), new THREE_.Vector3(0.02, 0.2, -0.1), new THREE_.Vector3(0.02, 0.0, -0.15)], { w: 0.05 }), pos = g.getAttribute('position'), uv = g.getAttribute('uv');
+  assert.equal(pos.count, uv.count); assert.ok(g.getIndex()!.count > 300);
+  let v0 = 9, v1 = -9; for (let i = 0; i < uv.count; i++) { v0 = Math.min(v0, uv.getY(i)); v1 = Math.max(v1, uv.getY(i)); } assert.ok(v0 === 0 && v1 === 1, 'v runs root to tip');
+  for (let i = 0; i < pos.count; i++) assert.ok(Number.isFinite(pos.getX(i) + pos.getY(i) + pos.getZ(i)));
+  assert.deepEqual(readLook(undefined), DEFAULT_LOOK); assert.deepEqual(readLook({ ...DEFAULT_LOOK, hair: 'nonsense', build: 'x', skin: 'red', suit: 5 }), DEFAULT_LOOK);
+  const good = { hair: 'bun', hairColour: '#e0709a', skin: '#55372a', iris: EYE_COLOURS[2].iris, build: BUILDS[1].id, suit: '#a8454f', suitD: '#4a2530' }; assert.deepEqual(readLook(good), good);
+});
