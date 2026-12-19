@@ -143,7 +143,7 @@ export function createHome(scene: THREE.Scene) {
   build(layout);
 
   // ---- the avatar
-  const fig = createMechanic({ look: PLAYER_LOOK, short: true }); root.add(fig.group);
+  const fig = createMechanic({ look: PLAYER_LOOK, hair: 'side', gear: false }); root.add(fig.group);
   const me = { x: P.spawn.x, z: P.spawn.z, yaw: P.spawn.yaw, vx: 0, vz: 0, phase: 0, speed: 0, t: 0 }, cam = { x: me.x, z: me.z };
   const hits = (x: number, z: number) => blocks.some((b) => { const px = Math.max(b.x0, Math.min(x, b.x1)), pz = Math.max(b.z0, Math.min(z, b.z1)); return (x - px) ** 2 + (z - pz) ** 2 < (R - 0.01) ** 2; });
   /** the nearest spot on a quarter-metre grid where the avatar is clear of furniture */
@@ -183,9 +183,9 @@ export function createHome(scene: THREE.Scene) {
     show(on: boolean) { root.visible = on; if (!on) { marks.clear(); viewTo = view = 0; } life!.reset(); if (on) reset(); },
     pos: () => ({ x: me.x, z: me.z, yaw: me.yaw }),
     /** the E key: do the nearest thing, or stop doing it; `prompt()` is what the screen should offer right now */
-    spotList: () => spots(layout), interact: () => life!.interact(), prompt: () => life!.prompt(), busy: () => life!.busy, state: () => life!.state(),
+    avatar: fig, spotList: () => spots(layout), interact: () => life!.interact(), prompt: () => life!.prompt(), busy: () => life!.busy, state: () => life!.state(),
     /** test hook: put the avatar somewhere (still collides on the next step) */
-    tp(x: number, z: number) { me.x = x; me.z = z; cam.x = x; cam.z = z; },
+    tp(x: number, z: number, yaw?: number) { me.x = x; me.z = z; cam.x = x; cam.z = z; if (yaw !== undefined) me.yaw = yaw; },
     /** advance by dt seconds; `ix`/`iz` is the held direction on the screen (D/A and W/S) */
     update(dt: number, ix: number, iz: number) {
       me.t += dt; view += (viewTo - view) * Math.min(1, dt * 5); if (Math.abs(viewTo - view) < 0.002) view = viewTo;

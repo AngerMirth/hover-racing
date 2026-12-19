@@ -164,11 +164,11 @@ export function createActivity(o: { fig: Mechanic; me: Me; parent: THREE.Object3
       const bl = pose === 'lie' ? b : 0, standFeet: [THREE.Vector3, THREE.Vector3] = [v3(-0.105, 0.04, 0.02), v3(0.105, 0.04, 0.02)];
       let hip: number | undefined, feet: [THREE.Vector3, THREE.Vector3] | undefined;
       if (pose === 'sit' && b > 0) {
-        hip = STAND_HIP + ((sp.y ?? 0.5) - STAND_HIP) * b; const sf = [v3(-0.12, sp.fy ?? 0.04, sp.fz ?? 0.5), v3(0.12, sp.fy ?? 0.04, sp.fz ?? 0.5)];
+        hip = STAND_HIP + ((sp.y ?? 0.5) / fig.size - STAND_HIP) * b; const sf = [v3(-0.12, (sp.fy ?? 0.04) / fig.size, (sp.fz ?? 0.5) / fig.size), v3(0.12, (sp.fy ?? 0.04) / fig.size, (sp.fz ?? 0.5) / fig.size)];
         if (sp.act === 'piano') sf[1].y = 0.1;
         feet = [standFeet[0].clone().lerp(sf[0], b), standFeet[1].clone().lerp(sf[1], b)];
       } else if (pose === 'cycle' && b > 0) {
-        hip = STAND_HIP + ((sp.y ?? 1) - STAND_HIP) * b; const ph = me.t * 6.5, pf = [0, 1].map((i) => v3(i ? 0.11 : -0.11, 0.36 + 0.15 * Math.sin(ph + i * Math.PI), 0.2 + 0.15 * Math.cos(ph + i * Math.PI)));
+        hip = STAND_HIP + ((sp.y ?? 1) / fig.size - STAND_HIP) * b; const ph = me.t * 6.5, pf = [0, 1].map((i) => v3(i ? 0.11 : -0.11, 0.36 + 0.15 * Math.sin(ph + i * Math.PI), 0.2 + 0.15 * Math.cos(ph + i * Math.PI)));
         feet = [standFeet[0].clone().lerp(pf[0], b), standFeet[1].clone().lerp(pf[1], b)];
       }
       const leanT = (sp.lean ?? spec.lean) * (pose === 'stand' ? (armsOn ? 1 : 0) : b);

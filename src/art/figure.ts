@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { outlineHull, toon } from './toon.ts';
 import { MECHANIC_LOOK, type Look, type Mood } from './mechanic.ts';
 import type { Gesture } from './life.ts';
+import { BUILD_FEMALE, buildFace, buildHair, faceMats, hairFrontZ, type Build, type HairStyle } from './people.ts';
 
 /**
  * The lead mechanic as a 3D character: the same person as the 2D rig (same palette, shoulder-length dark hair, goggles pushed up, headset round the neck, yellow epaulettes),
@@ -33,11 +34,11 @@ export interface Frame {
 }
 
 /** `look`: palette (default the lead mechanic); `short`: cropped hair (no shoulder-length locks), for other staff built on the same rig */
-export function createMechanic(opts: { look?: Look; short?: boolean } = {}) {
-  const L = opts.look ?? MECHANIC_LOOK;
-  const root = new THREE.Group(), torso = new THREE.Group(), head = new THREE.Group();
+export function createMechanic(opts: { look?: Look; short?: boolean; hair?: HairStyle; build?: Build; gear?: boolean } = {}) {
+  const L = opts.look ?? MECHANIC_LOOK, hairStyle: HairStyle = opts.hair ?? (opts.short ? 'side' : 'long'), bd = { size: 1, shoulders: 1, hips: 1, ...opts.build };
+  const outer = new THREE.Group(), root = new THREE.Group(), torso = new THREE.Group(), head = new THREE.Group(); outer.add(root); root.scale.setScalar(bd.size);
   const M = {
-    skin: toon({ color: L.skin, spec: 0.1 }), suit: toon({ color: L.suit, spec: 0.25 }), suitD: toon({ color: L.suitD, spec: 0.2 }), hi: toon({ color: L.hi, spec: 0.5 }), hair: toon({ color: L.hair, spec: 0.55, size: 0.9 }),
+    skin: toon({ color: L.skin, spec: 0.1 }), suit: toon({ color: L.suit, spec: 0.25 }), suitD: toon({ color: L.suitD, spec: 0.2 }), hi: toon({ color: L.hi, spec: 0.5 }), hair: toon({ color: L.hair, spec: 0, size: 0.97 }),
     boot: toon({ color: '#1d1b26', spec: 0.4 }), dark: toon({ color: '#2a2d38', spec: 0.5 }), eye: toon({ color: '#1b1420', spec: 0 }), lens: toon({ color: '#ffb21e', spec: 0.8 }), mouth: toon({ color: '#7a2f2f', spec: 0 }),
     screen: new THREE.MeshBasicMaterial({ color: '#6fd3ff', toneMapped: false }), steel: toon({ color: '#aab4c4', spec: 0.9 }),
   };
@@ -46,30 +47,26 @@ export function createMechanic(opts: { look?: Look; short?: boolean } = {}) {
   const sphere = (r: number) => new THREE.SphereGeometry(r, 18, 14);
 
   // ---- body
-  const HIP = 0.86, SH = v3(0.2, 0.44, 0), A = 0.29, B = 0.28, T = 0.44, S = 0.43;
+  const HIP = 0.86, SH = v3(0.2 * bd.shoulders, 0.44, 0), A = 0.29, B = 0.28, T = 0.44, S = 0.43;
   root.add(torso); torso.position.y = HIP;
-  const chest = part(new THREE.CapsuleGeometry(0.165, 0.3, 4, 14), M.suit, torso); chest.scale.set(1, 1, 0.72); chest.position.y = 0.26;
-  const pelvis = part(sphere(0.17), M.suitD, torso); pelvis.scale.set(1, 0.7, 0.75); pelvis.position.y = -0.02;
+  const chest = part(new THREE.CapsuleGeometry(0.165, 0.3, 4, 14), M.suit, torso); chest.scale.set(bd.shoulders, 1, 0.72); chest.position.y = 0.26;
+  const pelvis = part(sphere(0.17), M.suitD, torso); pelvis.scale.set(bd.hips, 0.7, 0.75); pelvis.position.y = -0.02;
   const belt = part(new THREE.CylinderGeometry(0.165, 0.165, 0.05, 18), M.dark, torso, false); belt.scale.z = 0.75; belt.position.y = 0.04;
-  for (const s of [-1, 1]) { const pad = part(new THREE.CylinderGeometry(0.075, 0.085, 0.06, 14), M.hi, torso); pad.position.set(s * 0.2, 0.455, 0); pad.rotation.z = -s * 0.5; }
+  for (const s of [-1, 1]) { const pad = part(new THREE.CylinderGeometry(0.075, 0.085, 0.06, 14), M.hi, torso); pad.position.set(s * 0.2 * bd.shoulders, 0.455, 0); pad.rotation.z = -s * 0.5; }
   const neck = part(new THREE.CylinderGeometry(0.05, 0.06, 0.1, 10), M.skin, torso, false); neck.position.y = 0.53;
   const set = part(new THREE.TorusGeometry(0.1, 0.022, 8, 20), M.dark, torso, false); set.rotation.x = Math.PI / 2 - 0.25; set.position.set(0, 0.5, 0.01);
-  for (const s of [-1, 1]) { const cup = part(sphere(0.038), M.dark, torso, false); cup.position.set(s * 0.1, 0.49, 0.0); }
+  const cups = [-1, 1].map((s) => { const cup = part(sphere(0.038), M.dark, torso, false); cup.position.set(s * 0.1, 0.49, 0.0); return cup; });
 
   // ---- head (pivots at the neck); faces +z
-  torso.add(head); head.position.y = 0.55;
-  const skull = part(sphere(0.16), M.skin, head); skull.scale.set(0.95, 1.05, 0.95); skull.position.y = 0.16;
-  const hairBack = part(sphere(0.178), M.hair, head); hairBack.scale.set(1, 1.02, 1); hairBack.position.set(0, 0.175, -0.04);
-  const fringe = part(new THREE.SphereGeometry(0.17, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.46), M.hair, head); fringe.position.set(0, 0.185, 0.012); fringe.rotation.x = 0.28;
-  for (const s of [-1, 1]) { const side = part(capsule(0.05, 0.3), M.hair, head); side.position.set(s * 0.145, 0.13, -0.03); side.rotation.z = s * 0.06; side.rotation.x = 0.04; side.position.y = -0.14; side.visible = !opts.short; }
-  const back = part(capsule(0.065, 0.32), M.hair, head); back.position.set(0, -0.13, -0.1); back.visible = !opts.short;
-  const strap = part(new THREE.TorusGeometry(0.168, 0.012, 6, 24), M.dark, head, false); strap.rotation.x = Math.PI / 2 + 0.2; strap.position.set(0, 0.255, -0.02); strap.scale.set(1, 1.05, 1);
-  for (const s of [-1, 1]) { const lens = part(new THREE.CylinderGeometry(0.046, 0.046, 0.024, 14), M.lens, head); lens.position.set(s * 0.058, 0.3, 0.085); lens.rotation.x = 1.0; const rim = part(new THREE.TorusGeometry(0.047, 0.01, 6, 14), M.dark, head, false); rim.position.copy(lens.position); rim.rotation.x = 1.0 + Math.PI / 2; }
-  const eyes = [-1, 1].map((s) => { const e = part(sphere(0.024), M.eye, head, false); e.scale.set(1, 1.35, 0.5); e.position.set(s * 0.06, 0.17, 0.147); return e; });
-  const brows = [-1, 1].map((s) => { const b = part(new THREE.BoxGeometry(0.06, 0.012, 0.012), M.hair, head, false); b.position.set(s * 0.06, 0.225, 0.148); return b; });
-  const nose = part(sphere(0.016), M.skin, head, false); nose.position.set(0, 0.135, 0.155);
-  const mouth = part(new THREE.TorusGeometry(0.036, 0.009, 6, 14, Math.PI), M.mouth, head, false); mouth.position.set(0, 0.095, 0.148);
-  for (const s of [-1, 1]) { const ear = part(sphere(0.03), M.skin, head, false); ear.position.set(s * 0.152, 0.15, 0); }
+  torso.add(head); head.position.y = 0.55; head.scale.setScalar(1.1);
+  const mats = { skin: M.skin, hair: M.hair, mouth: M.mouth, ...faceMats(L.iris) };
+  const { skull, eyes, brows, mouth } = buildFace(part, mats, head);
+  let hairG = buildHair(hairStyle, part, M.hair, head);
+  // goggles pushed up on the forehead and a headset round the neck: the mechanic and the staff wear them, a person at home does not
+  const gearBits: THREE.Object3D[] = [set, ...cups];
+  { const strap = part(new THREE.TorusGeometry(0.17, 0.012, 6, 24), M.dark, head, false); strap.rotation.x = Math.PI / 2 + 0.2; strap.position.set(0, 0.262, -0.02); strap.scale.set(1, 1.05, 1); gearBits.push(strap);
+    for (const s of [-1, 1]) { const lens = part(new THREE.CylinderGeometry(0.046, 0.046, 0.024, 14), M.lens, head); lens.position.set(s * 0.058, 0.305, hairFrontZ(s * 0.058, 0.305) - 0.004); lens.rotation.x = 1.0; const rim = part(new THREE.TorusGeometry(0.047, 0.01, 6, 14), M.dark, head, false); rim.position.copy(lens.position); rim.rotation.x = 1.0 + Math.PI / 2; gearBits.push(lens, rim); } }
+  for (const o of gearBits) o.visible = opts.gear !== false;
 
   // ---- limbs: meshes positioned from the solved joints each frame
   const limb = (r: number, len: number, m: THREE.Material, parent: THREE.Object3D) => part(capsule(r, len), m, parent);
@@ -111,14 +108,19 @@ export function createMechanic(opts: { look?: Look; short?: boolean } = {}) {
   };
 
   let hy = 0, hp = 0, hr = 0, lean = 0;
-  const hips = [v3(-0.095, 0, 0), v3(0.095, 0, 0)];
+  const hips = [v3(-0.095 * bd.hips, 0, 0), v3(0.095 * bd.hips, 0, 0)];
   return {
-    group: root,
+    group: outer, size: bd.size,
     /** change the clothes: jacket and trousers */
     recolour(suit: string, suitD: string) { M.suit.color.set(suit); M.suitD.color.set(suitD); },
+    /** change the person: hair style and colour, skin, eye colour (a character creator or a trip to the salon) */
+    restyle(o: { hair?: HairStyle; hairColour?: string; skin?: string; iris?: string }) {
+      if (o.hairColour) M.hair.color.set(o.hairColour); if (o.skin) M.skin.color.set(o.skin); if (o.iris) mats.iris.color.set(o.iris);
+      if (o.hair) { head.remove(hairG); hairG.traverse((m) => { const q = m as THREE.Mesh; if (q.geometry) q.geometry.dispose(); }); hairG = buildHair(o.hair, part, M.hair, head); }
+    },
     head: () => head,
     /** meshes that can be clicked */
-    hit: [chest, skull, hairBack, ...legs.map((l) => l.th)] as THREE.Object3D[],
+    hit: [chest, skull, ...legs.map((l) => l.th)] as THREE.Object3D[],
     animate(f: Frame) {
       const k = clamp(f.speed / 1.2, 0, 1), g = f.gesture ? Math.sin(Math.PI * clamp(f.gesture.p, 0, 1)) : 0, gn = f.gesture?.name;
       // ---- legs: feet follow a stride cycle (planted when standing), body bobs a little
@@ -140,7 +142,7 @@ export function createMechanic(opts: { look?: Look; short?: boolean } = {}) {
       const kk = Math.min(1, f.dt * 7); hy = lerp(hy, ty + (gn === 'shake' ? Math.sin(f.gesture!.p * Math.PI * 4) * 0.4 * (1 - f.gesture!.p) : 0), kk); hp = lerp(hp, tp + nodE * 0.28 + (gn === 'lookUp' ? -0.4 * g : 0) + (gn === 'sigh' ? 0.2 * g : 0), kk); hr = lerp(hr, (gn === 'tilt' ? 0.3 * g : 0) + Math.sin(f.t * 0.5 + f.seed) * 0.02, kk);
       head.rotation.set(hp - lean * 0.5, hy, hr);
       // ---- face
-      const cl = 1 - f.blink * 0.9; for (const e of eyes) e.scale.set(1, 1.35 * cl, 0.5);
+      const cl = 1 - f.blink * 0.9; for (const e of eyes) e.scale.set(1, cl, 1);
       brows.forEach((b, i) => { const s = i ? 1 : -1; b.rotation.z = (f.mood === 'unimpressed' ? 0.28 : f.mood === 'pleased' ? -0.12 : -0.1) * -s; b.position.y = f.mood === 'pleased' ? 0.238 : f.mood === 'unimpressed' ? 0.218 : 0.225; });
       mouth.rotation.z = f.mood === 'pleased' ? Math.PI : f.mood === 'unimpressed' ? 0 : Math.PI; mouth.scale.set(f.mood === 'pleased' ? 1.25 : f.mood === 'unimpressed' ? 0.7 : 0.55, f.mood === 'focused' ? 0.2 : 1, 1); mouth.position.y = f.mood === 'pleased' ? 0.1 : f.mood === 'unimpressed' ? 0.085 : 0.094;
       // ---- arms

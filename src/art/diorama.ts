@@ -10,6 +10,7 @@ import { buildSite, buildYard } from './site.ts';
 import { buildPits } from './pits.ts';
 import { INK, PALETTE } from './tokens.ts';
 import { createMechanic, type ArmGoal } from './figure.ts';
+import type { HairStyle } from './people.ts';
 import { GESTURES, blink, flyby, glance, hash, idleGesture, gesturePose, lampSway, sun, type Gesture } from './life.ts';
 import type { Look, Mood } from './mechanic.ts';
 
@@ -202,8 +203,8 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   let lvlT = 0, lvlV = 0; const tv = v3();
   type Station = { x: number; z: number; yaw: number; look: THREE.Vector3; y?: number };
   const place = (st: Station, dx: number, dy: number): Station => ({ ...st, x: st.x + dx, y: dy, look: st.look.clone().add(v3(dx, dy, 0)) });
-  const mkStaff = (lvl: number, look: Look, short: boolean, st: Station, sd: number, kind: 'table' | 'counter') => {
-    const fig = createMechanic({ look, short }); fig.group.scale.setScalar(figH); fig.group.position.set(st.x, st.y ?? 0, st.z); fig.group.rotation.y = st.yaw; fig.group.visible = false; root.add(fig.group); fig.group.traverse((o) => { o.castShadow = false; }); // staff in the wings cast no shadow: it halves their cost (the mechanic keeps hers)
+  const mkStaff = (lvl: number, look: Look, short: boolean | HairStyle, st: Station, sd: number, kind: 'table' | 'counter') => {
+    const fig = createMechanic({ look, short: short === true, hair: typeof short === 'string' ? short : undefined }); fig.group.scale.setScalar(figH); fig.group.position.set(st.x, st.y ?? 0, st.z); fig.group.rotation.y = st.yaw; fig.group.visible = false; root.add(fig.group); fig.group.traverse((o) => { o.castShadow = false; }); // staff in the wings cast no shadow: it halves their cost (the mechanic keeps hers)
     return {
       fig, lvl,
       update(t: number, dt: number) {
@@ -216,17 +217,17 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     };
   };
   const staff = [
-    mkStaff(1, { skin: '#e2b48f', shade: '#c4946f', suit: '#46506a', suitD: '#343c52', hi: '#6fd3ff', hair: '#3a2a1c', hairD: '#5a4634', hairHi: '#c9ced8', iris: '#2f4f7a' }, true, wingInfo.engineer, 71, 'table'),
-    mkStaff(1, { skin: '#8a5a3c', shade: '#6e432b', suit: '#7a3f4a', suitD: '#5c2f38', hi: '#f2a900', hair: '#161420', hairD: '#2e2a3a', hairHi: '#c9ced8', iris: '#3a2a1c' }, false, wingInfo.barista, 113, 'counter'),
+    mkStaff(1, { skin: '#e2b48f', shade: '#c4946f', suit: '#46506a', suitD: '#343c52', hi: '#6fd3ff', hair: '#3a2a1c', hairD: '#5a4634', hairHi: '#c9ced8', iris: '#2f4f7a' }, 'quiff', wingInfo.engineer, 71, 'table'),
+    mkStaff(1, { skin: '#8a5a3c', shade: '#6e432b', suit: '#7a3f4a', suitD: '#5c2f38', hi: '#f2a900', hair: '#161420', hairD: '#2e2a3a', hairHi: '#c9ced8', iris: '#3a2a1c' }, 'pony', wingInfo.barista, 113, 'counter'),
     // inventory (ground floor, right of the garage): a clerk behind the counter facing the camera, a loader at the pallets with his back to it
-    mkStaff(2, { skin: '#7a5236', shade: '#5f3e28', suit: '#5a6a3a', suitD: '#445129', hi: '#f2a900', hair: '#14101a', hairD: '#2a2432', hairHi: '#c9ced8', iris: '#3a2a1c' }, false, place(stores.info.clerk, 34, 0), 211, 'table'),
-    mkStaff(2, { skin: '#e8b890', shade: '#c9966c', suit: '#8a5a2a', suitD: '#6c4420', hi: '#6fd3ff', hair: '#5a4634', hairD: '#7a6248', hairHi: '#c9ced8', iris: '#2f4f7a' }, true, place(stores.info.loader, 34, 0), 241, 'table'),
+    mkStaff(2, { skin: '#7a5236', shade: '#5f3e28', suit: '#5a6a3a', suitD: '#445129', hi: '#f2a900', hair: '#14101a', hairD: '#2a2432', hairHi: '#c9ced8', iris: '#3a2a1c' }, 'curly', place(stores.info.clerk, 34, 0), 211, 'table'),
+    mkStaff(2, { skin: '#e8b890', shade: '#c9966c', suit: '#8a5a2a', suitD: '#6c4420', hi: '#6fd3ff', hair: '#5a4634', hairD: '#7a6248', hairHi: '#c9ced8', iris: '#2f4f7a' }, 'crop', place(stores.info.loader, 34, 0), 241, 'table'),
     // office (upper floor above the staff wing): a manager behind the standing desk, a planner at the strategy wall
-    mkStaff(3, { skin: '#c68a62', shade: '#a86f4b', suit: '#2f5a66', suitD: '#234550', hi: '#f2a900', hair: '#2a2018', hairD: '#43362a', hairHi: '#c9ced8', iris: '#3a2a1c' }, true, place(officeW.info.manager, 7, UP), 151, 'table'),
-    mkStaff(3, { skin: '#f0c9a8', shade: '#d4a984', suit: '#5a3f7a', suitD: '#432e5c', hi: '#6fd3ff', hair: '#7a3a22', hairD: '#9a5236', hairHi: '#c9ced8', iris: '#2f6a4a' }, false, place(officeW.info.planner, 7, UP), 187, 'table'),
+    mkStaff(3, { skin: '#c68a62', shade: '#a86f4b', suit: '#2f5a66', suitD: '#234550', hi: '#f2a900', hair: '#2a2018', hairD: '#43362a', hairHi: '#c9ced8', iris: '#3a2a1c' }, 'side', place(officeW.info.manager, 7, UP), 151, 'table'),
+    mkStaff(3, { skin: '#f0c9a8', shade: '#d4a984', suit: '#5a3f7a', suitD: '#432e5c', hi: '#6fd3ff', hair: '#7a3a22', hairD: '#9a5236', hairHi: '#c9ced8', iris: '#2f6a4a' }, 'bun', place(officeW.info.planner, 7, UP), 187, 'table'),
     // R&D lab (upper floor above the inventory): the lead at the blueprint wall, a technician at the test rig
-    mkStaff(4, { skin: '#9a6a48', shade: '#7d5236', suit: '#e8e4da', suitD: '#c2bdb0', hi: '#14c4b8', hair: '#1a1620', hairD: '#322a3a', hairHi: '#c9ced8', iris: '#3a2a1c' }, false, place(labW.info.lead, 0, UP), 263, 'table'),
-    mkStaff(4, { skin: '#f0c9a8', shade: '#d4a984', suit: '#dcd6c8', suitD: '#b8b2a2', hi: '#f2a900', hair: '#3a2a1c', hairD: '#5a4634', hairHi: '#c9ced8', iris: '#2f4f7a' }, true, place(labW.info.tech, 0, UP), 281, 'table'),
+    mkStaff(4, { skin: '#9a6a48', shade: '#7d5236', suit: '#e8e4da', suitD: '#c2bdb0', hi: '#14c4b8', hair: '#1a1620', hairD: '#322a3a', hairHi: '#c9ced8', iris: '#3a2a1c' }, 'bob', place(labW.info.lead, 0, UP), 263, 'table'),
+    mkStaff(4, { skin: '#f0c9a8', shade: '#d4a984', suit: '#dcd6c8', suitD: '#b8b2a2', hi: '#f2a900', hair: '#3a2a1c', hairD: '#5a4634', hairHi: '#c9ced8', iris: '#2f4f7a' }, 'bald', place(labW.info.tech, 0, UP), 281, 'table'),
   ];
   // ---------- rooms: click a room to give it focus (camera frames it; its hotspots appear). Boxes are for picking only.
   type RoomId = 'garage' | 'staff' | 'inventory' | 'office' | 'lab';

@@ -153,3 +153,16 @@ test('a seat facing a TV is a place to watch it, a chair at a desk is a place to
   assert.ok(spots(d).some((q) => q.desk && q.label === 'Use the computer'), 'a chair at a desk');
   const s0 = sp[0]; assert.equal(nearest(sp, s0.stand.x, s0.stand.z), nearest(sp, s0.stand.x, s0.stand.z)); assert.equal(nearest(sp, 99, 99), null);
 });
+
+// ---- people: the shared head, hair and builds
+import { BUILD_FEMALE, HAIR_STYLES, HAIR_COLOURS, SKIN_TONES, HEAD, headPoint, skullGeo } from '../src/art/people.ts';
+test('the head is a shaped skull (not a sphere) and every hairstyle, skin tone and hair colour is a real choice', () => {
+  const g = skullGeo(1), pos = g.getAttribute('position'); let minX = 9, maxX = -9, minY = 9, maxY = -9, minZ = 9, maxZ = -9;
+  for (let i = 0; i < pos.count; i++) { minX = Math.min(minX, pos.getX(i)); maxX = Math.max(maxX, pos.getX(i)); minY = Math.min(minY, pos.getY(i)); maxY = Math.max(maxY, pos.getY(i)); minZ = Math.min(minZ, pos.getZ(i)); maxZ = Math.max(maxZ, pos.getZ(i)); }
+  assert.ok(maxX - minX < 2 * HEAD.hx + 1e-6 && maxY - minY < 2 * HEAD.hy + 1e-6 && maxZ - minZ < 2 * HEAD.hz + 1e-6, 'fits its box');
+  assert.ok(maxX - minX > 1.7 * HEAD.hx, 'a rounded box is nearly as wide as its box, a sphere would be the same width as it is deep and tall');
+  const jaw = headPoint({ x: 1, y: -0.8, z: 0.2 } as never), cheek = headPoint({ x: 1, y: 0.1, z: 0.2 } as never); assert.ok(Math.abs(jaw.x) < Math.abs(cheek.x), 'the jaw is narrower than the cheeks');
+  assert.equal(new Set(HAIR_STYLES).size, HAIR_STYLES.length); assert.ok(HAIR_STYLES.length >= 8); assert.ok(SKIN_TONES.length >= 6 && HAIR_COLOURS.length >= 6);
+  for (const t of [...SKIN_TONES.map((s) => s.skin), ...HAIR_COLOURS.map((h) => h.hair)]) assert.match(t, /^#[0-9a-f]{6}$/i);
+  assert.ok(BUILD_FEMALE.shoulders! < 1 && BUILD_FEMALE.hips! > 1);
+});
