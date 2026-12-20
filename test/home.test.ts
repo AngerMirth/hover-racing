@@ -177,7 +177,8 @@ test('a hair lock is a tapered tube with strand uv, and a saved look is validate
   let v0 = 9, v1 = -9; for (let i = 0; i < uv.count; i++) { v0 = Math.min(v0, uv.getY(i)); v1 = Math.max(v1, uv.getY(i)); } assert.ok(v0 === 0 && v1 === 1, 'v runs root to tip');
   for (let i = 0; i < pos.count; i++) assert.ok(Number.isFinite(pos.getX(i) + pos.getY(i) + pos.getZ(i)));
   assert.deepEqual(readLook(undefined), DEFAULT_LOOK); assert.deepEqual(readLook({ ...DEFAULT_LOOK, hair: 'nonsense', build: 'x', skin: 'red', suit: 5 }), DEFAULT_LOOK);
-  const good = { hair: 'bun', hairColour: '#e0709a', beard: BEARDS[4].id, skin: '#55372a', iris: EYE_COLOURS[2].iris, body: BODIES[1].id, build: BUILDS[2].id, suit: '#a8454f', suitD: '#4a2530' }; assert.deepEqual(readLook(good), good);
+  const good = { hair: 'bun', hairColour: '#e0709a', beard: BEARDS[4].id, skin: '#55372a', iris: EYE_COLOURS[2].iris, body: BODIES[1].id, build: BUILDS[2].id, suit: '#a8454f', suitD: '#4a2530', wear: { top: 'hoodie.grey', outer: 'bomber.olive', bottom: 'jeans.denim', shoes: 'sneaker.white', extra: '' } }; assert.deepEqual(readLook(good), good);
+  assert.deepEqual(readLook({ ...good, wear: { top: 'nope', outer: 5, bottom: '', shoes: 'x.y', extra: 'tie.nope' } }).wear, readLook({ ...good, wear: { top: 'nope' } }).wear);
   const m = frameOf({ body: 'male', build: 'average' }), f = frameOf({ body: 'female', build: 'average' }), fs = frameOf({ body: 'female', build: 'sturdy' });
   assert.ok(m.shoulders! > f.shoulders! && f.hips! > m.hips! && f.sex === 'f' && m.sex === 'm' && fs.hips! > f.hips!, 'male and female frames differ, and the build widens either');
 });

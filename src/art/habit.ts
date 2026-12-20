@@ -1,3 +1,4 @@
+import { OUTFITS_PRESET } from './wardrobe.ts';
 import * as THREE from 'three';
 import type { ArmKind, Frame, Mechanic } from './figure.ts';
 import { blink, idleGesture } from './life.ts';
@@ -148,7 +149,7 @@ export function createActivity(o: { fig: Mechanic; me: Me; parent: THREE.Object3
         const t = st.t;
         if (sp.act === 'fridge') { if (t < 0.7) { aL = aR = 'rest'; } else if (t < 2.0) { aL = aR = 'reach'; } else if (t < 2.8) { aL = 'rest'; aR = 'rest'; prop = 'can'; } else if (t < 5.6) { aL = 'rest'; aR = 'drink'; prop = 'can'; } else { aL = aR = 'rest'; prop = 'can'; } }
         if (sp.act === 'drink') { if (t < 1.2) { aL = aR = 'reach'; } else if (t < 4.2) { aL = 'rest'; aR = 'drink'; prop = 'can'; } else { aL = aR = 'rest'; prop = 'can'; } }
-        if (sp.act === 'outfit') { yawOff = ease(t / 2.4) * Math.PI * 2; if (!st.swapped && t > 1.2) { st.swapped = true; st.outfit = (st.outfit + 1) % OUTFITS.length; fig.recolour(OUTFITS[st.outfit][0], OUTFITS[st.outfit][1]); const h = v3(me.x, 1.1, me.z); for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2; spawn('spark', h.clone(), v3(Math.sin(a) * 0.9, 0.2 + Math.random() * 0.6, Math.cos(a) * 0.9), 0.7, 0.09); } } }
+        if (sp.act === 'outfit') { yawOff = ease(t / 2.4) * Math.PI * 2; if (!st.swapped && t > 1.2) { st.swapped = true; st.outfit = (st.outfit + 1 + Math.floor(Math.random() * 5)) % OUTFITS_PRESET.length; fig.dress(OUTFITS_PRESET[st.outfit].wear); const h = v3(me.x, 1.1, me.z); for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2; spawn('spark', h.clone(), v3(Math.sin(a) * 0.9, 0.2 + Math.random() * 0.6, Math.cos(a) * 0.9), 0.7, 0.09); } } }
       }
       // ---- effects
       if (doing) {

@@ -1,5 +1,5 @@
 import { BEARDS, BODIES, BUILDS, EYE_COLOURS, HAIR_COLOURS, HAIR_STYLES, SKIN_TONES, type AvatarLook, type HairStyle } from '../art/people.ts';
-import { OUTFITS } from '../art/habit.ts';
+import { GARMENTS, OUTFITS_PRESET, PALS, MECH, STYLES, STYLE_NAME, inSlot, parseRef, randomWear, type Slot, type Style, type Wear } from '../art/wardrobe.ts';
 import type { Home } from '../art/home.ts';
 
 /**
@@ -8,8 +8,8 @@ import type { Home } from '../art/home.ts';
  */
 export interface CreatorDeps { home: Home; el: HTMLCanvasElement; root: HTMLElement; commit: (l: AvatarLook) => void; setOpen: (on: boolean) => void }
 const HAIR_NAMES: Record<HairStyle, string> = { bald: 'Bald', crop: 'Crop', side: 'Side part', quiff: 'Quiff', long: 'Long', bob: 'Bob', pony: 'Ponytail', bun: 'Bun', curly: 'Curly', mohawk: 'Mohawk' };
-/** the clothes on offer: the wardrobe's seven plus a few more (jacket colour, trousers colour) */
-export const OUTFIT_CHOICES: [string, string][] = [...OUTFITS, ['#c4613a', '#5a2e1c'], ['#2f8f8a', '#1c4a48'], ['#d96a9a', '#6a2f4a'], ['#8a9a4a', '#464f26'], ['#e0c24a', '#3a3a46']];
+const SLOT_NAME: Record<Slot, string> = { top: 'Top', outer: 'Jacket or coat', bottom: 'Trousers and skirts', shoes: 'Shoes', extra: 'Extras' };
+let filter: Style | 'all' = 'all';
 
 export function createCreator(o: CreatorDeps) {
   const { home, el, root } = o; let on = false;
@@ -27,11 +27,23 @@ export function createCreator(o: CreatorDeps) {
     const body = mk('div', 'cr-grid two'); for (const b of BODIES) { const c = mk('button', 'cr-chip' + (l.body === b.id ? ' on' : ''), b.name); c.onclick = () => set({ body: b.id }); body.append(c); } sect('Body', body);
     const bd = mk('div', 'cr-grid'); for (const b of BUILDS) { const c = mk('button', 'cr-chip' + (l.build === b.id ? ' on' : ''), b.name); c.onclick = () => set({ build: b.id }); bd.append(c); } sect('Build', bd);
     const fh = mk('div', 'cr-grid'); for (const b of BEARDS) { const c = mk('button', 'cr-chip' + (l.beard === b.id ? ' on' : ''), b.name); c.onclick = () => set({ beard: b.id }); fh.append(c); } sect('Facial hair', fh);
-    const cl = mk('div', 'dc-row'); for (const [a, b] of OUTFIT_CHOICES) cl.append(swatch(a, b, 'Outfit', l.suit === a && l.suitD === b, () => set({ suit: a, suitD: b }))); sect('Clothes', cl);
+    // clothes: ready-made outfits first, then each piece of the outfit with its own colourway
+    const fl = mk('div', 'cr-grid'); for (const f of ['all', ...STYLES] as const) { const c = mk('button', 'cr-chip' + (filter === f ? ' on' : ''), f === 'all' ? 'All' : STYLE_NAME[f]); c.onclick = () => { filter = f; draw(); }; fl.append(c); } sect('Clothes style', fl);
+    const ready = mk('div', 'cr-grid'); const key = (w: Wear) => JSON.stringify(w);
+    for (const o of OUTFITS_PRESET) { if (filter !== 'all' && o.style !== filter) continue; const c = mk('button', 'cr-chip' + (key(l.wear) === key(o.wear) ? ' on' : ''), o.name); c.onclick = () => set({ wear: o.wear }); ready.append(c); } sect(`Ready-made outfits (${OUTFITS_PRESET.filter((o) => filter === 'all' || o.style === filter).length})`, ready);
+    for (const slot of ['top', 'outer', 'bottom', 'shoes', 'extra'] as Slot[]) {
+      const all = inSlot(slot), list2 = all.filter((g) => filter === 'all' || g.style === filter), cur2 = parseRef(l.wear[slot], slot), optional = slot === 'outer' || slot === 'extra';
+      const names = optional ? [null, ...list2] : list2, idx = Math.max(0, names.findIndex((g) => (g ? g.id : '') === (cur2?.g.id ?? '')));
+      const step = (d: number) => { if (!names.length) return; const g = names[(idx + d + names.length) % names.length], pid = cur2?.p.id ?? l.wear.top.split('.')[1] ?? 'navy'; set({ wear: { ...l.wear, [slot]: g ? `${g.id}.${pid}` : '' } }); };
+      const row = mk('div', 'cr-step'), prev = mk('button', 'cr-chip', '\u25C2'), next = mk('button', 'cr-chip', '\u25B8'), name = mk('span', '', cur2 ? cur2.g.name : 'None');
+      prev.onclick = () => step(-1); next.onclick = () => step(1); row.append(prev, name, next);
+      const sw = mk('div', 'dc-row'); if (cur2) for (const p of [MECH, ...PALS]) sw.append(swatch(p.a, p.c, p.name, cur2.p.id === p.id, () => set({ wear: { ...l.wear, [slot]: `${cur2.g.id}.${p.id}` } })));
+      sect(`${SLOT_NAME[slot]} (${all.length})`, row, ...(cur2 ? [sw] : []));
+    }
   }
   const body = () => { root.replaceChildren(); const list = mk('div'); list.id = 'cr-list'; const foot = mk('div'); foot.id = 'cr-foot';
     const L = mk('button', '', '\u25C2 Turn'), R = mk('button', '', 'Turn \u25B8'), rnd = mk('button', '', 'Random'), done = mk('button', 'cr-done', 'Done'); L.onclick = () => home.turn(-0.7); R.onclick = () => home.turn(0.7); done.onclick = () => close();
-    rnd.onclick = () => { const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)], [s, d] = pick(OUTFIT_CHOICES); set({ hair: pick(HAIR_STYLES), hairColour: pick(HAIR_COLOURS).hair, skin: pick(SKIN_TONES).skin, iris: pick(EYE_COLOURS).iris, body: pick(BODIES).id, build: pick(BUILDS).id, beard: pick(BEARDS).id, suit: s, suitD: d }); };
+    rnd.onclick = () => { const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)], w = randomWear(); set({ wear: w, hair: pick(HAIR_STYLES), hairColour: pick(HAIR_COLOURS).hair, skin: pick(SKIN_TONES).skin, iris: pick(EYE_COLOURS).iris, body: pick(BODIES).id, build: pick(BUILDS).id, beard: pick(BEARDS).id }); };
     const head = mk('div'); head.id = 'cr-head'; head.append(mk('b', '', 'Character'), mk('span', '', 'Drag the scene to turn them'));
     foot.append(L, R, rnd, done); root.append(head, list, foot); draw(); };
   function open() { if (on) return; on = true; root.hidden = false; o.setOpen(true); home.creator(true); body(); }

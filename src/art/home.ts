@@ -151,6 +151,7 @@ export function createHome(scene: THREE.Scene) {
   const clearSpot = (x: number, z: number) => { if (!hits(x, z)) return { x, z }; let best: { x: number; z: number } | null = null, bd = 1e9; for (let a = F.x0 + R; a <= F.x1 - R; a += 0.25) for (let b = F.z0 + R; b <= F.z1 - R; b += 0.25) { const d = (a - x) ** 2 + (b - z) ** 2; if (d < bd && !hits(a, b)) { bd = d; best = { x: a, z: b }; } } return best ?? { x: P.spawn.x, z: P.spawn.z }; };
   const reset = () => { const s = clearSpot(P.spawn.x, P.spawn.z); Object.assign(me, { x: s.x, z: s.z, yaw: P.spawn.yaw, vx: 0, vz: 0, speed: 0 }); cam.x = me.x; cam.z = me.z; };
   let asp = 1.6, view = 0, viewTo = 0, zoom = 0, zoomTo = 0, spin = 0, look: AvatarLook = DEFAULT_LOOK;   // view: 0 follows the avatar, 1 shows the whole home for decorating
+  const cview = { d: 4.5, y: 1.12 }; // the creator's camera: how far, and what height it looks at (a wider view for checking whole outfits)
   const clampCam = () => { const mx = Math.max(0, (W - 6.5 * Math.min(1, asp / 1.6)) / 2), mz = Math.max(0, (D - 3.4) / 2); return { x: cx + Math.max(-mx, Math.min(mx, me.x - cx)), z: cz + Math.max(-mz, Math.min(mz, me.z - cz)) }; };
 
   life = createActivity({ fig, me, parent: root, spots: () => spots(layout), anims: () => anims, clearSpot });
@@ -207,15 +208,15 @@ export function createHome(scene: THREE.Scene) {
     /** the close, fixed-angle camera that follows the avatar; `side` is the width in pixels of a panel covering the right edge while decorating */
     frame(camera: THREE.PerspectiveCamera, w: number, h: number, side = 0) {
       asp = w / h; const e = view * view * (3 - 2 * view), ez = zoom * zoom * (3 - 2 * zoom), es = Math.max(e, ez), usable = Math.max(0.5, (w - side * es) / h);
-      const near = 14 * Math.max(1, 1.62 / asp) * (1 + (HT - 3) * 0.08), far = 19.5 * scale * Math.max(1, 1.72 / usable), d0 = near + (far - near) * e, z = zoom * zoom * (3 - 2 * zoom), d = d0 + (4.5 - d0) * z, tx = (cam.x + (me.x - cam.x) * z) + (cx - (cam.x + (me.x - cam.x) * z)) * e, ty = (0.9 + (HT - 3) * 0.2 * e) * (1 - z) + 1.12 * z, tz = (cam.z + (me.z - cam.z) * z) + (cz - (cam.z + (me.z - cam.z) * z)) * e;
+      const near = 14 * Math.max(1, 1.62 / asp) * (1 + (HT - 3) * 0.08), far = 19.5 * scale * Math.max(1, 1.72 / usable), d0 = near + (far - near) * e, z = zoom * zoom * (3 - 2 * zoom), d = d0 + (cview.d - d0) * z, tx = (cam.x + (me.x - cam.x) * z) + (cx - (cam.x + (me.x - cam.x) * z)) * e, ty = (0.9 + (HT - 3) * 0.2 * e) * (1 - z) + cview.y * z, tz = (cam.z + (me.z - cam.z) * z) + (cz - (cam.z + (me.z - cam.z) * z)) * e;
       camera.fov = FOV; camera.aspect = asp; camera.near = 2; camera.far = 160;
       camera.position.set(tx + Math.sin(AZ) * Math.cos(ELEV) * d, ty + Math.sin(ELEV) * d, tz + Math.cos(AZ) * Math.cos(ELEV) * d); camera.lookAt(tx, ty, tz);
       if (side * es > 0.5) camera.setViewOffset(w, h, side * es / 2, 0, w, h); else camera.clearViewOffset();
       camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
     },
     /** the character creator: the camera comes in on the avatar, who turns to face it; `turn` spins them (radians) */
-    creator(on: boolean) { zoomTo = on ? 1 : 0; if (on) { spin = 0; me.vx = 0; me.vz = 0; me.speed = 0; } }, creating: () => zoomTo === 1, turn(d: number) { spin += d; },
-    look: () => look, setLook(l: AvatarLook) { look = l; fig.setBuild(frameOf(l)); fig.restyle({ hair: l.hair, hairColour: l.hairColour, beard: l.beard, skin: l.skin, iris: l.iris }); fig.recolour(l.suit, l.suitD); },
+    creator(on: boolean) { zoomTo = on ? 1 : 0; if (on) { spin = 0; me.vx = 0; me.vz = 0; me.speed = 0; } }, creating: () => zoomTo === 1, view(d: number, y: number) { cview.d = d; cview.y = y; }, turn(d: number) { spin += d; },
+    look: () => look, setLook(l: AvatarLook) { look = l; fig.setBuild(frameOf(l)); fig.restyle({ hair: l.hair, hairColour: l.hairColour, beard: l.beard, skin: l.skin, iris: l.iris }); fig.recolour(l.suit, l.suitD); fig.dress(l.wear); },
     get shadowHalf() { return 8 * scale; }, head: () => v3(me.x, 1.7, me.z),
     // ---- decorating
     decorating: () => viewTo === 1, setDecorating(on: boolean) { viewTo = on ? 1 : 0; if (!on) marks.clear(); },
