@@ -204,7 +204,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   type Station = { x: number; z: number; yaw: number; look: THREE.Vector3; y?: number };
   const place = (st: Station, dx: number, dy: number): Station => ({ ...st, x: st.x + dx, y: dy, look: st.look.clone().add(v3(dx, dy, 0)) });
   const mkStaff = (lvl: number, look: Look, short: boolean | HairStyle, st: Station, sd: number, kind: 'table' | 'counter') => {
-    const fig = createMechanic({ look, short: short === true, hair: typeof short === 'string' ? short : undefined }); fig.group.scale.setScalar(figH); fig.group.position.set(st.x, st.y ?? 0, st.z); fig.group.rotation.y = st.yaw; fig.group.visible = false; root.add(fig.group); fig.group.traverse((o) => { o.castShadow = false; }); // staff in the wings cast no shadow: it halves their cost (the mechanic keeps hers)
+    const fig = createMechanic({ look, short: short === true, hair: typeof short === 'string' ? short : undefined }); fig.group.scale.setScalar(figH); fig.group.position.set(st.x, st.y ?? 0, st.z); fig.group.rotation.y = st.yaw; fig.group.visible = false; root.add(fig.group); fig.group.traverse((o) => { o.castShadow = false; }); fig.setDetail('low'); // staff in the wings cast no shadow: it halves their cost (the mechanic keeps hers)
     return {
       fig, lvl,
       update(t: number, dt: number) {
@@ -313,9 +313,9 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
       const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp) * lerpL(2.25, 2.35, 2.45, 2.6, 2.85) * (venue === 'circuit' ? 1.23 : 1), tx = DIO.target.x - lerpL(0, 3.7, 2.4, 2.4, 2.4), tz = DIO.target.z + lerpL(6.6, 6.4, 6.4, 6.4, 6.6) + (venue === 'circuit' ? 4.2 : 0), ty = DIO.target.y + lerpL(0, 0.3, 1.2, 2.6, 4.0);
       let f = 1, ftx = tx, fty = ty, ftz = tz; void f;
       const fr = focusLast ? ROOMS.find((q) => q.id === focusLast) : undefined;
-      if (fr) { const k = fz * fz * (3 - 2 * fz), o = d / 1; ftx = tx + (fr.cam.tx - tx) * k; fty = ty + (fr.cam.ty - ty) * k; ftz = tz + (fr.cam.tz - tz) * k; const dd = o + (DIO.dist * Math.max(1, 1.62 / asp) * fr.cam.f - o) * k; camera.fov = DIO.fov; camera.aspect = asp; camera.near = Math.max(1, dd * 0.3); camera.far = Math.max(160, dd * 3.5); camera.position.set(ftx + Math.sin(DIO.az) * Math.cos(DIO.elev) * dd, fty + Math.sin(DIO.elev) * dd, ftz + Math.cos(DIO.az) * Math.cos(DIO.elev) * dd); camera.lookAt(ftx, fty, ftz); if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); return; }
+      if (fr) { const k = fz * fz * (3 - 2 * fz), o = d / 1; ftx = tx + (fr.cam.tx - tx) * k; fty = ty + (fr.cam.ty - ty) * k; ftz = tz + (fr.cam.tz - tz) * k; const dd = o + (DIO.dist * Math.max(1, 1.62 / asp) * fr.cam.f - o) * k; camera.fov = DIO.fov; camera.aspect = asp; camera.near = Math.max(1, dd * 0.3); camera.far = Math.max(160, dd * 3.5); mech.setDetail(dd < 40 ? 'high' : 'low'); camera.position.set(ftx + Math.sin(DIO.az) * Math.cos(DIO.elev) * dd, fty + Math.sin(DIO.elev) * dd, ftz + Math.cos(DIO.az) * Math.cos(DIO.elev) * dd); camera.lookAt(ftx, fty, ftz); if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); return; }
       camera.fov = DIO.fov; camera.aspect = asp; camera.near = Math.max(1, d * 0.3); camera.far = Math.max(160, d * 3.5);
-      camera.position.set(tx + Math.sin(DIO.az) * Math.cos(DIO.elev) * d, ty + Math.sin(DIO.elev) * d, tz + Math.cos(DIO.az) * Math.cos(DIO.elev) * d); camera.lookAt(tx, ty, tz);
+      mech.setDetail(d < 40 ? 'high' : 'low'); camera.position.set(tx + Math.sin(DIO.az) * Math.cos(DIO.elev) * d, ty + Math.sin(DIO.elev) * d, tz + Math.cos(DIO.az) * Math.cos(DIO.elev) * d); camera.lookAt(tx, ty, tz);
       if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
     },
     asideF: () => asideV,

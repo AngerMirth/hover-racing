@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { characterOutline, outlineHull } from './toon.ts';
 import { canvas } from './kit.ts';
 import { HEAD, headPoint, capGeo, faceZ, type BeardStyle, type HairStyle, type PartFn } from './people.ts';
 
@@ -96,15 +97,24 @@ function withUV(g0: THREE.BufferGeometry, reps = 1.2, vs = 1.25) {
 interface Cap { front: number; side: number; back: number; k: number; up?: number }
 const CAPS: Record<HairStyle, Cap | null> = {
   bald: null, mohawk: null,
-  crop: { front: 0.42, side: 0.2, back: -0.25, k: 1.04 },
-  side: { front: 0.5, side: 0.12, back: -0.5, k: 1.06 },
-  quiff: { front: 0.5, side: 0.12, back: -0.5, k: 1.05 },
-  long: { front: 0.5, side: 0.02, back: -0.62, k: 1.07 },
-  bob: { front: 0.5, side: 0.1, back: -0.42, k: 1.07 },
-  pony: { front: 0.5, side: 0.12, back: -0.5, k: 1.05 },
-  bun: { front: 0.5, side: 0.12, back: -0.5, k: 1.05 },
+  crop: { front: 0.58, side: 0.2, back: -0.25, k: 1.04 },
+  side: { front: 0.62, side: 0.12, back: -0.5, k: 1.06 },
+  quiff: { front: 0.62, side: 0.12, back: -0.5, k: 1.05 },
+  long: { front: 0.62, side: 0.02, back: -0.62, k: 1.07 },
+  bob: { front: 0.62, side: 0.1, back: -0.42, k: 1.07 },
+  pony: { front: 0.62, side: 0.12, back: -0.5, k: 1.05 },
+  bun: { front: 0.62, side: 0.12, back: -0.5, k: 1.05 },
   curly: { front: 0.42, side: 0.0, back: -0.3, k: 1.14, up: 1.05 },
 };
+
+/** A hairstyle or beard is many small pieces; they are collected and merged into one mesh per material plus one shared outline hull, so the whole style costs a few draw calls instead of dozens. */
+interface Piece { geo: THREE.BufferGeometry; mat: THREE.Material; ink: boolean }
+function combine(g: THREE.Group, items: Piece[]) {
+  const by = new Map<THREE.Material, THREE.BufferGeometry[]>(), inked: THREE.BufferGeometry[] = [];
+  for (const it of items) { const n = it.geo.index ? it.geo.toNonIndexed() : it.geo; if (!by.has(it.mat)) by.set(it.mat, []); by.get(it.mat)!.push(n); if (it.ink) inked.push(n); }
+  for (const [mat, list] of by) { const merged = mergeGeometries(list, false); if (!merged) continue; const m = new THREE.Mesh(merged, mat); m.castShadow = true; m.receiveShadow = true; g.add(m); }
+  const hull = inked.length ? outlineHull(inked, characterOutline) : null; if (hull) g.add(hull);
+}
 
 /**
  * A curtain of hair: a smooth sheet round the sides and back that hangs from under the cap to a (wavy) hem, flaring out from the head. It fills the gaps between locks so no light shows
@@ -127,19 +137,19 @@ function curtainGeo(az0: number, az1: number, top: number, hem: (az: number) => 
  * Build a hairstyle on `head`. `mat` is the hair colour (carries the strand map), `matD` a darker tone of it for the underlayer.
  * Returns a group so a style can be swapped out.
  */
-export function buildHair(style: HairStyle, part: PartFn, mat: THREE.Material, matD: THREE.Material, head: THREE.Group) {
-  const g = new THREE.Group(); head.add(g); let uc = 0;
+export function buildHair(style: HairStyle, _part: PartFn, mat: THREE.Material, matD: THREE.Material, head: THREE.Group) {
+  const g = new THREE.Group(); head.add(g); let uc = 0; const items: Piece[] = [], add = (geo: THREE.BufferGeometry, m: THREE.Material, _p: unknown, ink = true) => { items.push({ geo, mat: m, ink }); };
   /** a point on the head, az round from the front (+ = toward +x), el up from the horizon, k = how far out */
   const S = (az: number, el: number, k = 1.08) => { const a = (az * Math.PI) / 180, e = (el * Math.PI) / 180; return headPoint(v3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)), k); };
   const at = (p: THREE.Vector3, x = 0, y = 0, z = 0) => p.clone().add(v3(x, y, z));
   const lock = (pts: THREE.Vector3[], w: number, o: Partial<LockOpts> = {}, dark = false, ink = true) => {
     // an extra first point sunk into the head buries the root, so its end never pokes through the cap
     const r0 = pts[0].clone().sub(v3(0, HEAD.cy, 0)).normalize().multiplyScalar(-0.05).add(pts[0]);
-    return part(lockGeo([r0, ...pts], { w, u0: (uc++ * 0.37) % 1, ...o }), dark ? matD : mat, g, ink);
+    return add(lockGeo([r0, ...pts], { w, u0: (uc++ * 0.37) % 1, ...o }), dark ? matD : mat, g, ink);
   };
-  const blob = (r: number, p: THREE.Vector3, sx = 1, sy = 1, sz = 1, dark = false, ink = false) => { const m = part(new THREE.SphereGeometry(r, 14, 10), dark ? matD : mat, g, ink); m.position.copy(p); m.scale.set(sx, sy, sz); return m; };
+  const blob = (r: number, p: THREE.Vector3, sx = 1, sy = 1, sz = 1, dark = false, ink = false) => { const geo = new THREE.SphereGeometry(r, 14, 10); geo.scale(sx, sy, sz); geo.translate(p.x, p.y, p.z); add(geo, dark ? matD : mat, g, ink); };
   const cap = CAPS[style];
-  if (cap) part(withUV(capGeo(cap.front, cap.side, cap.back, cap.k, cap.up)), mat, g);
+  if (cap) add(withUV(capGeo(cap.front, cap.side, cap.back, cap.k, cap.up)), mat, g);
   /** hair that hangs down the back from the crown: azimuths in degrees, how far down (y at the tip), how far out */
   const back = (azs: number[], lens: (i: number) => number, out: number, dark: boolean, curl = 0, w = 0.075, blunt = 3) => azs.forEach((az, i) => {
     const a = (az * Math.PI) / 180, L = lens(i), sx = Math.sin(a), sz = Math.cos(a);
@@ -147,15 +157,15 @@ export function buildHair(style: HairStyle, part: PartFn, mat: THREE.Material, m
   });
   /** a fringe: locks that start at the crown front and sweep over the forehead */
   const fringe = (azs: number[], sweep: number, endEl: number, w: number, blunt = 3) => azs.forEach((az, i) => {
-    lock([S(az + sweep * 0.3, 74, 1.05), S(az + sweep * 0.6, 56 - i % 2 * 3, 1.15), S(az + sweep, endEl + (i % 2) * 5 - 6, 1.14)], w, { blunt, tip: 0.3, flat: 0.55 });
+    lock([S(az + sweep * 0.3, 76, 1.05), S(az + sweep * 0.6, 66 - i % 2 * 3, 1.15), S(az + sweep, endEl + (i % 2) * 4, 1.14)], w, { blunt, tip: 0.3, flat: 0.55 });
   });
   switch (style) {
     case 'crop':
       for (let i = 0; i < 9; i++) { const az = -160 + i * 40; lock([S(az, 84, 1.04), S(az, 66, 1.12), S(az, 46, 1.12)], 0.03, { tip: 0.4 }, i % 2 === 1); }
-      fringe([-22, 0, 22], 0, 40, 0.034);
+      fringe([-22, 0, 22], 0, 52, 0.034);
       break;
     case 'side':
-      fringe([30, 22, 14, 6], -52, 30, 0.048);
+      fringe([30, 22, 14, 6], -52, 48, 0.048);
       for (const [az, el] of [[52, 70], [62, 52], [72, 36]]) lock([S(az, el + 12, 1.05), S(az + 8, el, 1.14), S(az + 16, el - 18, 1.1)], 0.04, { tip: 0.3 });
       lock([S(150, 60, 1.05), S(170, 30, 1.14), S(180, 6, 1.1)], 0.05, { tip: 0.4 }, true);
       break;
@@ -164,24 +174,24 @@ export function buildHair(style: HairStyle, part: PartFn, mat: THREE.Material, m
       for (const s of [-1, 1]) lock([S(s * 60, 66, 1.05), S(s * 78, 44, 1.14), S(s * 88, 22, 1.1)], 0.04, { tip: 0.4 }, true);
       break;
     case 'long':
-      part(curtainGeo(78, 282, 0.3, (az) => -0.05 - 0.04 * Math.sin(az * 0.21) ** 2, 0.2), matD, g, true).material = matD;
+      add(curtainGeo(78, 282, 0.3, (az) => -0.05 - 0.04 * Math.sin(az * 0.21) ** 2, 0.2), matD, g, true);
       back([95, 120, 145, 170, 195, 220, 245, 265], (i) => -0.03 - (i % 3) * 0.03, 0.17, true, 0, 0.085);
       back([105, 130, 155, 180, 205, 230, 255], (i) => -0.08 - ((i + 1) % 3) * 0.03, 0.19, false, 0.01, 0.078);
       for (const s of [-1, 1]) { lock([S(s * 74, 68, 1.05), S(s * 86, 30, 1.14), v3(s * 0.178, -0.02, 0.03)], 0.05, { tip: 0.45 }); lock([S(s * 70, 70, 1.06), S(s * 80, 40, 1.14), v3(s * 0.168, 0.07, 0.07)], 0.032, { tip: 0.4 }, true); }
-      fringe([-34, -14, 6, 26], -26, 34, 0.046);
+      fringe([-34, -14, 6, 26], -26, 50, 0.046);
       break;
     case 'bob':
-      part(curtainGeo(78, 282, 0.3, (az) => 0.075 + 0.012 * Math.sin(az * 0.2), 0.195), matD, g, true).material = matD;
+      add(curtainGeo(78, 282, 0.3, (az) => 0.075 + 0.012 * Math.sin(az * 0.2), 0.195), matD, g, true);
       back([95, 120, 145, 170, 195, 220, 245, 265], () => 0.08, 0.17, true, 0.01, 0.085, 6);
       back([105, 135, 165, 195, 225, 255], (i) => 0.06 + (i % 2) * 0.012, 0.19, false, 0.03, 0.09, 6);
       for (const s of [-1, 1]) lock([S(s * 74, 66, 1.05), S(s * 86, 32, 1.14), v3(s * 0.176, 0.1, 0.03), v3(s * 0.158, 0.065, 0.06)], 0.055, { tip: 0.6, blunt: 6 });
-      fringe([-40, -20, 0, 20, 40], 0, 40, 0.044, 6);
+      fringe([-40, -20, 0, 20, 40], 0, 48, 0.044, 6);
       break;
     case 'pony': {
       const tie = at(S(180, 46, 1.1), 0, 0, 0);
       blob(0.03, tie, 1, 0.8, 1, true, true);
       [-0.036, -0.012, 0.012, 0.036].forEach((x, i) => lock([at(tie, x * 0.5), at(tie, x * 1.1, -0.07, -0.05), at(tie, x * 1.7, -0.17, -0.07 + (i % 2) * 0.01), at(tie, x * 1.2, -0.29 + (i % 2) * 0.03, -0.05)], 0.034, { tip: 0.25, blunt: 4 }, i % 2 === 1));
-      fringe([-26, -8, 10, 28], -34, 34, 0.04);
+      fringe([-26, -8, 10, 28], -34, 50, 0.04);
       for (const s of [-1, 1]) lock([S(s * 66, 68, 1.05), S(s * 82, 40, 1.13), S(s * 96, 22, 1.1)], 0.036, { tip: 0.4 });
       break;
     }
@@ -189,7 +199,7 @@ export function buildHair(style: HairStyle, part: PartFn, mat: THREE.Material, m
       const c0 = at(S(180, 72, 1.0), 0, 0.045, -0.035);
       blob(0.07, c0, 1, 0.9, 1, false, true);
       for (let i = 0; i < 3; i++) lock([at(c0, -0.075, -0.005 + i * 0.02, 0.0), at(c0, 0, 0.055 - i * 0.012, -0.075), at(c0, 0.075, -0.005 + i * 0.02, 0.0)], 0.022, { tip: 0.8, blunt: 6, flat: 0.9 }, i === 1, false);
-      fringe([-30, -10, 10, 30], -30, 34, 0.04);
+      fringe([-30, -10, 10, 30], -30, 50, 0.04);
       for (const s of [-1, 1]) lock([S(s * 66, 68, 1.05), S(s * 82, 40, 1.13), S(s * 96, 22, 1.1)], 0.036, { tip: 0.4 });
       break;
     }
@@ -206,7 +216,7 @@ export function buildHair(style: HairStyle, part: PartFn, mat: THREE.Material, m
       break;
     }
     case 'mohawk': {
-      part(withUV(capGeo(0.3, 0.08, -0.15, 1.012)), matD, g, false);
+      add(withUV(capGeo(0.62, 0.3, -0.1, 1.012)), matD, g, false);
       for (let i = 0; i < 8; i++) {
         const f = i / 7, ph = ((58 + f * 98) * Math.PI) / 180, d = v3(0, Math.sin(ph), Math.cos(ph)), root = headPoint(d, 1.02), h = 0.1 - Math.abs(f - 0.4) * 0.06, tilt = v3(0, -Math.cos(ph) * 0.35, -Math.sin(ph) * 0.35).multiplyScalar(0.3);
         lock([at(root, 0, -0.01, 0), root.clone().addScaledVector(d, h * 0.55), root.clone().addScaledVector(d, h).add(tilt)], 0.032, { tip: 0.2, flat: 2.0, blunt: 2 }, i % 2 === 1);
@@ -215,6 +225,7 @@ export function buildHair(style: HairStyle, part: PartFn, mat: THREE.Material, m
     }
     default: break;
   }
+  combine(g, items);
   return g;
 }
 
@@ -237,10 +248,10 @@ const lowerFace = (x: number, y: number, z: number) => z > -0.02 && y < 0.125 + 
 const mouthHole = (x: number, y: number, z: number) => z > 0.05 && (x / 0.052) ** 2 + ((y - 0.097) / 0.02) ** 2 < 1;
 
 /** facial hair on `head`: stubble (a tinted skin-tone patch), moustache, goatee, short and full beards; same strand texture as the hair, in the hair colour */
-export function buildBeard(style: BeardStyle, part: PartFn, mat: THREE.Material, matS: THREE.Material, head: THREE.Group) {
-  const g = new THREE.Group(); head.add(g); if (style === 'none') return g;
-  const shell = (keep: (x: number, y: number, z: number) => boolean, kf: (x: number, y: number, z: number) => number, m: THREE.Material, ink: boolean) => part(faceShell(keep, kf), m, g, ink);
-  const stache = (w: number, drop: number, thick = 0.62) => { for (const s of [-1, 1]) { const P = (x: number, y: number, up = 0.008) => v3(s * x, y, faceZ(x, y) + up); part(lockGeo([P(0.004, 0.121), P(0.03, 0.119, 0.012), P(0.058, 0.108 - drop * 0.3, 0.01), P(0.074, 0.094 - drop, 0.004)], { w, tip: 0.45, flat: thick, blunt: 4, u0: s * 0.2 }), mat, g, true); } };
+export function buildBeard(style: BeardStyle, _part: PartFn, mat: THREE.Material, matS: THREE.Material, head: THREE.Group) {
+  const g = new THREE.Group(); head.add(g); if (style === 'none') return g; const items: Piece[] = [], add = (geo: THREE.BufferGeometry, m: THREE.Material, _p: unknown, ink = true) => { items.push({ geo, mat: m, ink }); };
+  const shell = (keep: (x: number, y: number, z: number) => boolean, kf: (x: number, y: number, z: number) => number, m: THREE.Material, ink: boolean) => add(faceShell(keep, kf), m, g, ink);
+  const stache = (w: number, drop: number, thick = 0.62) => { for (const s of [-1, 1]) { const P = (x: number, y: number, up = 0.008) => v3(s * x, y, faceZ(x, y) + up); add(lockGeo([P(0.004, 0.121), P(0.03, 0.119, 0.012), P(0.058, 0.108 - drop * 0.3, 0.01), P(0.074, 0.094 - drop, 0.004)], { w, tip: 0.45, flat: thick, blunt: 4, u0: s * 0.2 }), mat, g, true); } };
   switch (style) {
     case 'stubble': shell((x, y, z) => (lowerFace(x, y, z) || (Math.abs(x) < 0.07 && y > 0.1 && y < 0.138 && z > 0.07)) && !mouthHole(x, y, z), () => 1.01, matS, false); break;
     case 'moustache': stache(0.02, 0.012); break;
@@ -248,9 +259,10 @@ export function buildBeard(style: BeardStyle, part: PartFn, mat: THREE.Material,
     case 'short': shell((x, y, z) => lowerFace(x, y, z) && y < 0.115 + 0.08 * sm(0.07, 0.14, Math.abs(x)) && !mouthHole(x, y, z), (x, y) => 1.035 + 0.02 * sm(0.07, 0.0, y), mat, true); stache(0.02, 0.012); break;
     case 'full':
       shell((x, y, z) => lowerFace(x, y, z) && !mouthHole(x, y, z), (x, y) => 1.05 + 0.07 * sm(0.1, 0.0, y), mat, true); stache(0.026, 0.016, 0.7);
-      part(lockGeo([v3(0, 0.03, faceZ(0, 0.03) + 0.005), v3(0, -0.012, faceZ(0, 0.02) + 0.04), v3(0, -0.06, 0.12), v3(0, -0.095, 0.1)], { w: 0.06, tip: 0.35, flat: 0.8, blunt: 3 }), mat, g, true);
+      add(lockGeo([v3(0, 0.03, faceZ(0, 0.03) + 0.005), v3(0, -0.012, faceZ(0, 0.02) + 0.04), v3(0, -0.06, 0.12), v3(0, -0.095, 0.1)], { w: 0.06, tip: 0.35, flat: 0.8, blunt: 3 }), mat, g, true);
       break;
     default: break;
   }
+  combine(g, items);
   return g;
 }
