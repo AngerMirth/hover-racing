@@ -29,7 +29,9 @@ export interface Piece {
   legHem?: number; loops?: boolean; skirt?: Skirt; over?: boolean; tail?: Skirt;
   shoe?: Shoe; glove?: string; scarf?: string;
 }
-export interface Garment { id: string; name: string; slot: Slot; style: Style; make: (p: Pal, under?: string) => Piece }
+export type Sex = 'm' | 'f';
+/** `only` limits a garment to one body: skirts and the feminine cuts are for the female frame, nothing is male-only */
+export interface Garment { id: string; name: string; slot: Slot; style: Style; only?: Sex; make: (p: Pal, under?: string) => Piece }
 export type Style = 'casual' | 'smart' | 'sport' | 'work' | 'race' | 'cosy';
 
 // ---------- colour helpers
@@ -123,7 +125,7 @@ function layer(o: TopOpts, outer: boolean) {
       if (o.epaulette) arm({ k: 'band', y0: 0, y1: 0.05, col: C });
     } else if (n !== 'cami') for (const s of [1, -1]) T({ k: 'band', y0: 0.3, y1: 0.52, col: SKIN, az: s * 95, hw: 14 });
     else for (const s of [1, -1]) T({ k: 'band', y0: 0.3, y1: 0.52, col: SKIN, az: s * 95, hw: 40 });
-    const tail: Skirt | undefined = o.tail !== undefined ? { hem: o.tail, flare: 0.09, ops: [{ z: 'skirt', k: 'band', y0: -1, y1: 1, col: A, fab }, { z: 'skirt', k: 'band', y0: o.tail, y1: o.tail + 0.03, col: B }] } : undefined;
+    const tail: Skirt | undefined = o.tail !== undefined ? { hem: o.tail, flare: 0.035, ops: [{ z: 'skirt', k: 'band', y0: -1, y1: 1, col: A, fab }, { z: 'skirt', k: 'band', y0: o.tail, y1: o.tail + 0.03, col: B }] } : undefined;
     return { ops, hem: hemY, sleeve: sl, tucked: o.hem === 'tuck', neck: n === 'turtle' ? dark(A, 0.08) : undefined, hood: n === 'hood' ? p[o.hoodCol ?? 'a'] : undefined, pad: o.epaulette ? C : sl > 0 ? SC : SKIN, fit: o.fit ?? 1, tail };
   };
 }
@@ -269,7 +271,18 @@ export const EXTRAS: Garment[] = [
 ];
 export const GARMENTS: Garment[] = [...TOPS, ...OUTERS, ...BOTTOMS, ...SHOES, ...EXTRAS];
 export const garment = (slot: Slot, id: string) => GARMENTS.find((g) => g.slot === slot && g.id === id);
-export const inSlot = (slot: Slot) => GARMENTS.filter((g) => g.slot === slot);
+/** garments cut for the female frame only (skirts and feminine tops); everything else is for either body */
+const FEMALE_ONLY: Record<Slot, string[]> = { top: ['cami', 'tunic', 'blouse', 'blouse-bow', 'tee-scoop', 'tee-crop'], outer: [], bottom: ['culottes', 'skirt-mini', 'skirt-a', 'skirt-midi', 'skirt-pencil', 'skirt-pleat', 'skirt-tights', 'skirt-long', 'skort'], shoes: [], extra: [] };
+for (const g of GARMENTS) if (FEMALE_ONLY[g.slot].includes(g.id)) g.only = 'f';
+export const inSlot = (slot: Slot, sex?: Sex) => GARMENTS.filter((g) => g.slot === slot && (!sex || !g.only || g.only === sex));
+/** what a male frame wears in place of each female-only garment (same colourway, closest equivalent) */
+const MALE_SWAP: Record<string, Record<string, string>> = { top: { cami: 'tank', tunic: 'tee-long', blouse: 'oxford', 'blouse-bow': 'dress-shirt', 'tee-scoop': 'tee-v', 'tee-crop': 'tee' }, bottom: { culottes: 'chinos', 'skirt-mini': 'chino-shorts', 'skirt-a': 'chinos', 'skirt-midi': 'chinos', 'skirt-pencil': 'slacks', 'skirt-pleat': 'chinos', 'skirt-tights': 'slacks', 'skirt-long': 'chinos', skort: 'sport-shorts' } };
+/** the clothes made legal for a body: for a male frame the skirts and feminine cuts become their nearest trousers and tops */
+export function wearFor(w: Wear, sex: Sex): Wear {
+  if (sex === 'f') return w; const out = { ...w };
+  for (const slot of ['top', 'bottom'] as const) { const [id, pid] = w[slot].split('.'), to = MALE_SWAP[slot][id]; if (to) out[slot] = `${to}.${pid}`; }
+  return out;
+}
 
 // ---------- what a character wears: one garment and colourway per slot, '' for nothing
 export interface Wear { top: string; outer: string; bottom: string; shoes: string; extra: string }
@@ -319,8 +332,11 @@ export function compose(w: Wear, custom?: Pal): Dressed {
 void ref;
 
 // ---------- outfits: ready-made, each a believable combination
-const O = (name: string, style: Style, top: string, outer: string, bottom: string, shoes: string, ex = ''): { name: string; style: Style; wear: Wear } => ({ name, style, wear: wear(top, outer, bottom, shoes, ex) });
-export const OUTFITS_PRESET = [
+export interface Outfit { name: string; style: Style; wear: Wear; sex?: Sex }
+const O = (name: string, style: Style, top: string, outer: string, bottom: string, shoes: string, ex = ''): Outfit => ({ name, style, wear: wear(top, outer, bottom, shoes, ex) });
+/** a skirt or dress outfit is for the female frame; its trouser counterpart (same name) is for the male frame */
+const F = (...a: Parameters<typeof O>): Outfit => ({ ...O(...a), sex: 'f' }), M = (...a: Parameters<typeof O>): Outfit => ({ ...O(...a), sex: 'm' });
+export const OUTFITS_PRESET: Outfit[] = [
   O('Mechanic', 'work', 'work-jacket.mech', '', 'work-trousers.mech', 'work-boot.black'), O('Pit crew', 'race', 'pit-top.t-red', '', 'pit-pants.t-graphite', 'pit-boot.black'), O('Pit crew blue', 'race', 'pit-top.t-blue', '', 'pit-pants.navy', 'pit-boot.black'),
   O('Race suit, red', 'race', 'race-top.t-red', '', 'race-legs.t-red', 'race-boot.t-red', 'harness.black'), O('Race suit, blue', 'race', 'race-top.t-blue', '', 'race-legs.t-blue', 'race-boot.white'), O('Race suit, lime', 'race', 'race-top.t-lime', '', 'race-legs.t-lime', 'race-boot.black'),
   O('Race suit, gold', 'race', 'race-top2.t-gold', '', 'race-legs.t-gold', 'race-boot.black'), O('Race suit, violet', 'race', 'race-top.t-violet', '', 'race-legs.t-violet', 'race-boot.t-violet'), O('Race suit, graphite', 'race', 'race-top2.t-graphite', '', 'race-legs.t-graphite', 'race-boot.black'),
@@ -329,22 +345,27 @@ export const OUTFITS_PRESET = [
   O('Garage coverall', 'work', 'coverall.rust', '', 'coverall-legs.rust', 'work-boot.black'), O('Hi-vis walkround', 'work', 'work-long.grey', 'hivis.orange', 'work-trousers.charcoal', 'work-boot.black'), O('Business suit', 'smart', 'dress-shirt.white', 'suit-jacket.charcoal', 'slacks.charcoal', 'oxford-shoe.black', 'tie.burgundy'),
   O('Navy suit', 'smart', 'dress-shirt.sky', 'suit-jacket.navy', 'slacks.navy', 'oxford-shoe.brown', 'tie.t-red'), O('Pinstripe suit', 'smart', 'dress-shirt.white', 'pinstripe-jacket.grey', 'slacks-pin.grey', 'oxford-shoe.black', 'tie.navy'), O('Sponsor meeting', 'smart', 'oxford.cream', 'blazer.navy', 'chinos.khaki', 'loafer.brown'),
   O('Dinner jacket', 'smart', 'dress-shirt.white', 'suit-jacket.black', 'slacks.black', 'oxford-shoe.black', 'bowtie.black'), O('Waistcoat and shirt', 'smart', 'oxford.white', 'waistcoat.charcoal', 'slacks.charcoal', 'oxford-shoe.black', 'tie.mustard'), O('Smart casual', 'smart', 'polo.navy', 'blazer.charcoal', 'chinos.tan', 'loafer.black'),
-  O('Press day', 'smart', 'blouse.cream', 'blazer.burgundy', 'skirt-pencil.charcoal', 'chelsea.black', 'necklace.mustard'), O('Office', 'smart', 'blouse-bow.white', 'suit-jacket.navy', 'skirt-pencil.navy', 'oxford-shoe.black'), O('Gala', 'smart', 'cami.plum', '', 'skirt-long.plum', 'sandal.black', 'necklace.cream'),
+  F('Press day', 'smart', 'blouse.cream', 'blazer.burgundy', 'skirt-pencil.charcoal', 'chelsea.black', 'necklace.mustard'), M('Press day', 'smart', 'oxford.cream', 'blazer.burgundy', 'slacks.charcoal', 'chelsea.black'), F('Office', 'smart', 'blouse-bow.white', 'suit-jacket.navy', 'skirt-pencil.navy', 'oxford-shoe.black'), M('Office', 'smart', 'dress-shirt.white', 'suit-jacket.navy', 'slacks.navy', 'loafer.black', 'tie.t-red'), F('Gala', 'smart', 'cami.plum', '', 'skirt-long.plum', 'sandal.black', 'necklace.cream'),
+  F('Skirt suit', 'smart', 'blouse.white', 'suit-jacket.charcoal', 'skirt-pencil.charcoal', 'chelsea.black', 'necklace.cream'), F('Sponsor lunch', 'smart', 'blouse.sky', 'blazer.navy', 'skirt-midi.khaki', 'loafer.brown'), F('Smart skirt and tights', 'smart', 'turtle.black', 'blazer.grey', 'skirt-tights.black', 'chelsea.black'), F('Evening', 'smart', 'cami.black', 'blazer.black', 'skirt-pencil.black', 'sandal.black', 'necklace.mustard'),
   O('Weekend', 'casual', 'tee-hoops.white', 'denim-jacket.denim', 'jeans.denim', 'sneaker.white'), O('Bomber day', 'casual', 'tee.white', 'bomber.olive', 'jeans-slim.black', 'sneaker-hi.black'), O('Leather night', 'casual', 'tee.black', 'leather.black', 'jeans-slim.black', 'boot.black'),
   O('Denim on denim', 'casual', 'denim-shirt.sky', '', 'jeans.denim', 'boot.brown'), O('Flannel', 'casual', 'flannel.red', '', 'jeans.denim', 'hiking.brown'), O('Summer', 'casual', 'tee-v.mint', '', 'chino-shorts.khaki', 'sandal.brown'),
-  O('Beach', 'casual', 'tank.white', '', 'jean-shorts.sky', 'sandal.tan'), O('Sundress-ish', 'casual', 'tee-scoop.pink', '', 'skirt-a.denim', 'canvas.white'), O('Picnic', 'casual', 'tee-stripe.navy', '', 'skirt-pleat.cream', 'canvas.white'),
-  O('Cargo day', 'casual', 'tee-long.charcoal', 'overshirt.olive', 'cargo.khaki', 'hiking.tan'), O('Festival', 'casual', 'tee-crop.orange', 'windbreaker.t-blue', 'cargo-shorts.black', 'sneaker-hi.white'), O('Cosy hoodie', 'cosy', 'hoodie.grey', '', 'joggers.charcoal', 'sneaker.white'),
+  O('Beach', 'casual', 'tank.white', '', 'jean-shorts.sky', 'sandal.tan'), F('Sundress-ish', 'casual', 'tee-scoop.pink', '', 'skirt-a.denim', 'canvas.white'), F('Picnic', 'casual', 'tee-stripe.navy', '', 'skirt-pleat.cream', 'canvas.white'), M('Picnic', 'casual', 'tee-stripe.navy', '', 'chinos.cream', 'canvas.white'),
+  F('Denim skirt day', 'casual', 'tee.white', 'denim-jacket.sky', 'skirt-mini.denim', 'sneaker.white'), F('Cafe', 'casual', 'tee-hoops.white', 'cardigan.rust', 'skirt-a.black', 'boot.brown'), F('Festival skirt', 'casual', 'tee-crop.orange', '', 'skirt-mini.black', 'sneaker-hi.white'), F('Flowing', 'casual', 'tunic.mint', '', 'skirt-long.cream', 'sandal.tan'),
+  O('Cargo day', 'casual', 'tee-long.charcoal', 'overshirt.olive', 'cargo.khaki', 'hiking.tan'), O('Festival', 'casual', 'tee-big.orange', 'windbreaker.t-blue', 'cargo-shorts.black', 'sneaker-hi.white'), O('Cosy hoodie', 'cosy', 'hoodie.grey', '', 'joggers.charcoal', 'sneaker.white'),
+  F('Cosy skirt', 'cosy', 'sweater.cream', 'cardigan.mustard', 'skirt-pleat.charcoal', 'tall-boot.brown', 'scarf.rust'), F('Winter skirt', 'cosy', 'turtle.burgundy', 'puffer.navy', 'skirt-tights.black', 'tall-boot.black', 'scarf.cream'), F('Varsity pleats', 'sport', 'tee.white', 'varsity.navy', 'skirt-pleat.grey', 'sneaker.white'),
   O('Zip-up', 'cosy', 'hoodie-zip.navy', '', 'sweatpants.grey', 'runner.black'), O('Knit and cardigan', 'cosy', 'tee.cream', 'cardigan.mustard', 'jeans.denim', 'boot.brown', 'scarf.rust'), O('Winter', 'cosy', 'sweater.cream', 'puffer.navy', 'jeans.denim', 'hiking.brown', 'scarf.red'),
   O('Parka and scarf', 'cosy', 'turtle.burgundy', 'parka.olive', 'chinos.charcoal', 'boot.black', 'scarf.cream'), O('Snow day', 'cosy', 'sweater-stripe.white', 'puffer-hood.red', 'leggings.black', 'tall-boot.black', 'scarf.navy'), O('Lounging', 'cosy', 'sweatshirt.lavender', '', 'lounge-shorts.grey', 'slipper.cream'),
   O('Trench and boots', 'smart', 'turtle.black', 'trench.tan', 'slacks.black', 'knee-boot.black'), O('Rainy day', 'cosy', 'sweater-v.forest', 'trench.khaki', 'jeans.black', 'tall-boot.brown', 'scarf.mustard'), O('Varsity', 'sport', 'tee.white', 'varsity.navy', 'jeans.black', 'sneaker.white'),
   O('Gym', 'sport', 'sport-tank.t-graphite', '', 'sport-shorts.black', 'runner.t-lime', 'wristbands.t-lime'), O('Run club', 'sport', 'jersey.t-blue', '', 'cycle-shorts.black', 'runner.white', 'wristbands.t-blue'), O('Tracksuit', 'sport', 'track-top.navy', '', 'track-pants.navy', 'sneaker.white'),
-  O('Tennis', 'sport', 'polo.white', '', 'skort.white', 'canvas.white'), O('Windbreaker', 'sport', 'tee.grey', 'windbreaker.t-red', 'track-pants.black', 'runner.white'),
+  F('Tennis', 'sport', 'polo.white', '', 'skort.white', 'canvas.white'), M('Tennis', 'sport', 'polo.white', '', 'sport-shorts.white', 'canvas.white'), O('Windbreaker', 'sport', 'tee.grey', 'windbreaker.t-red', 'track-pants.black', 'runner.white'),
 ];
+/** the ready-made outfits for a body: the ones cut for it and the ones for either */
+export const outfitsFor = (sex: Sex): Outfit[] => OUTFITS_PRESET.filter((o) => !o.sex || o.sex === sex);
 export const STYLES: Style[] = ['work', 'race', 'smart', 'casual', 'cosy', 'sport'];
 export const STYLE_NAME: Record<Style, string> = { work: 'Work', race: 'Racing', smart: 'Smart', casual: 'Casual', cosy: 'Cosy', sport: 'Sport' };
 /** a coherent random outfit: pick a style, then a garment of that style (or any) for each slot */
-export function randomWear(rnd: () => number = Math.random): Wear {
-  const style = STYLES[Math.floor(rnd() * STYLES.length)], pickG = (slot: Slot) => { const l = inSlot(slot).filter((g) => g.style === style), a = l.length ? l : inSlot(slot); return a[Math.floor(rnd() * a.length)]; };
+export function randomWear(rnd: () => number = Math.random, sex?: Sex): Wear {
+  const style = STYLES[Math.floor(rnd() * STYLES.length)], pickG = (slot: Slot) => { const l = inSlot(slot, sex).filter((g) => g.style === style), a = l.length ? l : inSlot(slot, sex); return a[Math.floor(rnd() * a.length)]; };
   const pp = () => PALS[Math.floor(rnd() * (style === 'race' ? PALS.length : 24)) + (style === 'race' ? 0 : 0)], t = pickG('top'), b = pickG('bottom'), s = pickG('shoes');
   const pal2 = style === 'race' ? PALS[24 + Math.floor(rnd() * 8)] : pp(), neutral = PALS[Math.floor(rnd() * 12)];
   const o = rnd() < 0.4 ? pickG('outer') : null, e = rnd() < 0.3 ? pickG('extra') : null;

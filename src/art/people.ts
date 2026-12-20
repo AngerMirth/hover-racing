@@ -1,4 +1,4 @@
-import { DEFAULT_WEAR, readWear, type Wear } from './wardrobe.ts';
+import { DEFAULT_WEAR, readWear, wearFor, type Wear } from './wardrobe.ts';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -44,7 +44,7 @@ export function frameOf(l: Pick<AvatarLook, 'body' | 'build'>): Build {
 export function readLook(x: unknown): AvatarLook {
   const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>, hex = (v: unknown, d: string) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : d), D = DEFAULT_LOOK;
   return { hair: HAIR_STYLES.includes(o.hair as HairStyle) ? (o.hair as HairStyle) : D.hair, hairColour: hex(o.hairColour, D.hairColour), beard: BEARDS.some((b) => b.id === o.beard) ? (o.beard as BeardStyle) : D.beard, skin: hex(o.skin, D.skin), iris: hex(o.iris, D.iris),
-    body: BODIES.some((b) => b.id === o.body) ? (o.body as string) : D.body, build: BUILDS.some((b) => b.id === o.build) ? (o.build as string) : D.build, suit: hex(o.suit, D.suit), suitD: hex(o.suitD, D.suitD), wear: readWear(o.wear) };
+    body: BODIES.some((b) => b.id === o.body) ? (o.body as string) : D.body, build: BUILDS.some((b) => b.id === o.build) ? (o.build as string) : D.build, suit: hex(o.suit, D.suit), suitD: hex(o.suitD, D.suitD), wear: wearFor(readWear(o.wear), BODIES.find((b) => b.id === o.body)?.build.sex === 'f' ? 'f' : 'm') };
 }
 
 export type PartFn = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, ink?: boolean) => THREE.Mesh;
@@ -102,7 +102,7 @@ export function buildFace(part: PartFn, M: Mats, head: THREE.Group) {
   });
   const brows = [-1, 1].map((s) => { const b = part(rbox(0.066, 0.017, 0.02, 0.007), M.hair, head, false); b.position.set(s * 0.062, 0.245, front(s * 0.062, 0.245).z + 0.004); return b; });
   const mouth = part(new THREE.TorusGeometry(0.036, 0.009, 6, 14, Math.PI), M.mouth, head, false); mouth.position.set(0, 0.095, front(0, 0.095).z + 0.003);
-  return { skull, eyes, brows, mouth, nose, front };
+  return { skull, eyes, brows, mouth, nose, bridge, front };
 }
 
 /** the goggles' lenses sit on the forehead; this returns the hair-surface z at a height, whatever the style */

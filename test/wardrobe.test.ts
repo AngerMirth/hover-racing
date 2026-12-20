@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BOTTOMS, EXTRAS, GARMENTS, OUTERS, OUTFITS_PRESET, PALS, SHOES, SKIN, SLOTS, TOPS, compose, garment, palOf, parseRef, randomWear, readWear, wear, type Dressed, type Op, type Slot, type Wear, type Zone } from '../src/art/wardrobe.ts';
+import { outfitsFor, wearFor, inSlot, BOTTOMS, EXTRAS, GARMENTS, OUTERS, OUTFITS_PRESET, PALS, SHOES, SKIN, SLOTS, TOPS, compose, garment, palOf, parseRef, randomWear, readWear, wear, type Dressed, type Op, type Slot, type Wear, type Zone } from '../src/art/wardrobe.ts';
 
 // ---- replaying paint operations: what colour is on the body at (zone, y, azimuth)? Later operations cover earlier ones, as on the canvas.
 const norm = (a: number) => { let x = ((a + 180) % 360 + 360) % 360 - 180; if (x === -180) x = 180; return Math.round(x * 1e6) / 1e6 + 0; };
@@ -122,4 +122,23 @@ test('the wearer is saved and read back, and anything illegal falls back to some
 test('random outfits are always legal and never mix a garment into the wrong slot', () => {
   let n = 1; const rnd = () => ((n = (n * 16807) % 2147483647) / 2147483647);
   for (let i = 0; i < 400; i++) { const w = randomWear(rnd); for (const s of SLOTS) { if (w[s]) assert.ok(parseRef(w[s], s), `${s} ${w[s]}`); } assert.ok(w.top && w.bottom && w.shoes); compose(w); }
+});
+
+test('skirts and feminine cuts are for the female frame only, and a male frame never ends up in one', () => {
+  const skirts = BOTTOMS.filter((g) => g.make({ id: 'x', name: 'x', a: '#888888', b: '#444444', c: '#cccccc' }).skirt);
+  assert.ok(skirts.length >= 8); for (const g of skirts) assert.equal(g.only, 'f', `${g.id} is a skirt`);
+  for (const g of inSlot('bottom', 'm')) assert.ok(!g.only, g.id); for (const g of inSlot('top', 'm')) assert.ok(!g.only, g.id);
+  const male = outfitsFor('m'), female = outfitsFor('f');
+  for (const o of male) { const d = compose(o.wear), id = o.wear.bottom.split('.')[0]; assert.ok(!d.skirt, `${o.name} (male) wears a skirt`); assert.ok(!garment('bottom', id)?.only && !garment('top', o.wear.top.split('.')[0])?.only, o.name); }
+  for (const o of OUTFITS_PRESET) { const skirt = !!compose(o.wear).skirt; if (skirt) assert.equal(o.sex, 'f', `${o.name} has a skirt so it is a female outfit`); }
+  assert.ok(female.filter((o) => compose(o.wear).skirt).length >= 12, 'women have a good choice of skirt outfits');
+  assert.ok(male.length >= 40 && female.length >= 50);
+  for (const o of female) if (o.sex === 'f') assert.ok(male.some((m) => m.name === o.name) || ['Gala', 'Sundress-ish', 'Skirt suit', 'Sponsor lunch', 'Smart skirt and tights', 'Evening', 'Denim skirt day', 'Cafe', 'Festival skirt', 'Flowing', 'Cosy skirt', 'Winter skirt', 'Varsity pleats'].includes(o.name), `${o.name} has no male counterpart and is not a deliberate female-only outfit`);
+});
+test('wearFor swaps a male frame out of skirts and keeps everything else', () => {
+  const w = wear('blouse-bow.white', 'suit-jacket.navy', 'skirt-pencil.navy', 'oxford-shoe.black');
+  assert.deepEqual(wearFor(w, 'f'), w);
+  const m = wearFor(w, 'm'); assert.equal(m.top, 'dress-shirt.white'); assert.equal(m.bottom, 'slacks.navy'); assert.equal(m.outer, w.outer); assert.equal(m.shoes, w.shoes);
+  for (let i = 0; i < 300; i++) { const r = wearFor(randomWear(Math.random, 'f'), 'm'); assert.ok(!compose(r).skirt); }
+  for (let i = 0; i < 300; i++) { const r = randomWear(Math.random, 'm'); assert.ok(!compose(r).skirt); assert.deepEqual(wearFor(r, 'm'), r); }
 });

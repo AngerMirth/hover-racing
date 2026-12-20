@@ -4,7 +4,7 @@ import { canvas } from './kit.ts';
 import { MECHANIC_LOOK, type Look, type Mood } from './mechanic.ts';
 import type { Gesture } from './life.ts';
 import { buildFace, faceMats, faceZ, hairFrontZ, type BeardStyle, type Build, type HairStyle } from './people.ts';
-import { compose, DEFAULT_WEAR, MECH, SKIN, skirtR, skirtHemY, type Pal, type Wear, type Skirt } from './wardrobe.ts';
+import { compose, DEFAULT_WEAR, MECH, SKIN, skirtR, skirtHemY, wearFor, type Pal, type Wear, type Skirt } from './wardrobe.ts';
 import { capsuleProfile, chestGeo, paintTexture, tube, type PartSpec } from './dress.ts';
 import { buildBeard, buildHair, glowColour, hairGlow, hairTexture, shadeColour } from './hair.ts';
 
@@ -77,20 +77,25 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   // ---- head (pivots at the neck); faces +z
   torso.add(head); head.position.y = 0.55; head.scale.setScalar(1.2);
   const mats = { skin: M.skin, hair: M.hair, mouth: M.mouth, ...faceMats(L.iris) };
-  const { skull, eyes, brows, mouth } = buildFace(part, mats, head);
+  const { skull, eyes, brows, mouth, nose, bridge, front: faceAt } = buildFace(part, mats, head);
   let hairG = buildHair(hairStyle, part, M.hair, M.hairD, head), beardG = buildBeard(opts.beard ?? 'none', part, M.hair, M.stub, head);
   const lashes = eyes.flatMap((g, i) => { const s = i ? 1 : -1; return [0, 1].map((k) => { const l = part(new THREE.BoxGeometry(0.03, 0.007, 0.012), M.dark, g, false); l.position.set(s * (0.027 + k * 0.004), 0.042 + k * 0.006, 0.004); l.rotation.z = -s * (0.45 + k * 0.3); return l; }); });
-  // polish: catchlights in the eyes (the single biggest 'alive' cue in small stylised characters), a faint blush, a collar where the headset is not worn, light boot soles
+  // ---- the face by body. Male: a square chin and jaw, a bigger nose, small level eyes under thick low brows, a thin straight mouth. Female: a narrower face, large eyes with a dark upper liner and lashes,
+  // thin high arched brows, a small nose and full lips. Everything is shaped from the same skull, so hair and beards fit either face.
+  const faceKit = { eye: 1, browY: 0, tilt: 0, mouthX: 1 };
+  const chin = part(sphere(1), M.skin, head, false); chin.scale.set(0.088, 0.056, 0.096); chin.position.set(0, 0.05, 0.034);
+  const jaws = [-1, 1].map((s) => { const j = part(sphere(1), M.skin, head, false); j.scale.set(0.046, 0.06, 0.076); j.position.set(s * 0.096, 0.086, -0.006); return j; });
+  const liners = eyes.map((g, i) => { const l = part(new THREE.TorusGeometry(0.034, 0.0042, 6, 14, Math.PI), M.dark, g, false); l.scale.set(1, 1.18, 1); l.position.z = 0.0; l.rotation.z = (i ? -1 : 1) * 0.1; l.castShadow = false; return l; });
+  const mouthM = new THREE.TorusGeometry(0.039, 0.0072, 6, 14, Math.PI), mouthF = new THREE.TorusGeometry(0.034, 0.0125, 8, 16, Math.PI);
+  // polish: catchlights in the eyes (the single biggest 'alive' cue in small stylised characters), a faint blush, light boot soles
   const white = toon({ color: '#ffffff', spec: 0, rim: 0 }), blushM = toon({ color: '#e07a6c', spec: 0, rim: 0 });
   const glints = eyes.flatMap((g, i) => { const s = i ? 1 : -1; const a = part(new THREE.SphereGeometry(1, 8, 6), white, g, false); a.scale.set(0.0075, 0.0095, 0.006); a.position.set(s * -0.002 + 0.008, 0.012, 0.0145); a.castShadow = false; return [a]; });
   const blush = [-1, 1].map((s) => { const b = part(new THREE.SphereGeometry(1, 10, 8), blushM, head, false); b.scale.set(0.026, 0.014, 0.006); b.position.set(s * 0.088, 0.128, faceZ(s * 0.088, 0.128) - 0.002); b.rotation.y = s * 0.55; b.castShadow = false; return b; });
-  const collar = part(new THREE.TorusGeometry(0.073, 0.02, 8, 20), M.suitD, torso, false); collar.rotation.x = Math.PI / 2 - 0.15; collar.position.set(0, 0.488, 0.008);
-  const zip = part(new THREE.CapsuleGeometry(0.0055, 0.4, 3, 6), M.dark, torso, false); zip.position.set(0, 0.27, 0.119 * 1.0); zip.castShadow = false;
   // goggles pushed up on the forehead and a headset round the neck: the mechanic and the staff wear them, a person at home does not
   const gearBits: THREE.Object3D[] = [set, ...cups];
   { const strap = part(new THREE.TorusGeometry(0.17, 0.012, 6, 24), M.dark, head, false); strap.rotation.x = Math.PI / 2 + 0.2; strap.position.set(0, 0.262, -0.02); strap.scale.set(1, 1.05, 1); gearBits.push(strap);
     for (const s of [-1, 1]) { const lens = part(new THREE.CylinderGeometry(0.046, 0.046, 0.024, 14), M.lens, head); lens.position.set(s * 0.058, 0.305, hairFrontZ(s * 0.058, 0.305) - 0.004); lens.rotation.x = 1.0; const rim = part(new THREE.TorusGeometry(0.047, 0.01, 6, 14), M.dark, head, false); rim.position.copy(lens.position); rim.rotation.x = 1.0 + Math.PI / 2; gearBits.push(lens, rim); } }
-  for (const o of gearBits) o.visible = opts.gear !== false; collar.visible = opts.gear === false;
+  for (const o of gearBits) o.visible = opts.gear !== false;
 
   // ---- limbs: meshes positioned from the solved joints each frame
   const limbG = (r: number, len: number, right: boolean) => tube(capsuleProfile(r, 0, len, 7, r), 16, right);
@@ -137,11 +142,13 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   let hy = 0, hp = 0, hr = 0, lean = 0, chestFemale = bd.sex === 'f'; const fitNow = { chest: 1, arm: 1, leg: 1, hips: 1 }; let shoeNow = { col: '#1d1b26', sole: '#d9d2c4', h: 'low', w: 1, hgt: 1, len: 1 } as { col: string; sole: string; h: string; w: number; hgt: number; len: number }; const tone = { skin: L.skin, hair: L.hair };
   const hips = [v3(-0.095 * bd.hips, 0, 0), v3(0.095 * bd.hips, 0, 0)];
   /** the frame: size, shoulder, hip and waist width, and for a female body the bust, lashes, softer brows, a slightly smaller head and fuller lips */
-  const applyBuild = () => {
-    const f = bd.sex === 'f'; root.scale.setScalar(bd.size); if (f !== chestFemale) { chestFemale = f; reshape(chest, chestGeo(f)); } chest.scale.x = bd.shoulders * fitNow.chest; pelvis.scale.x = bd.hips * fitNow.hips; belt.scale.x = bd.waist * fitNow.hips; for (const m of [skirtMesh, tailMesh]) if (m) m.scale.x = bd.hips; SH.x = 0.2 * bd.shoulders;
+  const applyBuild = (skirts = true) => {
+    const f = bd.sex === 'f'; root.scale.setScalar(bd.size); if (f !== chestFemale) { chestFemale = f; reshape(chest, chestGeo(f)); } chest.scale.x = bd.shoulders * fitNow.chest; pelvis.scale.x = bd.hips * fitNow.hips; belt.scale.x = bd.waist * fitNow.hips; if (skirts && (skirtMesh || tailMesh)) buildSkirts(); SH.x = 0.2 * bd.shoulders;
     pads.forEach((q, i) => { q.position.x = (i ? 1 : -1) * 0.2 * bd.shoulders; }); hips[0].x = -0.095 * bd.hips; hips[1].x = 0.095 * bd.hips;
-    lashes.forEach((l) => { l.visible = f; }); brows.forEach((b) => { b.scale.y = f ? 0.72 : 1; });
-    head.scale.setScalar(f ? 1.14 : 1.2); M.mouth.color.set(f ? '#a8444f' : '#7a2f2f');
+    lashes.forEach((l) => { l.visible = f; }); for (const l of liners) l.visible = f; for (const b of blush) b.scale.set(f ? 0.028 : 0.017, f ? 0.015 : 0.009, 0.006); for (const o of [chin, ...jaws]) o.visible = !f;
+    brows.forEach((b) => { b.scale.set(f ? 0.92 : 1.1, f ? 0.58 : 1.18, 1); }); Object.assign(faceKit, f ? { eye: 1.16, browY: 0.012, tilt: -0.16, mouthX: 0.95 } : { eye: 0.92, browY: -0.006, tilt: 0.06, mouthX: 0.9 });
+    nose.scale.set(f ? 0.62 : 0.82, f ? 0.95 : 1.02, f ? 0.9 : 1.1); bridge.scale.set(f ? 0.7 : 1.0, 1, f ? 0.8 : 1.0); for (const e of eyes) e.children[1].scale.set(f ? 0.022 : 0.019, f ? 0.029 : 0.024, 0.011);
+    const mg = f ? mouthF : mouthM; if (mouth.geometry !== mg) mouth.geometry = mg; head.scale.set(f ? 1.09 : 1.23, f ? 1.15 : 1.2, f ? 1.14 : 1.2); M.mouth.color.set(f ? '#b8465a' : '#6e2a2a');
   };
   // ---- clothes: compose the outfit (wardrobe.ts), paint each part's texture (dress.ts), shape the few extras (skirt, coat tail, hood, scarf), tint the small parts
   const SPEC: Record<string, PartSpec> = {
@@ -152,10 +159,33 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   const hood = part(new THREE.SphereGeometry(0.1, 14, 10), GM.hood, torso); hood.scale.set(1.15, 0.95, 0.7); hood.position.set(0, 0.52, -0.1);
   const scarfRing = part(new THREE.TorusGeometry(0.085, 0.032, 8, 20), GM.scarf, torso); scarfRing.rotation.x = Math.PI / 2 - 0.12; scarfRing.position.set(0, 0.5, 0.005);
   const scarfEnd = part(new THREE.BoxGeometry(0.055, 0.17, 0.03), GM.scarf, torso); scarfEnd.position.set(0.05, 0.4, 0.105); scarfEnd.rotation.z = 0.08;
-  let skirtMesh: THREE.Mesh | null = null, tailMesh: THREE.Mesh | null = null, wearing: Wear = opts.wear ?? DEFAULT_WEAR, custom: Pal = { ...MECH, a: L.suit, b: L.suitD, c: L.hi }, dressed = compose(wearing, custom);
-  const skirtGeo = (hemY: number, flare: number, inner?: { hemY: number; flare: number }, out = 0) => { const prof: [number, number][] = []; for (let i = 12; i >= 0; i--) { const y = 0.075 + (hemY - 0.075) * (i / 12); let r = skirtR(y, hemY, flare); if (inner) r = Math.max(r, skirtR(y, inner.hemY, inner.flare) + 0.012); prof.push([r + out, y]); } return tube(prof, 28, false, [-0.95, 0.09]); };
+  let skirtMesh: THREE.Mesh | null = null, tailMesh: THREE.Mesh | null = null, wished: Wear = opts.wear ?? DEFAULT_WEAR, wearing: Wear = wearFor(wished, bd.sex), custom: Pal = { ...MECH, a: L.suit, b: L.suitD, c: L.hi }, dressed = compose(wearing, custom);
+  /** A skirt or coat tail. It starts snug on the waist (where it must meet the body, with no gap), follows the hips, then opens out to the hem; below the hips it is also pushed forward
+   * and widened front to back, because the knees stand about 0.19 m forward of the hips and must not poke through the cloth. `out` keeps a coat's tail just outside a skirt. */
+  const skirtGeo = (hemY: number, flare: number, inner?: { hemY: number; flare: number }, out = 0, r0 = 0.17) => {
+    const rAt = (y: number) => { let r = skirtR(y, hemY, flare, r0); if (inner) r = Math.max(r, skirtR(y, inner.hemY, inner.flare) + 0.012); return r + out; };
+    const prof: [number, number][] = []; for (let i = 12; i >= 0; i--) { const y = 0.075 + (hemY - 0.075) * (i / 12); prof.push([rAt(y), y]); }
+    const g = tube(prof, 28, false, [-0.95, 0.09]), pos = g.attributes.position as THREE.BufferAttribute, sm = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+    const wx = 0.162 * bd.shoulders * fitNow.chest + 0.01 + out, wz = 0.119 * fitNow.chest + 0.008 + out, hx = 0.1675 * bd.hips * fitNow.hips + 0.012 + out, hz = 0.126 + 0.01 + out;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), r = Math.hypot(x, z) || 1, d = 0.075 - y, a = sm(d / 0.075), s = sm((d - 0.075) / 0.25);
+      const bx = wx + (hx - wx) * a, bz = wz + (hz - wz) * a, rx = bx + (Math.max(bx, rAt(y) * bd.hips) - bx) * s, rz = bz + (rAt(y) * 1.2 - bz) * s;
+      pos.setXYZ(i, (x / r) * rx, y, (z / r) * rz + 0.06 * s);
+    }
+    g.computeVertexNormals(); const n = g.attributes.normal as THREE.BufferAttribute, per = 13, cols = 28;
+    for (let j = 0; j < per; j++) { const a = j, b = cols * per + j, nx = (n.getX(a) + n.getX(b)) / 2, ny = (n.getY(a) + n.getY(b)) / 2, nz = (n.getZ(a) + n.getZ(b)) / 2; n.setXYZ(a, nx, ny, nz); n.setXYZ(b, nx, ny, nz); }
+    return g;
+  };
   const tex = (name: keyof typeof GM, ops: typeof dressed.torso, skin: string) => { const m = GM[name] as THREE.MeshToonMaterial; m.map?.dispose(); m.map = paintTexture(SPEC[name === 'tail' ? 'skirt' : name], ops, skin); m.color.set('#ffffff'); m.needsUpdate = true; };
   const fabric = (ops: typeof dressed.torso, z: string) => { let f = ''; for (const o of ops) if (o.z === z && o.k === 'band' && o.fab) f = o.fab; return f === 'leather' ? 0.3 : f === 'nylon' ? 0.22 : 0; };
+  /** the skirt and a coat's tail: rebuilt whenever the outfit or the frame changes, because they are shaped to the waist and hips */
+  const buildSkirts = () => {
+    const d = dressed, skin = tone.skin;
+    for (const m of [skirtMesh, tailMesh]) if (m) { torso.remove(m); m.geometry.dispose(); m.traverse((c) => { if ((c as THREE.Mesh).isMesh && c !== m) (c as THREE.Mesh).geometry.dispose(); }); }
+    skirtMesh = tailMesh = null; const sk: Skirt | null = d.skirt, tl: Skirt | null = d.tail, skHem = sk ? skirtHemY(sk, false) : 0, mkSk = (g: THREE.BufferGeometry, m: THREE.Material) => part(g, m, torso);
+    if (sk) { skirtMesh = mkSk(skirtGeo(skHem, sk.flare), GM.skirt); tex('skirt', sk.ops, skin); (GM.skirt as THREE.MeshToonMaterial).color.set('#ffffff'); }
+    if (tl) { tailMesh = mkSk(skirtGeo(skirtHemY(tl, true), tl.flare, sk ? { hemY: skHem, flare: sk.flare } : undefined, 0.012, 0.145), GM.tail); tex('tail', tl.ops, skin); }
+  };
   const applyDress = () => {
     const d = (dressed = compose(wearing, custom)), skin = tone.skin;
     for (const k of ['chest', 'pelvis', 'upper', 'fore', 'thigh', 'shin'] as const) { tex(k, k === 'upper' || k === 'fore' ? d.arm : k === 'thigh' || k === 'shin' ? d.leg : d.torso, skin) }
@@ -165,13 +195,9 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
     GM.neck.color.set(d.neck === SKIN ? skin : d.neck); GM.pad.color.set(d.pad === SKIN ? skin : d.pad); for (const q of pads) q.scale.set(d.pad === SKIN ? 0.8 : 0.96, d.pad === SKIN ? 0.7 : 0.8, d.pad === SKIN ? 0.8 : 0.96); GM.hand.color.set(d.glove ?? skin);
     GM.shoe.color.set(d.shoe.col); GM.sole.color.set(d.shoe.sole); shoeNow = d.shoe; for (const l of legs) l.foot.scale.set(d.shoe.w, d.shoe.hgt, d.shoe.len);
     // fit: how roomy the clothes are
-    Object.assign(fitNow, d.fit); applyBuild();
+    Object.assign(fitNow, d.fit); applyBuild(false);
     for (const a of arms) { a.up.scale.set(d.fit.arm, 1, d.fit.arm); a.fo.scale.set(d.fit.arm, 1, d.fit.arm); } for (const l of legs) { l.th.scale.set(d.fit.leg, 1, d.fit.leg); l.sh.scale.set(d.fit.leg, 1, d.fit.leg); }
-    // skirt and a coat's tail
-    for (const m of [skirtMesh, tailMesh]) if (m) { torso.remove(m); m.geometry.dispose(); m.traverse((c) => { if ((c as THREE.Mesh).isMesh && c !== m) (c as THREE.Mesh).geometry.dispose(); }); }
-    skirtMesh = tailMesh = null; const sk: Skirt | null = d.skirt, tl: Skirt | null = d.tail, skHem = sk ? skirtHemY(sk, false) : 0, mkSk = (g: THREE.BufferGeometry, m: THREE.Material) => { const q = part(g, m, torso); q.scale.set(bd.hips, 1, 1.2); q.position.z = 0.06; return q; };
-    if (sk) { skirtMesh = mkSk(skirtGeo(skHem, sk.flare), GM.skirt); tex('skirt', sk.ops, skin); (GM.skirt as THREE.MeshToonMaterial).color.set('#ffffff'); }
-    if (tl) { tailMesh = mkSk(skirtGeo(skirtHemY(tl, true), tl.flare, sk ? { hemY: skHem, flare: sk.flare } : undefined, 0.012), GM.tail); tex('tail', tl.ops, skin); }
+    buildSkirts();
     hood.visible = !!d.hood; if (d.hood) GM.hood.color.set(d.hood); scarfRing.visible = scarfEnd.visible = !!d.scarf; if (d.scarf) GM.scarf.color.set(d.scarf);
     (GM.hood as THREE.MeshToonMaterial).map = null; (GM.scarf as THREE.MeshToonMaterial).map = null;
   };
@@ -188,10 +214,10 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   return {
     group: outer, get size() { return bd.size; },
     /** change the frame live (creator): size, shoulder and hip width */
-    setBuild(b: Build) { Object.assign(bd, { size: 1, shoulders: 1, hips: 1, waist: 1, sex: 'm' }, b); applyBuild(); if (detail === 'low') { detail = 'high'; setDetail('low'); } },
+    setBuild(b: Build) { const was = bd.sex; Object.assign(bd, { size: 1, shoulders: 1, hips: 1, waist: 1, sex: 'm' }, b); applyBuild(); if (bd.sex !== was) { wearing = wearFor(wished, bd.sex); applyDress(); } if (detail === 'low') { detail = 'high'; setDetail('low'); } },
     /** change the clothes: jacket and trousers */
     /** put on an outfit (wardrobe.ts); `mech` colourways use `look` palette: jacket, trousers and trim colours */
-    dress(w: Wear, pal?: Partial<Pal>) { wearing = w; if (pal) custom = { ...custom, ...pal }; applyDress(); },
+    dress(w: Wear, pal?: Partial<Pal>) { wished = w; wearing = wearFor(w, bd.sex); if (pal) custom = { ...custom, ...pal }; applyDress(); },
     get wearing() { return wearing; },
     /** the work clothes in other colours (staff palettes; the old outfit swap) */
     recolour(suit: string, suitD: string) { custom = { ...custom, a: suit, b: suitD }; applyDress(); },
@@ -229,9 +255,9 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
       head.rotation.set(hp - lean * 0.5, hy, hr);
       // ---- face
       const calm = detail === 'high' && opts.gear === false && f.mood === 'focused'; // the player at home: relaxed brows and a small smile, not the mechanic's work frown
-      const cl = 1 - f.blink * 0.9; for (const e of eyes) e.scale.set(1, cl, 1);
-      brows.forEach((b, i) => { const s = i ? 1 : -1; b.rotation.z = (f.mood === 'unimpressed' ? 0.28 : f.mood === 'pleased' ? -0.12 : calm ? -0.1 * 0.2 : -0.1) * -s; b.position.y = f.mood === 'pleased' ? 0.238 : f.mood === 'unimpressed' ? 0.218 : calm ? 0.232 : 0.225; });
-      mouth.rotation.z = f.mood === 'pleased' ? Math.PI : f.mood === 'unimpressed' ? 0 : Math.PI; mouth.scale.set(f.mood === 'pleased' ? 1.25 : f.mood === 'unimpressed' ? 0.7 : calm ? 0.8 : 0.55, f.mood === 'focused' && !calm ? 0.2 : calm ? 0.55 : 1, 1); mouth.position.y = f.mood === 'pleased' ? 0.1 : f.mood === 'unimpressed' ? 0.085 : 0.094;
+      const cl = 1 - f.blink * 0.9; for (const e of eyes) e.scale.set(faceKit.eye, cl * faceKit.eye, faceKit.eye);
+      brows.forEach((b, i) => { const s = i ? 1 : -1; b.rotation.z = (f.mood === 'unimpressed' ? 0.28 : f.mood === 'pleased' ? -0.12 : calm ? -0.1 * 0.2 : -0.1) * -s + faceKit.tilt * s; b.position.y = faceKit.browY + (f.mood === 'pleased' ? 0.238 : f.mood === 'unimpressed' ? 0.218 : calm ? 0.232 : 0.225); });
+      mouth.rotation.z = f.mood === 'pleased' ? Math.PI : f.mood === 'unimpressed' ? 0 : Math.PI; mouth.scale.set(faceKit.mouthX * (f.mood === 'pleased' ? 1.25 : f.mood === 'unimpressed' ? 0.7 : calm ? 0.8 : 0.55), f.mood === 'focused' && !calm ? 0.2 : calm ? 0.55 : 1, 1); mouth.position.y = f.mood === 'pleased' ? 0.1 : f.mood === 'unimpressed' ? 0.085 : 0.094;
       // ---- arms
       torso.updateMatrixWorld(true);
       const sh = gn === 'shrug' ? 0.05 * g : 0;
