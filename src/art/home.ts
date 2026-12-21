@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { arch, bake } from './toon.ts';
 import { inked } from './fkit.ts';
 import { canvas, rng } from './kit.ts';
-import { createMechanic } from './figure.ts';
+import { createPerson } from './person.ts';
 import { DEFAULT_LOOK, frameOf, type AvatarLook } from './people.ts';
 import { blink, idleGesture } from './life.ts';
 import { createActivity, type Activity, type Anim } from './habit.ts';
@@ -144,7 +144,7 @@ export function createHome(scene: THREE.Scene) {
   build(layout);
 
   // ---- the avatar
-  const fig = createMechanic({ look: PLAYER_LOOK, hair: 'side', gear: false }); root.add(fig.group);
+  const fig = createPerson({ look: PLAYER_LOOK, hair: 'side', gear: false }); root.add(fig.group);
   const me = { x: P.spawn.x, z: P.spawn.z, yaw: P.spawn.yaw, vx: 0, vz: 0, phase: 0, speed: 0, t: 0 }, cam = { x: me.x, z: me.z };
   const hits = (x: number, z: number) => blocks.some((b) => { const px = Math.max(b.x0, Math.min(x, b.x1)), pz = Math.max(b.z0, Math.min(z, b.z1)); return (x - px) ** 2 + (z - pz) ** 2 < (R - 0.01) ** 2; });
   /** the nearest spot on a quarter-metre grid where the avatar is clear of furniture */

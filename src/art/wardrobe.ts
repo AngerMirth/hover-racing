@@ -307,7 +307,9 @@ export function workWear(suit: string, suitD: string, hi: string): { w: Wear; cu
 // ---------- composing the outfit
 export interface Dressed {
   torso: Op[]; arm: Op[]; leg: Op[]; skirt: Skirt | null; tail: Skirt | null; skirtCol: string; belt: { col: string } | null; neck: string; hood: string | null; scarf: string | null; pad: string; glove: string | null;
-  shoe: Shoe; fit: { chest: number; arm: number; leg: number; hips: number }; sleeve: number; legHem: number; hem: number; bottomTucked: boolean; topTucked: boolean; mainCol: string; legsCovered: boolean;
+  shoe: Shoe; fit: { chest: number; arm: number; leg: number; hips: number }; sleeve: number;
+  /** the same outfit split in layers: `inner` is everything painted on the skin (tops, trousers, shoes), `outer` is the jacket or coat that is made as a separate shell over it (hem and sleeve reach from the garment itself) */
+  inner: { torso: Op[]; arm: Op[]; leg: Op[] }; outer: { on: boolean; torso: Op[]; arm: Op[]; hem: number; sleeve: number; fit: number }; legHem: number; hem: number; bottomTucked: boolean; topTucked: boolean; mainCol: string; legsCovered: boolean;
 }
 const BELT_COL = '#2a2d38';
 export function compose(w: Wear, custom?: Pal): Dressed {
@@ -317,16 +319,19 @@ export function compose(w: Wear, custom?: Pal): Dressed {
   const torso: Op[] = [], arm: Op[] = [], leg: Op[] = [], add = (ops: Op[]) => { for (const q of ops) (q.z === 'torso' ? torso : q.z === 'arm' ? arm : q.z === 'leg' ? leg : []).push(q); };
   // order on the torso: skin, then a tucked top goes under the trousers, an untucked top over them, dungarees over everything but the outer layer
   if (top?.tucked) { add(top.ops); if (bot) add(bot.ops); } else { if (bot && !bot.over) add(bot.ops); if (top) add(top.ops); if (bot?.over) add(bot.ops); }
+  const inner = { torso: [...torso], arm: [...arm], leg: [...leg] }, outer = { on: !!out, torso: [] as Op[], arm: [] as Op[], hem: out?.hem ?? 0, sleeve: out?.sleeve ?? 0, fit: out?.fit ?? 1 };
+  for (const q of out?.ops ?? []) { if (q.z === 'torso') outer.torso.push(q); else if (q.z === 'arm') outer.arm.push(q); }
   if (out) add(out.ops);
   if (bot && !top?.tucked && bot.over) { /* already added */ }
   if (sho) add(sho.ops); if (ex) add(ex.ops);
+  for (const q of [...(sho?.ops ?? []), ...(ex?.ops ?? [])]) (q.z === 'torso' ? inner.torso : q.z === 'arm' ? inner.arm : q.z === 'leg' ? inner.leg : []).push(q);
   const outHem = out?.hem ?? -9, hemTop = top?.hem ?? 0.075, covered = Math.min(outHem > -9 ? outHem : 9, hemTop);
   const beltAt = 0.065, beltHidden = !bot?.loops || (out ? out.hem! > 0.0 : false) || (top && !top.tucked && top.hem! < beltAt) || false;
   return {
     torso, arm, leg, skirt: bot?.skirt ?? null, tail: out?.tail ?? null, skirtCol: b ? b.p.a : '#444', belt: beltHidden ? null : { col: BELT_COL }, neck: (out?.neck ?? top?.neck) ?? SKIN, hood: out?.hood ?? top?.hood ?? null, scarf: ex?.scarf ?? null,
     pad: out ? out.pad ?? SKIN : top?.pad ?? SKIN, glove: ex?.glove ?? null, shoe: sho?.shoe ?? { col: '#1d1b26', sole: '#d9d2c4', h: 'low', w: 1, hgt: 1, len: 1 },
     fit: { chest: Math.max(out?.fit ?? 1, top?.fit ?? 1), arm: Math.max(out?.fit ?? 1, top?.fit ?? 1), leg: bot?.fit ?? 1, hips: Math.max(bot?.fit ?? 1, top && !top.tucked && top.hem! < 0 ? top.fit ?? 1 : 1) },
-    sleeve: Math.max(out?.sleeve ?? 0, top?.sleeve ?? 0), legHem: Math.max(bot?.legHem ?? 0, 0), hem: covered, bottomTucked: !!top?.tucked, topTucked: !!top?.tucked, mainCol: (out ?? top)?.ops[0] && ((out ?? top)!.ops[0] as { col: string }).col || '#888', legsCovered: !!bot && (bot.legHem ?? 0) >= LEG.full - 0.01,
+    inner, outer, sleeve: Math.max(out?.sleeve ?? 0, top?.sleeve ?? 0), legHem: Math.max(bot?.legHem ?? 0, 0), hem: covered, bottomTucked: !!top?.tucked, topTucked: !!top?.tucked, mainCol: (out ?? top)?.ops[0] && ((out ?? top)!.ops[0] as { col: string }).col || '#888', legsCovered: !!bot && (bot.legHem ?? 0) >= LEG.full - 0.01,
   };
 }
 void ref;

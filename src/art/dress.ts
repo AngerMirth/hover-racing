@@ -59,6 +59,9 @@ function pattern(c: CanvasRenderingContext2D, pat: string, col: string, sz: numb
 }
 /** paint the operations of a zone onto a fresh canvas texture */
 export function paintTexture(spec: PartSpec, ops: Op[], skin: string): THREE.CanvasTexture {
+  const t = new THREE.CanvasTexture(paintCanvas(spec, ops, skin)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+export function paintCanvas(spec: PartSpec, ops: Op[], skin: string): HTMLCanvasElement {
   const el = document.createElement('canvas'); el.width = spec.w; el.height = spec.h; const c = el.getContext('2d')!;
   const colour = (s: string) => (s === SKIN ? skin : s);
   c.fillStyle = skin; c.fillRect(0, 0, spec.w, spec.h);
@@ -78,5 +81,5 @@ export function paintTexture(spec: PartSpec, ops: Op[], skin: string): THREE.Can
       const y0 = Math.max(o.y0, spec.y0), y1 = Math.min(o.y1, spec.y1); if (y1 > y0) pattern(c, o.pat, colour(o.col), o.sz, 0, row(spec, y1), spec.w, row(spec, y0) - row(spec, y1), spec);
     }
   }
-  const t = new THREE.CanvasTexture(el); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  return el;
 }
