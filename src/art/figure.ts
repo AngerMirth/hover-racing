@@ -5,6 +5,8 @@ import { MECHANIC_LOOK, type Look, type Mood } from './mechanic.ts';
 import type { Gesture } from './life.ts';
 import { buildFace, faceMats, faceZ, hairFrontZ, type BeardStyle, type Build, type HairStyle } from './people.ts';
 import { compose, DEFAULT_WEAR, MECH, SKIN, skirtR, skirtHemY, wearFor, type Pal, type Wear, type Skirt } from './wardrobe.ts';
+import { ik, STAND_HIP, HIP_Z, ANKLE_Z, ANKLE_Y } from './pose.ts';
+export { ik, STAND_HIP };
 import { capsuleProfile, chestGeo, paintTexture, tube, type PartSpec } from './dress.ts';
 import { buildBeard, buildHair, glowColour, hairGlow, hairTexture, shadeColour } from './hair.ts';
 
@@ -17,13 +19,6 @@ type V = THREE.Vector3;
 const Y = new THREE.Vector3(0, 1, 0), v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), lerp = THREE.MathUtils.lerp, clamp = THREE.MathUtils.clamp;
 
 /** Two-bone IK: from `root` to `target` with bone lengths a and b, the middle joint bending toward `pole`. */
-export function ik(root: V, target: V, a: number, b: number, pole: V) {
-  const d = target.clone().sub(root), len = Math.max(0.02, d.length()), dist = Math.min(len, a + b - 0.002), dir = d.divideScalar(len);
-  const end = root.clone().addScaledVector(dir, dist), along = (a * a - b * b + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, a * a - along * along));
-  const p = pole.clone().addScaledVector(dir, -pole.dot(dir)); if (p.lengthSq() < 1e-6) p.set(0, -1, 0); p.normalize();
-  return { mid: root.clone().addScaledVector(dir, along).addScaledVector(p, h), end };
-}
-
 export type ArmKind = 'rest' | 'cross' | 'hip' | 'tablet' | 'tool' | 'lap' | 'sprawl' | 'headhand' | 'face' | 'wash' | 'keys' | 'type' | 'bar' | 'paint' | 'warm' | 'drink' | 'up' | 'stir' | 'reach';
 export type ArmGoal = { kind: ArmKind } | { kind: 'world'; at: V };
 export interface Frame {
@@ -99,6 +94,12 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
 
   // ---- limbs: meshes positioned from the solved joints each frame
   const limbG = (r: number, len: number, right: boolean) => tube(capsuleProfile(r, 0, len, 7, r), 16, right);
+  /** a limb with its top `from` cut away (an open end), keeping the same picture rows, so the painted cloth still lines up. Used for thighs hidden under a skirt or coat. */
+  const trimmedLimbG = (r: number, len: number, right: boolean, from: number) => {
+    const rAt = (y: number) => (y < r ? Math.sqrt(Math.max(0, r * r - (r - y) ** 2)) : y > len - r ? Math.sqrt(Math.max(0, r * r - (y - (len - r)) ** 2)) : r);
+    const prof: [number, number][] = [[rAt(from), from], ...capsuleProfile(r, 0, len, 7, r).filter(([, y]) => y > from + 1e-4)];
+    return tube(prof, 16, right, [0, len]);
+  };
   const arms = [-1, 1].map((s) => ({ s, up: part(limbG(0.052, A, s < 0), GM.upper, torso), fo: part(limbG(0.046, B, s < 0), GM.fore, torso), hand: part(sphere(0.05), GM.hand, torso) }));
   const legs = [-1, 1].map((s) => ({ s, th: part(limbG(0.078, T, s < 0), GM.thigh, root), sh: part(limbG(0.066, S, s < 0), GM.shin, root), foot: part(new THREE.BoxGeometry(0.1, 0.075, 0.25), GM.shoe, root) }));
   for (const l of legs) { const so = part(new THREE.BoxGeometry(0.108, 0.022, 0.262), GM.sole, l.foot, false); so.position.y = -0.034; so.castShadow = false; }
@@ -113,6 +114,7 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   /** place a limb along from->to with its painted "outward" side (azimuth 0) turned away from the body, whichever way the limb points */
   const bx = new THREE.Vector3(), by = new THREE.Vector3(), bz = new THREE.Vector3(), bm = new THREE.Matrix4();
   const placeO = (m: THREE.Object3D, from: V, to: V, side: number, lift = 0.5) => { by.copy(to).sub(from).normalize(); bz.set(side, lift, 0); bz.addScaledVector(by, -bz.dot(by)); if (bz.lengthSq() < 1e-4) { bz.set(0, 0, 1); bz.addScaledVector(by, -bz.dot(by)); } bz.normalize(); bx.crossVectors(by, bz); m.position.copy(from); m.quaternion.setFromRotationMatrix(bm.makeBasis(bx, by, bz)); };
+  const legJ: { hip: V; mid: V; end: V }[] = [];
   const goalPoint = (g: ArmGoal, s: number, f: Frame): { p: V; pole: V } => {
     const t = f.t * 2.3 + s;
     switch (g.kind) {
@@ -135,12 +137,12 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
       case 'stir': return s < 0 ? { p: v3(-0.05 + Math.sin(t * 1.3) * 0.06, 0.1, 0.4 + Math.cos(t * 1.3) * 0.06), pole: v3(-0.6, -1, 0.2) } : { p: v3(s * 0.225, 0.02, 0.05), pole: v3(s, -0.25, -0.6) };
       case 'reach': return { p: v3(s * 0.08, 0.2, 0.48), pole: v3(s * 0.6, -1, 0) };
       case 'world': return { p: torso.worldToLocal(g.at.clone()), pole: v3(s * 0.7, -1, -0.2) };
-      default: return { p: v3(s * 0.235, -0.1, 0.02), pole: v3(s * 0.3, -1, -0.4) };
+      default: return { p: v3(s * 0.232, -0.12, 0.035), pole: v3(s * 0.3, -1, -0.4) };
     }
   };
 
   let hy = 0, hp = 0, hr = 0, lean = 0, chestFemale = bd.sex === 'f'; const fitNow = { chest: 1, arm: 1, leg: 1, hips: 1 }; let shoeNow = { col: '#1d1b26', sole: '#d9d2c4', h: 'low', w: 1, hgt: 1, len: 1 } as { col: string; sole: string; h: string; w: number; hgt: number; len: number }; const tone = { skin: L.skin, hair: L.hair };
-  const hips = [v3(-0.095 * bd.hips, 0, 0), v3(0.095 * bd.hips, 0, 0)];
+  const hips = [v3(-0.095 * bd.hips, 0, HIP_Z), v3(0.095 * bd.hips, 0, HIP_Z)];
   /** the frame: size, shoulder, hip and waist width, and for a female body the bust, lashes, softer brows, a slightly smaller head and fuller lips */
   const applyBuild = (skirts = true) => {
     const f = bd.sex === 'f'; root.scale.setScalar(bd.size); if (f !== chestFemale) { chestFemale = f; reshape(chest, chestGeo(f)); } chest.scale.x = bd.shoulders * fitNow.chest; pelvis.scale.x = bd.hips * fitNow.hips; belt.scale.x = bd.waist * fitNow.hips; if (skirts && (skirtMesh || tailMesh)) buildSkirts(); SH.x = 0.2 * bd.shoulders;
@@ -160,8 +162,8 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   const scarfRing = part(new THREE.TorusGeometry(0.085, 0.032, 8, 20), GM.scarf, torso); scarfRing.rotation.x = Math.PI / 2 - 0.12; scarfRing.position.set(0, 0.5, 0.005);
   const scarfEnd = part(new THREE.BoxGeometry(0.055, 0.17, 0.03), GM.scarf, torso); scarfEnd.position.set(0.05, 0.4, 0.105); scarfEnd.rotation.z = 0.08;
   let skirtMesh: THREE.Mesh | null = null, tailMesh: THREE.Mesh | null = null, wished: Wear = opts.wear ?? DEFAULT_WEAR, wearing: Wear = wearFor(wished, bd.sex), custom: Pal = { ...MECH, a: L.suit, b: L.suitD, c: L.hi }, dressed = compose(wearing, custom);
-  /** A skirt or coat tail. It starts snug on the waist (where it must meet the body, with no gap), follows the hips, then opens out to the hem; below the hips it is also pushed forward
-   * and widened front to back, because the knees stand about 0.19 m forward of the hips and must not poke through the cloth. `out` keeps a coat's tail just outside a skirt. */
+  /** A skirt or coat tail. It starts snug on the waist (where it must meet the body, with no gap), follows the hips, then opens out to the hem; below the hips it is also pushed slightly forward
+   * and widened front to back, so a swinging thigh (walking, sitting down) stays inside the cloth. The standing knees are nearly straight (STAND_HIP), so little room is needed. `out` keeps a coat's tail just outside a skirt. */
   const skirtGeo = (hemY: number, flare: number, inner?: { hemY: number; flare: number }, out = 0, r0 = 0.17) => {
     const rAt = (y: number) => { let r = skirtR(y, hemY, flare, r0); if (inner) r = Math.max(r, skirtR(y, inner.hemY, inner.flare) + 0.012); return r + out; };
     const prof: [number, number][] = []; for (let i = 12; i >= 0; i--) { const y = 0.075 + (hemY - 0.075) * (i / 12); prof.push([rAt(y), y]); }
@@ -169,8 +171,8 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
     const wx = 0.162 * bd.shoulders * fitNow.chest + 0.01 + out, wz = 0.119 * fitNow.chest + 0.008 + out, hx = 0.1675 * bd.hips * fitNow.hips + 0.012 + out, hz = 0.126 + 0.01 + out;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), r = Math.hypot(x, z) || 1, d = 0.075 - y, a = sm(d / 0.075), s = sm((d - 0.075) / 0.25);
-      const bx = wx + (hx - wx) * a, bz = wz + (hz - wz) * a, rx = bx + (Math.max(bx, rAt(y) * bd.hips) - bx) * s, rz = bz + (rAt(y) * 1.2 - bz) * s;
-      pos.setXYZ(i, (x / r) * rx, y, (z / r) * rz + 0.06 * s);
+      const bx = wx + (hx - wx) * a, bz = wz + (hz - wz) * a, rx = bx + (Math.max(bx, rAt(y) * bd.hips) - bx) * s, rz = bz + (rAt(y) * 1.08 - bz) * s;
+      pos.setXYZ(i, (x / r) * rx, y, (z / r) * rz + 0.03 * s);
     }
     g.computeVertexNormals(); const n = g.attributes.normal as THREE.BufferAttribute, per = 13, cols = 28;
     for (let j = 0; j < per; j++) { const a = j, b = cols * per + j, nx = (n.getX(a) + n.getX(b)) / 2, ny = (n.getY(a) + n.getY(b)) / 2, nz = (n.getZ(a) + n.getZ(b)) / 2; n.setXYZ(a, nx, ny, nz); n.setXYZ(b, nx, ny, nz); }
@@ -178,11 +180,15 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   };
   const tex = (name: keyof typeof GM, ops: typeof dressed.torso, skin: string) => { const m = GM[name] as THREE.MeshToonMaterial; m.map?.dispose(); m.map = paintTexture(SPEC[name === 'tail' ? 'skirt' : name], ops, skin); m.color.set('#ffffff'); m.needsUpdate = true; };
   const fabric = (ops: typeof dressed.torso, z: string) => { let f = ''; for (const o of ops) if (o.z === z && o.k === 'band' && o.fab) f = o.fab; return f === 'leather' ? 0.3 : f === 'nylon' ? 0.22 : 0; };
+  /** Under a skirt or coat the top of each thigh cannot be seen, so it is not drawn (nothing to poke through the cloth): from `thighFrom` down the leg. Sitting needs the whole thigh. */
+  let thighFrom = 0, thighTrim = true;
+  const setThigh = (trim: boolean, force = false) => { if (!force && trim === thighTrim) return; thighTrim = trim; for (const l of legs) reshape(l.th, trim && thighFrom > 0 ? trimmedLimbG(0.078, T, l.s < 0, thighFrom) : limbG(0.078, T, l.s < 0)); };
   /** the skirt and a coat's tail: rebuilt whenever the outfit or the frame changes, because they are shaped to the waist and hips */
   const buildSkirts = () => {
     const d = dressed, skin = tone.skin;
     for (const m of [skirtMesh, tailMesh]) if (m) { torso.remove(m); m.geometry.dispose(); m.traverse((c) => { if ((c as THREE.Mesh).isMesh && c !== m) (c as THREE.Mesh).geometry.dispose(); }); }
-    skirtMesh = tailMesh = null; const sk: Skirt | null = d.skirt, tl: Skirt | null = d.tail, skHem = sk ? skirtHemY(sk, false) : 0, mkSk = (g: THREE.BufferGeometry, m: THREE.Material) => part(g, m, torso);
+    skirtMesh = tailMesh = null; { const cover = Math.min(d.skirt ? skirtHemY(d.skirt, false) : 0, d.tail ? skirtHemY(d.tail, true) : 0), depth = -cover - 0.02; thighFrom = depth < 0.14 ? 0 : Math.min(T - 0.04, depth - 0.07); setThigh(thighTrim, true); }
+    const sk: Skirt | null = d.skirt, tl: Skirt | null = d.tail, skHem = sk ? skirtHemY(sk, false) : 0, mkSk = (g: THREE.BufferGeometry, m: THREE.Material) => part(g, m, torso);
     if (sk) { skirtMesh = mkSk(skirtGeo(skHem, sk.flare), GM.skirt); tex('skirt', sk.ops, skin); (GM.skirt as THREE.MeshToonMaterial).color.set('#ffffff'); }
     if (tl) { tailMesh = mkSk(skirtGeo(skirtHemY(tl, true), tl.flare, sk ? { hemY: skHem, flare: sk.flare } : undefined, 0.012, 0.145), GM.tail); tex('tail', tl.ops, skin); }
   };
@@ -232,16 +238,19 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
     /** 'low' for a character far from the camera or one of a crowd; 'high' for the player and close shots */
     setDetail, get detail() { return detail; },
     /** meshes that can be clicked */
+    /** the joints in the figure's own frame (+z forward), as last posed: used to check the standing alignment against the plumb line (pose.ts, test/pose.test.ts) */
+    joints() { root.updateMatrixWorld(true); const to = (o: THREE.Object3D, p: V) => root.worldToLocal(o.localToWorld(p.clone())), l = legJ[1]; return { crown: to(head, v3(0, 0.34, 0)), ear: to(head, v3(0.149, 0.168, -0.004)), shoulder: to(torso, v3(SH.x, SH.y, 0)), hip: l?.hip.clone(), knee: l?.mid.clone(), ankle: l?.end.clone(), toe: to(legs[1].foot, v3(0, 0, 0.125)), heel: to(legs[1].foot, v3(0, 0, -0.125)) }; },
     hit: [chest, skull, ...legs.map((l) => l.th)] as THREE.Object3D[],
     animate(f: Frame) {
       const k = clamp(f.speed / 1.2, 0, 1), g = f.gesture ? Math.sin(Math.PI * clamp(f.gesture.p, 0, 1)) : 0, gn = f.gesture?.name;
       // ---- legs: feet follow a stride cycle (planted when standing), body bobs a little
-      const bob = Math.abs(Math.cos(f.phase)) * 0.028 * k, hipY = f.hip ?? (HIP - 0.035 + bob - (gn === 'sigh' ? 0.02 * g : 0));
+      const bob = Math.abs(Math.cos(f.phase)) * 0.028 * k, hipY = f.hip ?? (STAND_HIP - 0.04 * k + bob - (gn === 'sigh' ? 0.02 * g : 0));
       root.updateMatrixWorld(true);
+      setThigh(!f.feet);
       legs.forEach((l, i) => {
         const ph = f.phase + (l.s > 0 ? 0 : Math.PI), fz = Math.sin(ph) * 0.3 * k, lift = Math.max(0, Math.cos(ph)) * 0.14 * k;
-        const hip = hips[i].clone().setY(hipY), foot = f.feet ? f.feet[i].clone() : v3(l.s * (0.105 - 0.01 * k), 0.04 + lift, fz + 0.02);
-        const r = ik(hip, foot, T, S, f.feet ? v3(0, 1, 0.3) : v3(0, 0.2, 1)); placeO(l.th, hip, r.mid, l.s, 0.2); placeO(l.sh, r.mid, r.end, l.s, 0.2); l.foot.position.set(r.end.x, foot.y + (shoeNow.hgt - 1) * 0.0375, r.end.z + 0.06); l.foot.rotation.x = f.feet ? -0.1 : -Math.max(0, Math.cos(ph)) * 0.35 * k;
+        const hip = hips[i].clone().setY(hipY), foot = f.feet ? f.feet[i].clone() : v3(l.s * (0.105 - 0.01 * k), ANKLE_Y + lift, fz + ANKLE_Z + 0.06 * k);
+        const r = ik(hip, foot, T, S, f.feet ? v3(0, 1, 0.3) : v3(0, 0.2, 1)); legJ[i] = { hip, mid: r.mid, end: r.end }; placeO(l.th, hip, r.mid, l.s, 0.2); placeO(l.sh, r.mid, r.end, l.s, 0.2); l.foot.position.set(r.end.x, foot.y + (shoeNow.hgt - 1) * 0.0375, r.end.z + 0.06); l.foot.rotation.x = f.feet ? -0.1 : -Math.max(0, Math.cos(ph)) * 0.35 * k; l.foot.rotation.y = f.feet ? 0 : l.s * 0.12 * (1 - k);
       });
       // ---- torso: lean (task and gesture), a little sway and breathing
       const wantLean = f.lean + (gn === 'lean' ? 0.22 * g : 0) + (gn === 'sigh' ? 0.1 * g : 0);

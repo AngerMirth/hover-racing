@@ -1,6 +1,6 @@
 import { OUTFITS_PRESET } from './wardrobe.ts';
 import * as THREE from 'three';
-import type { ArmKind, Frame, Mechanic } from './figure.ts';
+import { STAND_HIP, type ArmKind, type Frame, type Mechanic } from './figure.ts';
 import { blink, idleGesture } from './life.ts';
 import { ACTS, nearest, type Spot } from '../home/interact.ts';
 
@@ -16,7 +16,7 @@ export interface Prompt { label: string; leave: boolean }
 
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), ease = (u: number) => { const k = Math.min(1, Math.max(0, u)); return k * k * (3 - 2 * k); };
 const turn = (a: number, b: number, k: number) => { let d = Math.atan2(Math.sin(b - a), Math.cos(b - a)); return a + d * k; };
-const STAND_HIP = 0.825, WALK_TO = 1.6;
+const WALK_TO = 1.6;
 /** jacket and trousers for the wardrobe */
 export const OUTFITS: [string, string][] = [['#3f6f9a', '#2b3d58'], ['#a8454f', '#4a2530'], ['#4a8a5a', '#2b4a38'], ['#d8a53a', '#5a4a2a'], ['#7a58ad', '#33284f'], ['#2a2d38', '#15171f'], ['#e8e4dc', '#8a8678']];
 const TV_COLOURS = ['#ff8fb1', '#8fd6ff', '#ffe08f', '#a8ff9f', '#c9a8ff', '#ffa86b'];
