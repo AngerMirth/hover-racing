@@ -122,8 +122,9 @@ const steps = (a: number, b: number, k: number) => { const r: number[] = []; con
 /** the width and depth multipliers the frame asks for at torso height y: shoulders above the chest, hips below the waist, the waist in between */
 export function torsoScale(b: Frame3, fit: Fit, y: number): [number, number] {
   const up = ss(0.1, 0.36, y), lo = 1 - ss(-0.02, 0.14, y), wa = Math.exp(-(((y - 0.075) / 0.07) ** 2)), loose = (f: number) => 1 + (f - 1) * 0.5;
-  const kx = (1 + (b.shoulders - 1) * up) * (1 + (b.hips - 1) * lo) * (1 + (b.waist - 1) * wa) * (1 + (loose(fit.chest) - 1) * ss(0.0, 0.12, y)) * (1 + (loose(fit.hips) - 1) * lo * 0.6);
-  const kz = (1 + (b.hips - 1) * 0.5 * lo) * (1 + (b.waist - 1) * 0.6 * wa) * (1 + (loose(fit.chest) - 1) * ss(0.0, 0.12, y));
+  const nk = 1 + (b.sex === 'f' ? -0.16 : 0.16) * ss(0.45, 0.52, y); // a thick masculine neck and a slender feminine one
+  const kx = nk * (1 + (b.shoulders - 1) * up) * (1 + (b.hips - 1) * lo) * (1 + (b.waist - 1) * wa) * (1 + (loose(fit.chest) - 1) * ss(0.0, 0.12, y)) * (1 + (loose(fit.hips) - 1) * lo * 0.6);
+  const kz = nk * (1 + (b.hips - 1) * 0.5 * lo) * (1 + (b.waist - 1) * 0.6 * wa) * (1 + (loose(fit.chest) - 1) * ss(0.0, 0.12, y));
   return [kx, kz];
 }
 export const torsoAt = (b: Frame3, fit: Fit, y: number) => { const [rx, rz, cz] = profile(TORSO, y), [kx, kz] = torsoScale(b, fit, y); return { rx: rx * kx, rz: rz * kz, cz }; };

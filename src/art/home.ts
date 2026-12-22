@@ -12,6 +12,7 @@ import { FLOORS, WALLS, def, type ItemDef } from '../home/catalogue.ts';
 import { blockers, cellRect, cellsOf, defaultHome, pose, wallPose, type Hung, type HomeSave, type Placed } from '../home/grid.ts';
 import { plan, type Part, type Plan } from '../home/plans.ts';
 import { heading, walk, type Box } from '../home/walk.ts';
+import { advancePhase } from './gait.ts';
 import type { Look } from './mechanic.ts';
 
 /**
@@ -22,7 +23,7 @@ import type { Look } from './mechanic.ts';
  * STAND-IN: the avatar is the workshop's procedural figure in plain clothes. It is replaced by the real character and animations later; the controls, collision and camera stay.
  */
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const AZ = Math.atan2(-0.68, 0.95), ELEV = 0.52, FOV = 22, R = 0.28, WALK = 2.3, ACCEL = 14;
+const AZ = Math.atan2(-0.68, 0.95), ELEV = 0.52, FOV = 22, R = 0.28, WALK = 1.5, ACCEL = 14;
 const PLAYER_LOOK: Look = { skin: '#c68a63', shade: '#a56b49', suit: '#3f6f9a', suitD: '#2b3d58', hi: '#c9ced8', hair: '#2a1f1a', hairD: '#4a3a46', hairHi: '#c9ced8', iris: '#3a2a20' };
 const mul = (hex: string, k: number) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString();
 export interface Target { kind: 'floor' | 'wall'; index: number }
@@ -145,7 +146,7 @@ export function createHome(scene: THREE.Scene) {
 
   // ---- the avatar
   const fig = createPerson({ look: PLAYER_LOOK, hair: 'side', gear: false }); root.add(fig.group);
-  const me = { x: P.spawn.x, z: P.spawn.z, yaw: P.spawn.yaw, vx: 0, vz: 0, phase: 0, speed: 0, t: 0 }, cam = { x: me.x, z: me.z };
+  let held: { ph: number; v: number } | null = null; const me = { x: P.spawn.x, z: P.spawn.z, yaw: P.spawn.yaw, vx: 0, vz: 0, phase: 0, speed: 0, t: 0 }, cam = { x: me.x, z: me.z };
   const hits = (x: number, z: number) => blocks.some((b) => { const px = Math.max(b.x0, Math.min(x, b.x1)), pz = Math.max(b.z0, Math.min(z, b.z1)); return (x - px) ** 2 + (z - pz) ** 2 < (R - 0.01) ** 2; });
   /** the nearest spot on a quarter-metre grid where the avatar is clear of furniture */
   const clearSpot = (x: number, z: number) => { if (!hits(x, z)) return { x, z }; let best: { x: number; z: number } | null = null, bd = 1e9; for (let a = F.x0 + R; a <= F.x1 - R; a += 0.25) for (let b = F.z0 + R; b <= F.z1 - R; b += 0.25) { const d = (a - x) ** 2 + (b - z) ** 2; if (d < bd && !hits(a, b)) { bd = d; best = { x: a, z: b }; } } return best ?? { x: P.spawn.x, z: P.spawn.z }; };
@@ -186,6 +187,8 @@ export function createHome(scene: THREE.Scene) {
     pos: () => ({ x: me.x, z: me.z, yaw: me.yaw }),
     /** the E key: do the nearest thing, or stop doing it; `prompt()` is what the screen should offer right now */
     avatar: fig, spotList: () => spots(layout), interact: () => life!.interact(), prompt: () => life!.prompt(), busy: () => life!.busy, state: () => life!.state(),
+    /** test hook: hold the avatar at one point of the walk cycle (phase in turns) so frames can be compared; null releases it */
+    hold(turns: number | null, speed = 1.3) { held = turns === null ? null : { ph: turns * Math.PI * 2, v: speed }; },
     /** test hook: put the avatar somewhere (still collides on the next step) */
     tp(x: number, z: number, yaw?: number) { me.x = x; me.z = z; cam.x = x; cam.z = z; if (yaw !== undefined) me.yaw = yaw; },
     /** advance by dt seconds; `ix`/`iz` is the held direction on the screen (D/A and W/S) */
@@ -196,13 +199,14 @@ export function createHome(scene: THREE.Scene) {
       if (zoomTo && me.speed < 0.15) { let dy = AZ + spin - me.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); me.yaw += dy * Math.min(1, dt * 6); }
       sinkDividers(dt);
       if (life!.update(dt, ix, iz)) { const c = clampCam(), kc = Math.min(1, dt * 4); cam.x += (c.x - cam.x) * kc; cam.z += (c.z - cam.z) * kc; return; }
+      if (held) { fig.group.position.set(me.x, 0, me.z); fig.group.rotation.y = me.yaw; fig.animate({ t: me.t, dt, seed: 3, speed: held.v, phase: held.ph, lean: 0, armL: { kind: 'rest' }, armR: { kind: 'rest' }, look: null, mood: 'focused', blink: 0, gesture: null }); return; }
       const want = heading(ix, iz, AZ), mag = Math.min(1, Math.hypot(ix, iz)), k = Math.min(1, dt * ACCEL);
       me.vx += (want.x * WALK * mag - me.vx) * k; me.vz += (want.z * WALK * mag - me.vz) * k;
       const before = { x: me.x, z: me.z }, p = walk(before, me.vx * dt, me.vz * dt, R, F, blocks); me.x = p.x; me.z = p.z;
-      const step = Math.hypot(me.x - before.x, me.z - before.z); me.speed = step / Math.max(dt, 1e-3); me.phase += step * 5.2;
+      const step = Math.hypot(me.x - before.x, me.z - before.z); me.speed = step / Math.max(dt, 1e-3); me.phase = advancePhase(me.phase, step, me.speed);
       if (me.speed > 0.15) { let dy = Math.atan2(me.vx, me.vz) - me.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); me.yaw += dy * Math.min(1, dt * 10); }
       fig.group.position.set(me.x, 0, me.z); fig.group.rotation.y = me.yaw;
-      fig.animate({ t: me.t, dt, seed: 3, speed: me.speed > 0.15 ? me.speed : 0, phase: me.phase, lean: me.speed > 0.15 ? 0.06 : 0, armL: { kind: 'rest' }, armR: { kind: 'rest' }, look: null, mood: 'focused', blink: blink(me.t, 3), gesture: me.speed > 0.15 ? null : idleGesture(me.t, 3) });
+      fig.animate({ t: me.t, dt, seed: 3, speed: me.speed > 0.15 ? me.speed : 0, phase: me.phase, lean: 0, armL: { kind: 'rest' }, armR: { kind: 'rest' }, look: null, mood: 'focused', blink: blink(me.t, 3), gesture: me.speed > 0.15 ? null : idleGesture(me.t, 3) });
       const c = clampCam(), kc = Math.min(1, dt * 4); cam.x += (c.x - cam.x) * kc; cam.z += (c.z - cam.z) * kc;
     },
     /** the close, fixed-angle camera that follows the avatar; `side` is the width in pixels of a panel covering the right edge while decorating */

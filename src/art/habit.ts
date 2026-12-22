@@ -2,6 +2,7 @@ import { OUTFITS_PRESET } from './wardrobe.ts';
 import * as THREE from 'three';
 import { STAND_HIP, type ArmKind, type Frame, type Mechanic } from './figure.ts';
 import { blink, idleGesture } from './life.ts';
+import { advancePhase } from './gait.ts';
 import { ACTS, nearest, type Spot } from '../home/interact.ts';
 
 /**
@@ -16,7 +17,7 @@ export interface Prompt { label: string; leave: boolean }
 
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), ease = (u: number) => { const k = Math.min(1, Math.max(0, u)); return k * k * (3 - 2 * k); };
 const turn = (a: number, b: number, k: number) => { let d = Math.atan2(Math.sin(b - a), Math.cos(b - a)); return a + d * k; };
-const WALK_TO = 1.6;
+const WALK_TO = 1.4;
 /** jacket and trousers for the wardrobe */
 export const OUTFITS: [string, string][] = [['#3f6f9a', '#2b3d58'], ['#a8454f', '#4a2530'], ['#4a8a5a', '#2b4a38'], ['#d8a53a', '#5a4a2a'], ['#7a58ad', '#33284f'], ['#2a2d38', '#15171f'], ['#e8e4dc', '#8a8678']];
 const TV_COLOURS = ['#ff8fb1', '#8fd6ff', '#ffe08f', '#a8ff9f', '#c9a8ff', '#ffa86b'];
@@ -127,7 +128,7 @@ export function createActivity(o: { fig: Mechanic; me: Me; parent: THREE.Object3
         if (moving) { finish(); return false; }
         const dx = sp.stand.x - me.x, dz = sp.stand.z - me.z, dist = Math.hypot(dx, dz), step = Math.min(dist, WALK_TO * dt);
         if (dist < 0.04) { st.phase = 'settle'; st.t = 0; st.from = { x: me.x, z: me.z, yaw: me.yaw }; }
-        else { me.x += (dx / dist) * step; me.z += (dz / dist) * step; me.yaw = turn(me.yaw, Math.atan2(dx, dz), Math.min(1, dt * 10)); speed = WALK_TO; me.phase += step * 5.2; }
+        else { me.x += (dx / dist) * step; me.z += (dz / dist) * step; me.yaw = turn(me.yaw, Math.atan2(dx, dz), Math.min(1, dt * 10)); speed = WALK_TO; me.phase = advancePhase(me.phase, step, WALK_TO); }
       } else if (st.phase === 'settle') {
         const far = Math.hypot(sp.x - sp.stand.x, sp.z - sp.stand.z) > 0.1, dur = far ? 0.95 : 0.4, u = ease(st.t / dur);
         me.x = st.from.x + (sp.x - st.from.x) * u; me.z = st.from.z + (sp.z - st.from.z) * u; me.yaw = turn(st.from.yaw, sp.yaw, u); b = pose === 'stand' ? 0 : u; lift = far ? Math.sin(Math.PI * u) * 0.12 : 0;
@@ -178,7 +179,7 @@ export function createActivity(o: { fig: Mechanic; me: Me; parent: THREE.Object3
       const lk = doing || (st.phase === 'settle' && b > 0.5) ? lookOf(sp) : null;
       const wob = lk && (sp.act === 'mirror' || sp.act === 'look') ? v3(Math.sin(me.t * 0.9) * 0.05, Math.sin(me.t * 0.6) * 0.03, 0) : null;
       const f: Frame = {
-        t: me.t, dt, seed: 3, speed, phase: me.phase, lean: leanT + (speed > 0.15 ? 0.06 : 0), armL: { kind: aL }, armR: { kind: aR }, look: lk && wob ? lk.add(wob) : lk, mood: spec.mood, blink: sleepy ? 1 : blink(me.t, 3),
+        t: me.t, dt, seed: 3, speed, phase: me.phase, lean: leanT, armL: { kind: aL }, armR: { kind: aR }, look: lk && wob ? lk.add(wob) : lk, mood: spec.mood, blink: sleepy ? 1 : blink(me.t, 3),
         gesture: doing && GESTURY.has(sp.act) ? idleGesture(me.t, 5) : null, hip, feet, prop,
       };
       fig.animate(f);

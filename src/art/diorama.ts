@@ -10,6 +10,7 @@ import { buildSite, buildYard } from './site.ts';
 import { buildPits } from './pits.ts';
 import { INK, PALETTE } from './tokens.ts';
 import { createMechanic, type ArmGoal } from './figure.ts';
+import { advancePhase } from './gait.ts';
 import type { HairStyle } from './people.ts';
 import { GESTURES, blink, flyby, glance, hash, idleGesture, gesturePose, lampSway, sun, type Gesture } from './life.ts';
 import type { Look, Mood } from './mechanic.ts';
@@ -262,7 +263,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
         const tgt = route[0]; if (!tgt) mode = 'doing'; else {
           const dx = tgt.x - pos.x, dz = tgt.z - pos.z, d = Math.hypot(dx, dz), step = Math.min(d, 1.25 * dt);
           if (d < 0.05) { route.shift(); if (!route.length) { mode = 'doing'; until = Math.max(until, t + 4); } } else {
-            pos.x += (dx / d) * step; pos.z += (dz / d) * step; let dy = Math.atan2(dx, dz) - pos.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); pos.yaw += dy * Math.min(1, dt * 7); speed = step / Math.max(dt, 1e-3); phase += step * 5.2;
+            pos.x += (dx / d) * step; pos.z += (dz / d) * step; let dy = Math.atan2(dx, dz) - pos.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); pos.yaw += dy * Math.min(1, dt * 7); speed = step / Math.max(dt, 1e-3); phase = advancePhase(phase, step, speed);
           }
         }
       } else { speed = 0; const s = SPOT[task](); let dy = s.yaw - pos.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); if (greetUntil > t) dy = Math.atan2(viewerPt.x - pos.x, viewerPt.z - pos.z) - pos.yaw, dy = Math.atan2(Math.sin(dy), Math.cos(dy)); pos.yaw += dy * Math.min(1, dt * 5); phase += (Math.abs(dy) > 0.2 ? dt * 3 : 0);

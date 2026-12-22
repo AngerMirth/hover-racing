@@ -3,9 +3,10 @@ import { characterOutline, outlineHull, toon } from './toon.ts';
 import { canvas } from './kit.ts';
 import { MECHANIC_LOOK, type Look, type Mood } from './mechanic.ts';
 import type { Gesture } from './life.ts';
-import { buildFace, faceMats, faceZ, hairFrontZ, type BeardStyle, type Build, type HairStyle } from './people.ts';
+import { buildFace, faceMats, faceZ, hairFrontZ, setHeadSex, type BeardStyle, type Build, type HairStyle } from './people.ts';
 import { compose, DEFAULT_WEAR, MECH, SKIN, skirtR, skirtHemY, wearFor, type Pal, type Wear, type Skirt } from './wardrobe.ts';
 import { ik, STAND_HIP, HIP_Z, ANKLE_Z, ANKLE_Y } from './pose.ts';
+import { walkPose, idlePose, hipJoint, blend, TAU, type Pelvis } from './gait.ts';
 export { ik, STAND_HIP };
 import { capsuleProfile, chestGeo, paintTexture, tube, type PartSpec } from './dress.ts';
 import { buildBeard, buildHair, glowColour, hairGlow, hairTexture, shadeColour } from './hair.ts';
@@ -75,20 +76,20 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   // ---- head (pivots at the neck); faces +z
   torso.add(head); head.position.y = 0.55; head.scale.setScalar(1.2);
   const mats = { skin: M.skin, hair: M.hair, mouth: M.mouth, ...faceMats(L.iris) };
-  const { skull, eyes, brows, mouth, nose, bridge, front: faceAt } = buildFace(part, mats, head);
-  let hairG = buildHair(hairStyle, part, M.hair, M.hairD, head), beardG = buildBeard(opts.beard ?? 'none', part, M.hair, M.stub, head);
+  setHeadSex(bd.sex);
+  const { skull, eyes, brows, mouth, nose, bridge, ears, front: faceAt, refit } = buildFace(part, mats, head, reshape);
+  let hairNow: HairStyle = hairStyle, beardNow: BeardStyle = opts.beard ?? 'none', headSexNow = bd.sex;
+  let hairG = buildHair(hairNow, part, M.hair, M.hairD, head), beardG = buildBeard(beardNow, part, M.hair, M.stub, head);
   const lashes = eyes.flatMap((g, i) => { const s = i ? 1 : -1; return [0, 1].map((k) => { const l = part(new THREE.BoxGeometry(0.03, 0.007, 0.012), M.dark, g, false); l.position.set(s * (0.027 + k * 0.004), 0.042 + k * 0.006, 0.004); l.rotation.z = -s * (0.45 + k * 0.3); return l; }); });
   // ---- the face by body. Male: a square chin and jaw, a bigger nose, small level eyes under thick low brows, a thin straight mouth. Female: a narrower face, large eyes with a dark upper liner and lashes,
   // thin high arched brows, a small nose and full lips. Everything is shaped from the same skull, so hair and beards fit either face.
   const faceKit = { eye: 1, browY: 0, tilt: 0, mouthX: 1 };
-  const chin = part(sphere(1), M.skin, head, false); chin.scale.set(0.088, 0.056, 0.096); chin.position.set(0, 0.05, 0.034);
-  const jaws = [-1, 1].map((s) => { const j = part(sphere(1), M.skin, head, false); j.scale.set(0.046, 0.06, 0.076); j.position.set(s * 0.096, 0.086, -0.006); return j; });
   const liners = eyes.map((g, i) => { const l = part(new THREE.TorusGeometry(0.034, 0.0042, 6, 14, Math.PI), M.dark, g, false); l.scale.set(1, 1.18, 1); l.position.z = 0.0; l.rotation.z = (i ? -1 : 1) * 0.1; l.castShadow = false; return l; });
-  const mouthM = new THREE.TorusGeometry(0.039, 0.0072, 6, 14, Math.PI), mouthF = new THREE.TorusGeometry(0.034, 0.0125, 8, 16, Math.PI);
+  const mouthM = new THREE.TorusGeometry(0.039, 0.0072, 6, 14, Math.PI), mouthF = new THREE.TorusGeometry(0.034, 0.0148, 8, 16, Math.PI);
   // polish: catchlights in the eyes (the single biggest 'alive' cue in small stylised characters), a faint blush, light boot soles
   const white = toon({ color: '#ffffff', spec: 0, rim: 0 }), blushM = toon({ color: '#e07a6c', spec: 0, rim: 0 });
   const glints = eyes.flatMap((g, i) => { const s = i ? 1 : -1; const a = part(new THREE.SphereGeometry(1, 8, 6), white, g, false); a.scale.set(0.0075, 0.0095, 0.006); a.position.set(s * -0.002 + 0.008, 0.012, 0.0145); a.castShadow = false; return [a]; });
-  const blush = [-1, 1].map((s) => { const b = part(new THREE.SphereGeometry(1, 10, 8), blushM, head, false); b.scale.set(0.026, 0.014, 0.006); b.position.set(s * 0.088, 0.128, faceZ(s * 0.088, 0.128) - 0.002); b.rotation.y = s * 0.55; b.castShadow = false; return b; });
+  const blush = [-1, 1].map((s) => { const b = part(new THREE.SphereGeometry(1, 10, 8), blushM, head, false); b.scale.set(0.026, 0.014, 0.006); b.position.set(s * 0.088, 0.128, faceZ(s * 0.088, 0.128) - 0.002); b.rotation.y = s * 0.55; b.userData.s = s; b.castShadow = false; return b; });
   // goggles pushed up on the forehead and a headset round the neck: the mechanic and the staff wear them, a person at home does not
   const gearBits: THREE.Object3D[] = [set, ...cups];
   { const strap = part(new THREE.TorusGeometry(0.17, 0.012, 6, 24), M.dark, head, false); strap.rotation.x = Math.PI / 2 + 0.2; strap.position.set(0, 0.262, -0.02); strap.scale.set(1, 1.05, 1); gearBits.push(strap);
@@ -144,15 +145,25 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
     }
   };
 
-  let hy = 0, hp = 0, hr = 0, lean = 0, chestFemale = bd.sex === 'f'; const fitNow = { chest: 1, arm: 1, leg: 1, hips: 1 }; let shoeNow = { col: '#1d1b26', sole: '#d9d2c4', h: 'low', w: 1, hgt: 1, len: 1 } as { col: string; sole: string; h: string; w: number; hgt: number; len: number }; const tone = { skin: L.skin, hair: L.hair };
+  const pelNow: Pelvis = { x: 0, y: STAND_HIP, yaw: 0, roll: 0 }; let hy = 0, hp = 0, hr = 0, lean = 0, chestFemale = bd.sex === 'f'; const fitNow = { chest: 1, arm: 1, leg: 1, hips: 1 }; let shoeNow = { col: '#1d1b26', sole: '#d9d2c4', h: 'low', w: 1, hgt: 1, len: 1 } as { col: string; sole: string; h: string; w: number; hgt: number; len: number }; const tone = { skin: L.skin, hair: L.hair };
   const hips = [v3(-0.095 * bd.hips, 0, HIP_Z), v3(0.095 * bd.hips, 0, HIP_Z)];
+  const regrow = () => {
+    setHeadSex(bd.sex);
+    for (const g of [hairG, beardG]) { head.remove(g); g.traverse((m) => { const q = m as THREE.Mesh; if (q.geometry) q.geometry.dispose(); }); }
+    hairG = buildHair(hairNow, part, M.hair, M.hairD, head); beardG = buildBeard(beardNow, part, M.hair, M.stub, head);
+  };
   /** the frame: size, shoulder, hip and waist width, and for a female body the bust, lashes, softer brows, a slightly smaller head and fuller lips */
   const applyBuild = (skirts = true) => {
-    const f = bd.sex === 'f'; root.scale.setScalar(bd.size); if (f !== chestFemale) { chestFemale = f; reshape(chest, chestGeo(f)); } chest.scale.x = bd.shoulders * fitNow.chest; pelvis.scale.x = bd.hips * fitNow.hips; belt.scale.x = bd.waist * fitNow.hips; if (skirts && (skirtMesh || tailMesh)) buildSkirts(); SH.x = 0.2 * bd.shoulders;
+    const f = bd.sex === 'f';
+    if (bd.sex !== headSexNow) { // a different sex is a differently sculpted head: re-shape the skull, put the face back on it, and regrow the hair and beard to fit
+      headSexNow = bd.sex; setHeadSex(bd.sex); refit(); regrow(); for (const b of blush) { const s = b.userData.s as number; b.position.z = faceZ(s * 0.088, 0.128) - 0.002; }
+    }
+    root.scale.setScalar(bd.size); if (f !== chestFemale) { chestFemale = f; reshape(chest, chestGeo(f)); } chest.scale.x = bd.shoulders * fitNow.chest; pelvis.scale.x = bd.hips * fitNow.hips; belt.scale.x = bd.waist * fitNow.hips; if (skirts && (skirtMesh || tailMesh)) buildSkirts(); SH.x = 0.2 * bd.shoulders;
     pads.forEach((q, i) => { q.position.x = (i ? 1 : -1) * 0.2 * bd.shoulders; }); hips[0].x = -0.095 * bd.hips; hips[1].x = 0.095 * bd.hips;
-    lashes.forEach((l) => { l.visible = f; }); for (const l of liners) l.visible = f; for (const b of blush) b.scale.set(f ? 0.028 : 0.017, f ? 0.015 : 0.009, 0.006); for (const o of [chin, ...jaws]) o.visible = !f;
-    brows.forEach((b) => { b.scale.set(f ? 0.92 : 1.1, f ? 0.58 : 1.18, 1); }); Object.assign(faceKit, f ? { eye: 1.16, browY: 0.012, tilt: -0.16, mouthX: 0.95 } : { eye: 0.92, browY: -0.006, tilt: 0.06, mouthX: 0.9 });
-    nose.scale.set(f ? 0.62 : 0.82, f ? 0.95 : 1.02, f ? 0.9 : 1.1); bridge.scale.set(f ? 0.7 : 1.0, 1, f ? 0.8 : 1.0); for (const e of eyes) e.children[1].scale.set(f ? 0.022 : 0.019, f ? 0.029 : 0.024, 0.011);
+    lashes.forEach((l) => { l.visible = f; }); for (const l of liners) l.visible = f; for (const b of blush) b.scale.set(f ? 0.028 : 0.017, f ? 0.015 : 0.009, 0.006);
+    brows.forEach((b) => { b.scale.set(f ? 0.86 : 1.15, f ? 0.5 : 1.35, f ? 0.8 : 1.3); }); Object.assign(faceKit, f ? { eye: 1.2, browY: 0.016, tilt: -0.2, mouthX: 1 } : { eye: 0.88, browY: -0.008, tilt: 0.08, mouthX: 0.9 });
+    lashes.forEach((l) => l.scale.set(1.35, 1.25, 1)); ears.forEach((e) => e.scale.set(0.5 * (f ? 0.85 : 1.08), 1.15 * (f ? 0.85 : 1.08), 0.8));
+    nose.scale.set(f ? 0.6 : 0.95, f ? 0.88 : 1.2, f ? 0.85 : 1.25); bridge.scale.set(f ? 0.65 : 1.15, f ? 0.8 : 1.2, f ? 0.7 : 1.2); for (const e of eyes) e.children[1].scale.set(f ? 0.023 : 0.018, f ? 0.031 : 0.023, 0.011);
     const mg = f ? mouthF : mouthM; if (mouth.geometry !== mg) mouth.geometry = mg; head.scale.set(f ? 1.09 : 1.23, f ? 1.15 : 1.2, f ? 1.14 : 1.2); M.mouth.color.set(f ? '#b8465a' : '#6e2a2a');
   };
   // ---- clothes: compose the outfit (wardrobe.ts), paint each part's texture (dress.ts), shape the few extras (skirt, coat tail, hood, scarf), tint the small parts
@@ -233,13 +244,13 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
     /** change the person: hair style and colour, skin, eye colour (a character creator or a trip to the salon) */
     restyle(o: { hair?: HairStyle; hairColour?: string; beard?: BeardStyle; skin?: string; iris?: string }) {
       if (o.hairColour) tone.hair = o.hairColour; let skinChanged = false; if (o.skin && o.skin !== tone.skin) skinChanged = true; if (o.skin) tone.skin = o.skin; M.stub.color.set(stubble(tone.skin, tone.hair)); if (skinChanged) applyDress();
-      if (o.beard !== undefined) { head.remove(beardG); beardG.traverse((m) => { const q = m as THREE.Mesh; if (q.geometry) q.geometry.dispose(); }); beardG = buildBeard(o.beard, part, M.hair, M.stub, head); }
+      if (o.beard !== undefined) { beardNow = o.beard; setHeadSex(bd.sex); head.remove(beardG); beardG.traverse((m) => { const q = m as THREE.Mesh; if (q.geometry) q.geometry.dispose(); }); beardG = buildBeard(o.beard, part, M.hair, M.stub, head); }
       if (o.hairColour) { M.hair.color.set(o.hairColour); M.hairD.color.set(shadeColour(o.hairColour)); (M.hair as THREE.MeshToonMaterial).emissive.copy(glowColour(o.hairColour)); (M.hairD as THREE.MeshToonMaterial).emissive.copy(glowColour(shadeColour(o.hairColour))).multiplyScalar(0.5); } if (o.skin) M.skin.color.set(o.skin); if (o.iris) mats.iris.color.set(o.iris);
-      if (o.hair) { head.remove(hairG); hairG.traverse((m) => { const q = m as THREE.Mesh; if (q.geometry) q.geometry.dispose(); }); hairG = buildHair(o.hair, part, M.hair, M.hairD, head); }
+      if (o.hair) { hairNow = o.hair; setHeadSex(bd.sex); head.remove(hairG); hairG.traverse((m) => { const q = m as THREE.Mesh; if (q.geometry) q.geometry.dispose(); }); hairG = buildHair(o.hair, part, M.hair, M.hairD, head); }
     },
     head: () => head,
     /** the rig's own parts and numbers, for person.ts (the skinned body copies their poses each frame) */
-    rig: { root, torso, legs, arms, pads, legJ, SH, A, B, T, S, GM, get dressed() { return dressed; }, get skin() { return tone.skin; }, get fit() { return fitNow; }, get build() { return bd; }, get skirt() { return skirtMesh; }, get tail() { return tailMesh; }, get thighFrom() { return thighFrom; }, get shoe() { return shoeNow; } },
+    rig: { get pelvis() { return pelNow; }, root, torso, legs, arms, pads, legJ, SH, A, B, T, S, GM, get dressed() { return dressed; }, get skin() { return tone.skin; }, get fit() { return fitNow; }, get build() { return bd; }, get skirt() { return skirtMesh; }, get tail() { return tailMesh; }, get thighFrom() { return thighFrom; }, get shoe() { return shoeNow; } },
     /** 'low' for a character far from the camera or one of a crowd; 'high' for the player and close shots */
     setDetail, get detail() { return detail; },
     /** meshes that can be clicked */
@@ -248,25 +259,36 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
     hit: [chest, skull, ...legs.map((l) => l.th)] as THREE.Object3D[],
     animate(f: Frame) {
       const k = clamp(f.speed / 1.2, 0, 1), g = f.gesture ? Math.sin(Math.PI * clamp(f.gesture.p, 0, 1)) : 0, gn = f.gesture?.name;
-      // ---- legs: feet follow a stride cycle (planted when standing), body bobs a little
-      const bob = Math.abs(Math.cos(f.phase)) * 0.028 * k, hipY = f.hip ?? (STAND_HIP - 0.04 * k + bob - (gn === 'sigh' ? 0.02 * g : 0));
+      // ---- the walk (gait.ts): used whenever the person is on their feet (not seated or posed): feet roll heel to toe and stay planted, the pelvis bobs, sways, turns and tilts, the chest turns the other way
+      const walkable = !f.feet && f.hip === undefined, bw = walkable ? blend(f.speed) : 0, W = walkable ? walkPose(f.phase / TAU, f.speed) : null, I = walkable ? idlePose(f.t, f.seed) : null;
+      const mix = (a: number, b: number) => a + (b - a) * bw, sighDip = gn === 'sigh' ? 0.02 * g : 0;
+      const legacyHip = f.hip ?? (STAND_HIP - sighDip);
+      let chestYaw = 0, chestRoll = Math.sin(f.t * 0.5 + f.seed) * 0.012;
+      if (W && I) { pelNow.x = mix(I.pelvis.x, W.pelvis.x); pelNow.y = mix(I.pelvis.y, W.pelvis.y) - sighDip; pelNow.yaw = mix(I.pelvis.yaw, W.pelvis.yaw); pelNow.roll = mix(I.pelvis.roll, W.pelvis.roll); chestYaw = mix(I.spineYaw, W.spineYaw); chestRoll = mix(I.spineRoll, W.spineRoll); }
+      else { pelNow.x = 0; pelNow.y = legacyHip; pelNow.yaw = 0; pelNow.roll = 0; }
+      const hipY = pelNow.y;
       root.updateMatrixWorld(true);
       setThigh(!f.feet);
       legs.forEach((l, i) => {
-        const ph = f.phase + (l.s > 0 ? 0 : Math.PI), fz = Math.sin(ph) * 0.3 * k, lift = Math.max(0, Math.cos(ph)) * 0.14 * k;
-        const hip = hips[i].clone().setY(hipY), foot = f.feet ? f.feet[i].clone() : v3(l.s * (0.105 - 0.01 * k), ANKLE_Y + lift, fz + ANKLE_Z + 0.06 * k);
-        const r = ik(hip, foot, T, S, f.feet ? v3(0, 1, 0.3) : v3(0, 0.2, 1)); legJ[i] = { hip, mid: r.mid, end: r.end }; placeO(l.th, hip, r.mid, l.s, 0.2); placeO(l.sh, r.mid, r.end, l.s, 0.2); l.foot.position.set(r.end.x, foot.y + (shoeNow.hgt - 1) * 0.0375, r.end.z + 0.06); l.foot.rotation.x = f.feet ? -0.1 : -Math.max(0, Math.cos(ph)) * 0.35 * k; l.foot.rotation.y = f.feet ? 0 : l.s * 0.12 * (1 - k);
+        const hj = W ? hipJoint(pelNow, l.s, 0.095 * bd.hips) : null, hip = hj ? v3(hj.x, hj.y, hj.z) : hips[i].clone().setY(hipY);
+        let tx: number, ty: number, tz: number, pitch = 0, yaw = l.s * 0.12;
+        if (f.feet) { const q = f.feet[i]; tx = q.x; ty = q.y; tz = q.z; pitch = 0.1; yaw = 0; }
+        else if (W) { const q = W.feet[i]; tx = mix(l.s * 0.105, q.x); ty = mix(ANKLE_Y, q.y); tz = mix(ANKLE_Z, q.z); pitch = mix(0, q.pitch); yaw = mix(l.s * 0.12, q.yaw); }
+        else { tx = l.s * 0.105; ty = ANKLE_Y; tz = ANKLE_Z; }
+        const r = ik(hip, v3(tx, ty, tz), T, S, f.feet ? v3(0, 1, 0.3) : v3(0, 0.2, 1)); legJ[i] = { hip, mid: r.mid, end: r.end }; placeO(l.th, hip, r.mid, l.s, 0.2); placeO(l.sh, r.mid, r.end, l.s, 0.2);
+        // the foot object's origin is 0.06 ahead of the ankle: turn it, then put the ankle back where the leg ends
+        l.foot.rotation.set(-pitch, yaw, 0); l.foot.position.set(0, 0, 0.06).applyEuler(l.foot.rotation).add(v3(r.end.x, ty + (shoeNow.hgt - 1) * 0.0375, r.end.z));
       });
-      // ---- torso: lean (task and gesture), a little sway and breathing
-      const wantLean = f.lean + (gn === 'lean' ? 0.22 * g : 0) + (gn === 'sigh' ? 0.1 * g : 0);
-      lean = lerp(lean, wantLean, Math.min(1, f.dt * 6)); torso.position.y = hipY + 0.02; torso.rotation.set(lean, 0, Math.sin(f.phase) * 0.04 * k + Math.sin(f.t * 0.5 + f.seed) * 0.012);
+      // ---- torso: lean (task and gesture), the walk's turn and tilt, a little breathing
+      const wantLean = f.lean + (W ? W.lean * bw : 0) + (gn === 'lean' ? 0.22 * g : 0) + (gn === 'sigh' ? 0.1 * g : 0);
+      lean = lerp(lean, wantLean, Math.min(1, f.dt * 6)); torso.position.set(pelNow.x, hipY + 0.02, 0); torso.rotation.set(lean, chestYaw, chestRoll);
       const br = 1 + Math.sin(f.t * 1.6 + f.seed) * 0.012; chest.scale.set(bd.shoulders * fitNow.chest * br, 1, 0.72 * fitNow.chest * br);
       // ---- head: toward the look point (the body turns first; the head finishes the job), plus gestures
       let ty = 0, tp = 0;
       if (f.look) { const lp = head.parent!.worldToLocal(f.look.clone()).sub(head.position); ty = clamp(Math.atan2(lp.x, lp.z), -1.1, 1.1); tp = clamp(-Math.atan2(lp.y - 0.1, Math.hypot(lp.x, lp.z)), -0.5, 0.5); }
       const nodE = gn === 'nod' ? Math.sin(f.gesture!.p * Math.PI * 3) * g : 0;
       const kk = Math.min(1, f.dt * 7); hy = lerp(hy, ty + (gn === 'shake' ? Math.sin(f.gesture!.p * Math.PI * 4) * 0.4 * (1 - f.gesture!.p) : 0), kk); hp = lerp(hp, tp + nodE * 0.28 + (gn === 'lookUp' ? -0.4 * g : 0) + (gn === 'sigh' ? 0.2 * g : 0), kk); hr = lerp(hr, (gn === 'tilt' ? 0.3 * g : 0) + Math.sin(f.t * 0.5 + f.seed) * 0.02, kk);
-      head.rotation.set(hp - lean * 0.5, hy, hr);
+      head.rotation.set(hp - lean * 0.5 + (W ? W.head.pitch * bw : 0), hy + (W ? W.head.yaw * bw : 0) - (W ? 0 : 0), hr + (W ? W.head.roll * bw : 0));
       // ---- face
       const calm = detail === 'high' && opts.gear === false && f.mood === 'focused'; // the player at home: relaxed brows and a small smile, not the mechanic's work frown
       const cl = 1 - f.blink * 0.9; for (const e of eyes) e.scale.set(faceKit.eye, cl * faceKit.eye, faceKit.eye);
@@ -276,7 +298,9 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
       torso.updateMatrixWorld(true);
       const sh = gn === 'shrug' ? 0.05 * g : 0;
       arms.forEach((a, i) => {
-        const goal = goalPoint(i ? f.armL : f.armR, a.s, f), sp = SH.clone(); sp.x *= a.s; sp.y += sh;
+        const ag = i ? f.armL : f.armR, goal = goalPoint(ag, a.s, f), sp = SH.clone(); sp.x *= a.s; sp.y += sh;
+        // hands that are just hanging swing with the walk: the upper arm swings from the shoulder against the same-side leg, the elbow bends more as the hand goes forward
+        if (W && ag.kind === 'rest' && bw > 0) { const w = W.arms[i], ey = SH.y - A * Math.cos(w.flex), ez = A * Math.sin(w.flex), p = v3(sp.x + a.s * (0.022 - 0.03 * Math.max(0, Math.sin(w.flex))), ey - B * Math.cos(w.flex + w.elbow), ez + B * Math.sin(w.flex + w.elbow)); goal.p.lerp(p, bw); goal.pole = goal.pole.clone().lerp(v3(a.s * 0.5, -0.3, -1), bw); }
         const r = ik(sp, goal.p.clone().add(v3(0, sh * 0.5, 0)), A, B, goal.pole); placeO(a.up, sp, r.mid, a.s); placeO(a.fo, r.mid, r.end, a.s); a.hand.position.copy(r.end);
         if (i === 0) { can.visible = f.prop === 'can'; if (can.visible) can.position.copy(r.end).add(v3(0, 0.03, 0.02)); }
         if (i === 1 && f.armL.kind === 'tablet') { tablet.position.copy(r.end).add(v3(0.03, 0.06, 0.05)); tablet.rotation.set(-0.5, -0.2, 0); }

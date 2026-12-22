@@ -126,7 +126,7 @@ export function createPerson(opts: PersonOpts = {}) {
   const follow = (b: THREE.Bone, src: THREE.Object3D, inv: THREE.Quaternion) => { b.position.copy(src.position); b.quaternion.copy(src.quaternion).multiply(inv); };
   /** copy the rig's solved joints onto the bones */
   const sync = (t: number, seed: number) => {
-    bones[L.BONE.hips].position.y = torso.position.y - 0.02;
+    { const pv = rig.pelvis; bones[L.BONE.hips].position.set(pv.x, torso.position.y - 0.02, 0); bones[L.BONE.hips].rotation.set(0, pv.yaw, pv.roll); } // the pelvis bobs, sways, turns and tilts (gait.ts); the chest bones follow the torso, so the waist twists between them
     const br = 1 + Math.sin(t * 1.6 + seed) * 0.012; bones[L.BONE.chest].scale.set(br, 1, br);
     bones[L.BONE.neck].rotation.set(headRot.x * 0.4, headRot.y * 0.4, headRot.z * 0.4);
     for (const a of rig.arms) { const left = a.s > 0, inv = left ? QL : QR, [up, fo, ha] = left ? [L.BONE.upL, L.BONE.foL, L.BONE.haL] : [L.BONE.upR, L.BONE.foR, L.BONE.haR]; follow(bones[up], a.up, inv); follow(bones[fo], a.fo, inv); bones[ha].position.copy(a.hand.position); bones[ha].quaternion.copy(a.fo.quaternion).multiply(inv); }

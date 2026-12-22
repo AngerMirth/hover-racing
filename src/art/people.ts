@@ -51,14 +51,30 @@ export type PartFn = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-// ---- the skull: a rounded box (a superellipsoid) with a tapered jaw and a slightly flattened face
+// ---- the skull: a smooth sculpted shape, different for a masculine and a feminine head (set with setHeadSex before building a face, hair or beard: they all follow this surface)
 export const HEAD = { hx: 0.15, hy: 0.17, hz: 0.158, cy: 0.17 };
-/** a unit direction -> the point on the head surface (k scales it: hair is a little bigger than the skull) */
-export function headPoint(u: THREE.Vector3, k = 1, n = 3.2, out = v3()) {
+let curSex: 'm' | 'f' = 'm';
+/** which head shape `headPoint` (and so the skull, hair caps, beards and face-surface lookups) uses from now on */
+export const setHeadSex = (s: 'm' | 'f') => { curSex = s; };
+export const headSex = () => curSex;
+const bump = (x: number, c: number, w: number) => Math.exp(-(((x - c) / w) ** 2));
+/**
+ * a unit direction -> the point on the head surface (k scales it: hair is a little bigger than the skull). y runs from -1 at the chin to +1 at the crown; the face looks down +z.
+ * Masculine: a boxy skull and a square lower face (a wide jaw that stays wide to a flat, forward chin), a heavy brow ridge over deep-set eyes, a flat sloping forehead, a thick neck below (bodyloft).
+ * Feminine: a rounder skull, a tall smooth forehead with no brow ridge, full cheeks, a narrow jaw that tapers to a small pointed chin.
+ */
+export function headPoint(u: THREE.Vector3, k = 1, _n = 3.2, out = v3()) {
+  const F = curSex === 'f', low = sm(0.15, -0.15, u.y), n = F ? 2.7 - 0.35 * low : 3.0 + 1.35 * low;
   const s = (Math.abs(u.x) ** n + Math.abs(u.y) ** n + Math.abs(u.z) ** n) ** (1 / n) || 1, p = out.copy(u).divideScalar(s);
-  const lo = sm(0.2, -1, p.y);                       // 0 above the cheekbones, 1 at the chin
-  p.x *= (1 - 0.2 * lo) * (1 - 0.05 * sm(0.4, 1, p.y));
-  p.z *= p.z > 0 ? (0.94 - 0.05 * lo) : (1 - 0.14 * lo);
+  const lo = sm(0.2, -1, p.y), fr = sm(-0.05, 0.3, p.z);   // lo: 0 above the cheekbones, 1 at the chin; fr: the front of the face
+  if (F) {
+    p.x *= (1 - 0.22 * lo - 0.3 * sm(-0.35, -1, p.y)) * (1 + 0.045 * bump(p.y, -0.05, 0.3)) * (1 - 0.05 * sm(0.4, 1, p.y));
+    p.z *= p.z > 0 ? 0.95 - 0.04 * lo + 0.045 * sm(-0.55, -1, p.y) * fr : 1 - 0.14 * lo;
+    p.y *= 1 + 0.0 * lo;
+  } else {
+    p.x *= (1 - 0.11 * lo - 0.12 * sm(-0.65, -1, p.y)) * (1 - 0.04 * sm(0.45, 1, p.y));
+    p.z *= p.z > 0 ? (0.95 - 0.02 * lo) * (1 + 0.075 * bump(p.y, 0.44, 0.17) * (1 - 0.35 * Math.abs(p.x)) + 0.05 * sm(-0.55, -1, p.y) * fr - 0.05 * sm(0.55, 1, p.y)) : 1 - 0.1 * lo;
+  }
   return out.set(p.x * HEAD.hx * k, HEAD.cy + p.y * HEAD.hy * k, p.z * HEAD.hz * k);
 }
 function shaped(fn: (u: THREE.Vector3) => THREE.Vector3, w = 40, h = 28) {
@@ -85,24 +101,32 @@ const capsule = (r: number, len: number) => { const g = new THREE.CapsuleGeometr
 export interface Mats { skin: THREE.Material; hair: THREE.Material; mouth: THREE.Material; white: THREE.Material; iris: THREE.MeshToonMaterial; dark: THREE.Material }
 export const faceMats = (irisColour: string) => ({ white: toon({ color: '#f7f2ea', spec: 0.1 }), iris: toon({ color: irisColour, spec: 0.3 }), dark: toon({ color: '#14121a', spec: 0.1 }) });
 
-/** the face: skull, ears, nose, eyes (white, iris, pupil), brows and mouth, all placed on the surface wherever it is */
-export function buildFace(part: PartFn, M: Mats, head: THREE.Group) {
-  const geo = skullGeo(1), skull = part(geo, M.skin, head); const probe = new THREE.Mesh(geo), rc = new THREE.Raycaster();
+/** the face: skull, ears, nose, eyes (white, iris, pupil), brows and mouth, all placed on the surface wherever it is. `refit` re-sculpts the skull for the current head shape (setHeadSex) and puts every feature back on it */
+export function buildFace(part: PartFn, M: Mats, head: THREE.Group, reshape?: (m: THREE.Mesh, g: THREE.BufferGeometry) => void) {
+  let geo = skullGeo(1); const skull = part(geo, M.skin, head); const probe = new THREE.Mesh(geo), rc = new THREE.Raycaster();
   /** where a ray along -z through (x, y) meets the face: its z and the surface normal */
   const front = (x: number, y: number) => { rc.set(v3(x, y, 0.6), v3(0, 0, -1)); const h = rc.intersectObject(probe)[0]; return h ? { z: h.point.z, n: (h.face?.normal ?? v3(0, 0, 1)).clone() } : { z: 0.14, n: v3(0, 0, 1) }; };
-  for (const s of [-1, 1]) { const ear = part(new THREE.SphereGeometry(0.036, 14, 10), M.skin, head, false); ear.scale.set(0.5, 1.15, 0.8); ear.position.set(s * 0.149, 0.168, -0.004); ear.rotation.y = s * 0.25; }
-  const nz = front(0, 0.15); const nose = part(new THREE.SphereGeometry(0.03, 14, 10), M.skin, head, false); nose.scale.set(0.78, 1.15, 1.1); nose.position.set(0, 0.148, nz.z + 0.008);
-  const bridge = part(capsule(0.014, 0.07), M.skin, head, false); bridge.position.set(0, 0.155, nz.z - 0.002); bridge.rotation.x = 0.0;
+  const ears = [-1, 1].map((s) => { const ear = part(new THREE.SphereGeometry(0.036, 14, 10), M.skin, head, false); ear.scale.set(0.5, 1.15, 0.8); ear.position.set(s * 0.149, 0.168, -0.004); ear.rotation.y = s * 0.25; return ear; });
+  const nose = part(new THREE.SphereGeometry(0.03, 14, 10), M.skin, head, false);
+  const bridge = part(capsule(0.014, 0.07), M.skin, head, false);
   const eyes = [-1, 1].map((s) => {
-    const f = front(s * 0.062, 0.2), g = new THREE.Group(); g.position.set(s * 0.062, 0.2, f.z + 0.002); g.quaternion.setFromUnitVectors(v3(0, 0, 1), f.n); head.add(g);
+    const g = new THREE.Group(); head.add(g);
     const w = part(new THREE.SphereGeometry(1, 14, 10), M.white, g, false); w.scale.set(0.033, 0.039, 0.011); w.castShadow = false;
     const i = part(new THREE.SphereGeometry(1, 14, 10), M.iris, g, false); i.scale.set(0.02, 0.026, 0.011); i.position.set(s * -0.002, -0.001, 0.006); i.castShadow = false;
     const p = part(new THREE.SphereGeometry(1, 12, 8), M.dark, g, false); p.scale.set(0.01, 0.014, 0.01); p.position.set(s * -0.002, -0.001, 0.011); p.castShadow = false;
     return g;
   });
-  const brows = [-1, 1].map((s) => { const b = part(rbox(0.066, 0.017, 0.02, 0.007), M.hair, head, false); b.position.set(s * 0.062, 0.245, front(s * 0.062, 0.245).z + 0.004); return b; });
-  const mouth = part(new THREE.TorusGeometry(0.036, 0.009, 6, 14, Math.PI), M.mouth, head, false); mouth.position.set(0, 0.095, front(0, 0.095).z + 0.003);
-  return { skull, eyes, brows, mouth, nose, bridge, front };
+  const brows = [-1, 1].map((s) => part(rbox(0.066, 0.017, 0.02, 0.007), M.hair, head, false));
+  const mouth = part(new THREE.TorusGeometry(0.036, 0.009, 6, 14, Math.PI), M.mouth, head, false);
+  const place = () => {
+    const F = curSex === 'f', nz = front(0, F ? 0.152 : 0.148);
+    nose.position.set(0, F ? 0.152 : 0.146, nz.z + 0.008); bridge.position.set(0, F ? 0.158 : 0.156, nz.z - 0.002);
+    [-1, 1].forEach((s, i) => { const x = s * (F ? 0.06 : 0.063), y = F ? 0.202 : 0.196, f = front(x, y), g = eyes[i]; g.position.set(x, y, f.z + 0.002); g.quaternion.setFromUnitVectors(v3(0, 0, 1), f.n); brows[i].position.set(s * 0.062, 0.245, front(s * 0.062, 0.245).z + 0.004); });
+    mouth.position.set(0, F ? 0.097 : 0.093, front(0, F ? 0.097 : 0.093).z + 0.003);
+  };
+  place();
+  const refit = () => { geo = skullGeo(1); if (reshape) reshape(skull, geo); else { skull.geometry.dispose(); skull.geometry = geo; } probe.geometry = geo; place(); };
+  return { skull, eyes, brows, mouth, nose, bridge, ears, front, refit };
 }
 
 /** the goggles' lenses sit on the forehead; this returns the hair-surface z at a height, whatever the style */
@@ -111,7 +135,7 @@ export function hairFrontZ(x: number, y: number) {
 }
 
 /** the z of the face surface at (x, y), for placing facial hair and other face details; cached */
-let probe: THREE.Mesh | null = null; const caster = new THREE.Raycaster();
+const probes: Partial<Record<'m' | 'f', THREE.Mesh>> = {}; const caster = new THREE.Raycaster();
 export function faceZ(x: number, y: number, k = 1) {
-  probe ??= new THREE.Mesh(skullGeo(1)); caster.set(v3(x, y, 0.6), v3(0, 0, -1)); const h = caster.intersectObject(probe)[0]; return (h ? h.point.z : 0.12) * k;
+  const probe = (probes[curSex] ??= new THREE.Mesh(skullGeo(1))); caster.set(v3(x, y, 0.6), v3(0, 0, -1)); const h = caster.intersectObject(probe)[0]; return (h ? h.point.z : 0.12) * k;
 }
