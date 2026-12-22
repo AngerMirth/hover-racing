@@ -23,7 +23,7 @@ import type { Look } from './mechanic.ts';
  * STAND-IN: the avatar is the workshop's procedural figure in plain clothes. It is replaced by the real character and animations later; the controls, collision and camera stay.
  */
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const AZ = Math.atan2(-0.68, 0.95), ELEV = 0.52, FOV = 22, R = 0.28, WALK = 1.6, ACCEL = 14;
+const AZ = Math.atan2(-0.68, 0.95), ELEV = 0.52, FOV = 22, R = 0.28, WALK = 1.5, ACCEL = 14;
 const PLAYER_LOOK: Look = { skin: '#c68a63', shade: '#a56b49', suit: '#3f6f9a', suitD: '#2b3d58', hi: '#c9ced8', hair: '#2a1f1a', hairD: '#4a3a46', hairHi: '#c9ced8', iris: '#3a2a20' };
 const mul = (hex: string, k: number) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString();
 export interface Target { kind: 'floor' | 'wall'; index: number }

@@ -53,7 +53,7 @@ export function contactZ(u: number, l: number): number { const a = ankle(u, l), 
 export const amp = (v: number) => clamp(v / 1.2, 0, 1);
 /** how much of the walk replaces the standing pose (so starting and stopping blend, with no snap) */
 export const blend = (v: number) => ss((v - 0.04) / 0.3);
-export const hipHeight = (u: number, v: number) => { const k = amp(v); return STAND_HIP - 0.025 * k - 0.04 * k * (0.5 + 0.5 * Math.cos(2 * TAU * u)); };
+export const hipHeight = (u: number, v: number) => { const k = amp(v); return STAND_HIP - 0.008 * k - 0.032 * k * (0.5 + 0.5 * Math.cos(2 * TAU * u)); };
 /** the pelvis at cycle fraction u: it rises and falls twice per cycle, sways over the standing leg, turns with the forward leg and drops on the swinging side */
 export function pelvisAt(u: number, v: number): Pelvis { const k = amp(v), ph = TAU * u; return { x: 0.018 * k * Math.sin(ph), y: hipHeight(u, v), yaw: -0.06 * k * Math.cos(ph), roll: 0.05 * k * Math.sin(ph) }; }
 /** the hip joint of one side (s = +1 left, -1 right) given the pelvis, in the body frame */
@@ -68,7 +68,7 @@ const limit = new Map<number, number>();
 export function stepLength(v: number): number {
   const kq = Math.round(v * 40) / 40; const hit = limit.get(kq); if (hit !== undefined) return hit;
   let l = clamp(0.12 + 0.34 * kq, 0.08, STEP_MAX);
-  const ok = (l: number) => { for (let i = 0; i < 80; i++) { const u = i / 80, p = pelvisAt(u, kq); for (const [uu, s] of [[u, 1], [u + 0.5, -1]]) { const a = ankle(uu, l), h = hipJoint(p, s, 0.095); if (Math.hypot(h.x - s * feetWidth(amp(kq)), h.y - a.y, h.z - (a.z + HIP_Z)) > LEG_REACH - 0.006) return false; } } return true; };
+  const ok = (l: number) => { for (let i = 0; i < 80; i++) { const u = i / 80, p = pelvisAt(u, kq); for (const [uu, s] of [[u, 1], [u + 0.5, -1]]) { const a = ankle(uu, l), h = hipJoint(p, s, 0.095); if (Math.hypot(h.x - s * feetWidth(amp(kq)), h.y - a.y, h.z - (a.z + HIP_Z)) > LEG_REACH - 0.0012) return false; } } return true; };
   while (l > 0.08 && !ok(l)) l *= 0.985;
   limit.set(kq, l); return l;
 }
@@ -89,7 +89,7 @@ export function walkPose(u: number, v: number, seed = 0): WalkPose {
   void seed; void W;
   return {
     feet: [foot(right, -1), foot(left, 1)], pelvis, spineYaw, spineRoll,
-    head: { yaw: -spineYaw * 0.8, roll: -(roll + spineRoll) * 0.7, pitch: 0.018 * k * Math.cos(2 * ph + 0.7) }, arms: [arm(u + 0.5), arm(u)], lean: 0.05 * k, step: l,
+    head: { yaw: -spineYaw * 0.8, roll: -(roll + spineRoll) * 0.7, pitch: 0.018 * k * Math.cos(2 * ph + 0.7) }, arms: [arm(u + 0.5), arm(u)], lean: 0.035 * k, step: l,
   };
 }
 /** standing: the weight drifts slowly from foot to foot, the hips rock a little */
