@@ -16,25 +16,34 @@ import { ANKLE_Y, HIP_Z, STAND_HIP } from './pose.ts';
 export const TAU = Math.PI * 2; const D = Math.PI / 180, clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 const ss = (t: number) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-/** piecewise smooth interpolation through [u, value] keys */
-const key = (k: [number, number][], u: number) => { if (u <= k[0][0]) return k[0][1]; for (let i = 1; i < k.length; i++) if (u <= k[i][0]) return lerp(k[i - 1][1], k[i][1], ss((u - k[i - 1][0]) / (k[i][0] - k[i - 1][0]))); return k[k.length - 1][1]; };
+/** a cubic Hermite from (0,p0) to (1,p1) with slopes m0, m1 (per unit t) */
+const herm = (p0: number, p1: number, m0: number, m1: number, t: number) => { const t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * p0 + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * p1 + (t3 - t2) * m1; };
+/** smooth interpolation through [u, value] keys (Catmull-Rom): the speed never drops to zero at a key, so the foot flows instead of stepping */
+const key = (k: [number, number][], u: number) => {
+  if (u <= k[0][0]) return k[0][1]; if (u >= k[k.length - 1][0]) return k[k.length - 1][1];
+  let i = 1; while (u > k[i][0]) i++;
+  const [u0, v0] = k[i - 1], [u1, v1] = k[i], h = u1 - u0, slope = (j: number) => (j <= 0 ? (k[1][1] - k[0][1]) / (k[1][0] - k[0][0]) : j >= k.length - 1 ? (k[j][1] - k[j - 1][1]) / (k[j][0] - k[j - 1][0]) : (k[j + 1][1] - k[j - 1][1]) / (k[j + 1][0] - k[j - 1][0]));
+  return herm(v0, v1, slope(i - 1) * h, slope(i) * h, (u - u0) / h);
+};
 
-export const LEG_REACH = 0.87, STANCE = 0.62, WALK_TOP = 1.4;
+export const LEG_REACH = 0.87, STANCE = 0.6, STEP_MAX = 0.53;
 export interface Foot { x: number; y: number; z: number; /** toe-up positive, radians */ pitch: number; /** toe-out positive, radians */ yaw: number }
 export interface ArmSwing { flex: number; elbow: number }
 export interface Pelvis { x: number; y: number; yaw: number; roll: number }
 export interface WalkPose { feet: [Foot, Foot]; pelvis: Pelvis; spineYaw: number; spineRoll: number; head: { yaw: number; roll: number; pitch: number }; arms: [ArmSwing, ArmSwing]; lean: number; step: number }
 
 // stance: where along the sole the body weight is (zc, from the ankle) and the foot's pitch, by fraction of the cycle since the heel landed
-const PHI: [number, number][] = [[0, 12 * D], [0.08, 0], [0.4, 0], [0.5, -26 * D], [STANCE, -56 * D]];
-const ZC: [number, number][] = [[0, -0.065], [0.08, -0.02], [0.4, 0], [0.5, 0.1], [STANCE, 0.17]];
+const PHI: [number, number][] = [[0, 12 * D], [0.08, 0], [0.4, 0], [0.5, -20 * D], [STANCE, -40 * D]];
+const ZC: [number, number][] = [[0, -0.065], [0.08, -0.02], [0.4, 0], [0.5, 0.09], [STANCE, 0.15]];
 /** the body-frame ankle of one foot, `u` = fraction of the cycle since its heel landed, `l` = step length */
 export function ankle(u: number, l: number): { z: number; y: number; pitch: number } {
   u = ((u % 1) + 1) % 1; const S = 2 * l, c0 = -0.03, xc0 = 0.25 * S + c0, h = ANKLE_Y;
   const at = (uu: number) => { const phi = key(PHI, uu), zc = key(ZC, uu), xc = xc0 - S * uu; return { z: xc - (zc * Math.cos(phi) + h * Math.sin(phi)), y: h * Math.cos(phi) - zc * Math.sin(phi), pitch: phi }; };
   if (u <= STANCE) return at(u);
-  const a = at(STANCE), b = at(0), w = (u - STANCE) / (1 - STANCE);
-  return { z: lerp(a.z, b.z, ss(w)), y: lerp(a.y, b.y, ss(w)) + 0.075 * Math.pow(Math.sin(Math.PI * w), 0.85), pitch: lerp(a.pitch, 12 * D, ss(Math.pow(w, 0.6))) };
+  const a = at(STANCE), b = at(0), w = (u - STANCE) / (1 - STANCE), sw = 1 - STANCE, e = 0.002;
+  const d = (f: (x: { z: number; y: number; pitch: number }) => number, x0: number, dir: number) => dir * (f(at(x0 + dir * e)) - f(at(x0))) / e * sw * dir; // slope per unit swing, from the stance curve on that side
+  const z0 = d((q) => q.z, STANCE, -1), z1 = d((q) => q.z, 0, 1), y0 = d((q) => q.y, STANCE, -1), y1 = d((q) => q.y, 0, 1), p0 = d((q) => q.pitch, STANCE, -1), p1 = d((q) => q.pitch, 0, 1);
+  return { z: herm(a.z, b.z, z0, z1, w), y: herm(a.y, b.y, y0, y1, w) + 0.05 * Math.pow(Math.sin(Math.PI * w), 1.5), pitch: herm(a.pitch, b.pitch, p0, p1, w) };
 }
 /** the point of the sole on the ground in the body frame while the foot is planted (constant in the world = it moves back at S per cycle) */
 export function contactZ(u: number, l: number): number { const a = ankle(u, l), phi = key(PHI, u), zc = key(ZC, u); return a.z + (zc * Math.cos(phi) + ANKLE_Y * Math.sin(phi)); }
@@ -44,9 +53,9 @@ export function contactZ(u: number, l: number): number { const a = ankle(u, l), 
 export const amp = (v: number) => clamp(v / 1.2, 0, 1);
 /** how much of the walk replaces the standing pose (so starting and stopping blend, with no snap) */
 export const blend = (v: number) => ss((v - 0.04) / 0.3);
-export const hipHeight = (u: number, v: number) => { const k = amp(v); return STAND_HIP - 0.025 * k - 0.045 * k * (0.5 + 0.5 * Math.cos(2 * TAU * u)); };
+export const hipHeight = (u: number, v: number) => { const k = amp(v); return STAND_HIP - 0.025 * k - 0.04 * k * (0.5 + 0.5 * Math.cos(2 * TAU * u)); };
 /** the pelvis at cycle fraction u: it rises and falls twice per cycle, sways over the standing leg, turns with the forward leg and drops on the swinging side */
-export function pelvisAt(u: number, v: number): Pelvis { const k = amp(v), ph = TAU * u; return { x: 0.022 * k * Math.sin(ph), y: hipHeight(u, v), yaw: -0.075 * k * Math.cos(ph), roll: 0.06 * k * Math.sin(ph) }; }
+export function pelvisAt(u: number, v: number): Pelvis { const k = amp(v), ph = TAU * u; return { x: 0.018 * k * Math.sin(ph), y: hipHeight(u, v), yaw: -0.06 * k * Math.cos(ph), roll: 0.05 * k * Math.sin(ph) }; }
 /** the hip joint of one side (s = +1 left, -1 right) given the pelvis, in the body frame */
 export function hipJoint(p: Pelvis, s: number, half: number): { x: number; y: number; z: number } {
   const x = s * half, cy = Math.cos(p.yaw), sy = Math.sin(p.yaw), cr = Math.cos(p.roll), sr = Math.sin(p.roll);
@@ -58,7 +67,7 @@ const limit = new Map<number, number>();
 /** the step length (m) for a walking speed: grows with speed, then shrunk until every foot position is within the leg's reach (with the pelvis turn and tilt counted) */
 export function stepLength(v: number): number {
   const kq = Math.round(v * 40) / 40; const hit = limit.get(kq); if (hit !== undefined) return hit;
-  let l = clamp(0.12 + 0.34 * kq, 0.08, 0.7);
+  let l = clamp(0.12 + 0.34 * kq, 0.08, STEP_MAX);
   const ok = (l: number) => { for (let i = 0; i < 80; i++) { const u = i / 80, p = pelvisAt(u, kq); for (const [uu, s] of [[u, 1], [u + 0.5, -1]]) { const a = ankle(uu, l), h = hipJoint(p, s, 0.095); if (Math.hypot(h.x - s * feetWidth(amp(kq)), h.y - a.y, h.z - (a.z + HIP_Z)) > LEG_REACH - 0.006) return false; } } return true; };
   while (l > 0.08 && !ok(l)) l *= 0.985;
   limit.set(kq, l); return l;
@@ -76,7 +85,7 @@ export function walkPose(u: number, v: number, seed = 0): WalkPose {
   const foot = (a: { z: number; y: number; pitch: number }, s: number): Foot => ({ x: s * width, y: a.y, z: a.z + HIP_Z, pitch: a.pitch, yaw: s * toeOut });
   const pelvis = pelvisAt(u, v), roll = pelvis.roll;
   const spineYaw = 0.06 * k * Math.cos(ph), spineRoll = -0.5 * roll;
-  const arm = (uu: number): ArmSwing => { const f = -0.34 * k * Math.cos(TAU * uu); return { flex: f, elbow: k * (0.2 + 0.4 * Math.max(0, f / 0.34)) }; };
+  const arm = (uu: number): ArmSwing => { const f = -0.28 * k * Math.cos(TAU * uu); return { flex: f, elbow: k * (0.2 + 0.35 * Math.max(0, f / 0.28)) }; };
   void seed; void W;
   return {
     feet: [foot(right, -1), foot(left, 1)], pelvis, spineYaw, spineRoll,
