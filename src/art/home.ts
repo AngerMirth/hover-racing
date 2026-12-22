@@ -146,7 +146,7 @@ export function createHome(scene: THREE.Scene) {
 
   // ---- the avatar
   const fig = createPerson({ look: PLAYER_LOOK, hair: 'side', gear: false }); root.add(fig.group);
-  let held: { ph: number; v: number } | null = null; const me = { x: P.spawn.x, z: P.spawn.z, yaw: P.spawn.yaw, vx: 0, vz: 0, phase: 0, speed: 0, t: 0 }, cam = { x: me.x, z: me.z };
+  let held: { ph: number; v: number } | null = null; const me = { x: P.spawn.x, z: P.spawn.z, yaw: P.spawn.yaw, vx: 0, vz: 0, phase: 0, speed: 0, gs: 0, t: 0 }, cam = { x: me.x, z: me.z };
   const hits = (x: number, z: number) => blocks.some((b) => { const px = Math.max(b.x0, Math.min(x, b.x1)), pz = Math.max(b.z0, Math.min(z, b.z1)); return (x - px) ** 2 + (z - pz) ** 2 < (R - 0.01) ** 2; });
   /** the nearest spot on a quarter-metre grid where the avatar is clear of furniture */
   const clearSpot = (x: number, z: number) => { if (!hits(x, z)) return { x, z }; let best: { x: number; z: number } | null = null, bd = 1e9; for (let a = F.x0 + R; a <= F.x1 - R; a += 0.25) for (let b = F.z0 + R; b <= F.z1 - R; b += 0.25) { const d = (a - x) ** 2 + (b - z) ** 2; if (d < bd && !hits(a, b)) { bd = d; best = { x: a, z: b }; } } return best ?? { x: P.spawn.x, z: P.spawn.z }; };
@@ -203,10 +203,10 @@ export function createHome(scene: THREE.Scene) {
       const want = heading(ix, iz, AZ), mag = Math.min(1, Math.hypot(ix, iz)), k = Math.min(1, dt * ACCEL);
       me.vx += (want.x * WALK * mag - me.vx) * k; me.vz += (want.z * WALK * mag - me.vz) * k;
       const before = { x: me.x, z: me.z }, p = walk(before, me.vx * dt, me.vz * dt, R, F, blocks); me.x = p.x; me.z = p.z;
-      const step = Math.hypot(me.x - before.x, me.z - before.z); me.speed = step / Math.max(dt, 1e-3); me.phase = advancePhase(me.phase, step, me.speed);
+      const step = Math.hypot(me.x - before.x, me.z - before.z); me.speed = step / Math.max(dt, 1e-3); me.gs += (me.speed - me.gs) * Math.min(1, dt * 12); me.phase = advancePhase(me.phase, step, me.gs);
       if (me.speed > 0.15) { let dy = Math.atan2(me.vx, me.vz) - me.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); me.yaw += dy * Math.min(1, dt * 10); }
       fig.group.position.set(me.x, 0, me.z); fig.group.rotation.y = me.yaw;
-      fig.animate({ t: me.t, dt, seed: 3, speed: me.speed > 0.15 ? me.speed : 0, phase: me.phase, lean: 0, armL: { kind: 'rest' }, armR: { kind: 'rest' }, look: null, mood: 'focused', blink: blink(me.t, 3), gesture: me.speed > 0.15 ? null : idleGesture(me.t, 3) });
+      fig.animate({ t: me.t, dt, seed: 3, speed: me.gs, phase: me.phase, lean: 0, armL: { kind: 'rest' }, armR: { kind: 'rest' }, look: null, mood: 'focused', blink: blink(me.t, 3), gesture: me.speed > 0.15 ? null : idleGesture(me.t, 3) });
       const c = clampCam(), kc = Math.min(1, dt * 4); cam.x += (c.x - cam.x) * kc; cam.z += (c.z - cam.z) * kc;
     },
     /** the close, fixed-angle camera that follows the avatar; `side` is the width in pixels of a panel covering the right edge while decorating */

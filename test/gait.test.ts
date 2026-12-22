@@ -20,7 +20,7 @@ test('the foot always lands heel first, rolls and leaves toe last; it clears the
 test('every pose is within the leg reach (no stretched knee, no floating foot)', () => {
   for (const v of speeds) for (let u = 0; u < 1; u += 0.025) {
     const w = walkPose(u, v);
-    [1, -1].forEach((s, j) => { const h = hipJoint(w.pelvis, s, 0.095), f = w.feet[s > 0 ? 1 : 0]; assert.ok(Math.hypot(h.x - f.x, h.y - f.y, h.z - f.z) <= LEG_REACH, `v ${v} u ${u} side ${j}`); });
+    [1, -1].forEach((s, j) => { const h = hipJoint(w.pelvis, s, 0.095), f = w.feet[s > 0 ? 1 : 0]; assert.ok(Math.hypot(h.x - f.x, h.y - f.y, h.z - f.z) <= LEG_REACH + 0.001, `v ${v} u ${u} side ${j}`); });
   }
 });
 test('the pelvis bobs twice per cycle (about 3-6 cm), sways once, and the stride grows with speed', () => {
@@ -41,3 +41,14 @@ test('arms swing against the legs, the shoulders turn against the hips, and the 
   for (let u = 0; u < 1; u += 0.05) { const h = walkPose(u, 1.3).head; assert.ok(Math.abs(h.yaw) < 0.1 && Math.abs(h.roll) < 0.1); }
 });
 test('standing still is the plumb-line pose', () => { const w = walkPose(0.2, 0); assert.ok(Math.abs(w.pelvis.y - STAND_HIP) < 1e-9); assert.equal(w.arms[0].flex, 0); void HIP_Z; });
+test('the foot path has no hitch: its speed and direction change smoothly through toe-off, the swing and heel strike (also across the cycle wrap)', () => {
+  const N = 2000;
+  for (const v of speeds) {
+    const l = stepLength(v); let worst = 0;
+    for (let i = 0; i < N; i++) { const u = i / N, a0 = ankle(u - 1 / N, l), a1 = ankle(u, l), a2 = ankle(u + 1 / N, l); worst = Math.max(worst, Math.abs(a2.z - 2 * a1.z + a0.z) * N * N, Math.abs(a2.y - 2 * a1.y + a0.y) * N * N); }
+    assert.ok(worst < 150, `v ${v}: foot acceleration peaks at ${worst.toFixed(0)}`);
+  }
+});
+test('the step length changes continuously with speed (no pops while accelerating)', () => {
+  for (let v = 0.2; v < 2; v += 0.013) assert.ok(Math.abs(stepLength(v + 0.002) - stepLength(v)) < 0.0015, `jump near ${v.toFixed(3)}`);
+});

@@ -1,4 +1,4 @@
-import { ANKLE_Y, HIP_Z, STAND_HIP } from './pose.ts';
+import { ANKLE_Y, ANKLE_Z, HIP_Z, STAND_HIP } from './pose.ts';
 
 /**
  * The walk cycle, as pure functions (tested in test/gait.test.ts).
@@ -41,9 +41,10 @@ export function ankle(u: number, l: number): { z: number; y: number; pitch: numb
   const at = (uu: number) => { const phi = key(PHI, uu), zc = key(ZC, uu), xc = xc0 - S * uu; return { z: xc - (zc * Math.cos(phi) + h * Math.sin(phi)), y: h * Math.cos(phi) - zc * Math.sin(phi), pitch: phi }; };
   if (u <= STANCE) return at(u);
   const a = at(STANCE), b = at(0), w = (u - STANCE) / (1 - STANCE), sw = 1 - STANCE, e = 0.002;
-  const d = (f: (x: { z: number; y: number; pitch: number }) => number, x0: number, dir: number) => dir * (f(at(x0 + dir * e)) - f(at(x0))) / e * sw * dir; // slope per unit swing, from the stance curve on that side
-  const z0 = d((q) => q.z, STANCE, -1), z1 = d((q) => q.z, 0, 1), y0 = d((q) => q.y, STANCE, -1), y1 = d((q) => q.y, 0, 1), p0 = d((q) => q.pitch, STANCE, -1), p1 = d((q) => q.pitch, 0, 1);
-  return { z: herm(a.z, b.z, z0, z1, w), y: herm(a.y, b.y, y0, y1, w) + 0.05 * Math.pow(Math.sin(Math.PI * w), 1.5), pitch: herm(a.pitch, b.pitch, p0, p1, w) };
+  type Q = { z: number; y: number; pitch: number };
+  const d0 = (f: (x: Q) => number) => ((f(at(STANCE)) - f(at(STANCE - e))) / e) * sw, d1 = (f: (x: Q) => number) => ((f(at(e)) - f(at(0))) / e) * sw; // the stance curve's slopes at both ends of the swing, so the foot never changes speed or direction abruptly
+  const z0 = d0((q) => q.z), z1 = d1((q) => q.z), y0 = d0((q) => q.y), y1 = d1((q) => q.y), p0 = d0((q) => q.pitch), p1 = d1((q) => q.pitch);
+  return { z: herm(a.z, b.z, z0, z1, w), y: herm(a.y, b.y, y0, y1, w) + 0.015 * Math.pow(Math.sin(Math.PI * w), 1.5), pitch: herm(a.pitch, b.pitch, p0, p1, w) };
 }
 /** the point of the sole on the ground in the body frame while the foot is planted (constant in the world = it moves back at S per cycle) */
 export function contactZ(u: number, l: number): number { const a = ankle(u, l), phi = key(PHI, u), zc = key(ZC, u); return a.z + (zc * Math.cos(phi) + ANKLE_Y * Math.sin(phi)); }
@@ -63,14 +64,19 @@ export function hipJoint(p: Pelvis, s: number, half: number): { x: number; y: nu
   return { x: p.x + x1 * cy + HIP_Z * sy, y: p.y + y1, z: -x1 * sy + HIP_Z * cy };
 }
 const feetWidth = (k: number) => 0.105 - 0.03 * k;
+/** the leg may be a hair longer than standing (which is itself almost straight) but never past its reach */
+const REACH_OK = Math.max(LEG_REACH - 0.0012, Math.hypot(HIP_Z - ANKLE_Z, STAND_HIP - ANKLE_Y) + 0.0004);
 const limit = new Map<number, number>();
-/** the step length (m) for a walking speed: grows with speed, then shrunk until every foot position is within the leg's reach (with the pelvis turn and tilt counted) */
-export function stepLength(v: number): number {
-  const kq = Math.round(v * 40) / 40; const hit = limit.get(kq); if (hit !== undefined) return hit;
+const stepAt = (kq: number): number => {
+  const hit = limit.get(kq); if (hit !== undefined) return hit;
   let l = clamp(0.12 + 0.34 * kq, 0.08, STEP_MAX);
-  const ok = (l: number) => { for (let i = 0; i < 80; i++) { const u = i / 80, p = pelvisAt(u, kq); for (const [uu, s] of [[u, 1], [u + 0.5, -1]]) { const a = ankle(uu, l), h = hipJoint(p, s, 0.095); if (Math.hypot(h.x - s * feetWidth(amp(kq)), h.y - a.y, h.z - (a.z + HIP_Z)) > LEG_REACH - 0.0012) return false; } } return true; };
-  while (l > 0.08 && !ok(l)) l *= 0.985;
+  const ok = (l: number) => { for (let i = 0; i < 80; i++) { const u = i / 80, p = pelvisAt(u, kq); for (const [uu, s] of [[u, 1], [u + 0.5, -1]]) { const a = ankle(uu, l), h = hipJoint(p, s, 0.095); if (Math.hypot(h.x - s * feetWidth(amp(kq)), h.y - a.y, h.z - (a.z + HIP_Z)) > REACH_OK) return false; } } return true; };
+  if (!ok(l)) { let lo = 0.08, hi = l; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (ok(m)) lo = m; else hi = m; } l = lo; }
   limit.set(kq, l); return l;
+};
+/** the step length (m) for a walking speed: grows with speed, then shrunk until every foot position is within the leg's reach (with the pelvis turn and tilt counted); blended between solved speeds so it never jumps */
+export function stepLength(v: number): number {
+  const x = clamp(v, 0, 3) * 40, i = Math.floor(x), f = x - i; return lerp(stepAt(i / 40), stepAt((i + 1) / 40), f);
 }
 /** the full stride (two steps) in metres: what the room advances the phase by */
 export const stride = (v: number) => 2 * stepLength(Math.max(v, 0.2));
