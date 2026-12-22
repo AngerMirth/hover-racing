@@ -9,7 +9,7 @@ import * as L from './bodyloft.ts';
 /**
  * A person with a smooth skinned body (the player, the mechanic and all the staff).
  *
- * The head, face, hair, gestures and the IK rig are the existing figure's (figure.ts, built in `proxy` mode so its old tube body is invisible and only carries the pose).
+ * The head, face, hair, gestures and the IK rig come from figure.ts, which draws no body of its own.
  * This file draws the body instead: ONE skinned mesh (torso with a shaped chest, waist, hips and seat; tapering legs and arms; hands) driven by 14 bones that copy the rig's solved joints
  * every frame, so knees, elbows and the waist bend smoothly. Clothes come in two layers, as in VRoid or Fortnite characters:
  *   inner  - shirts, trousers, socks and gloves are painted on the skin (the same painter and the same pictures as before);
@@ -29,7 +29,7 @@ const bindInv = (s: number) => new THREE.Quaternion().setFromRotationMatrix(new 
 
 export type PersonOpts = NonNullable<Parameters<typeof createMechanic>[0]>;
 export function createPerson(opts: PersonOpts = {}) {
-  const fig = createMechanic({ ...opts, proxy: true }), rig = fig.rig, { root, torso } = rig, A = rig.A, B = rig.B, T = rig.T;
+  const fig = createMechanic(opts), rig = fig.rig, { root, torso } = rig, A = rig.A, B = rig.B, T = rig.T;
   // ---- skeleton
   const mk = (parent: THREE.Object3D) => { const b = new THREE.Bone(); parent.add(b); return b; };
   const bones: THREE.Bone[] = [];
@@ -86,7 +86,8 @@ export function createPerson(opts: PersonOpts = {}) {
     let s1 = g.idx.length;
     for (const s of [1, -1]) L.loft(g, { rings: L.armRings(f, innerFit, s, rs.limb, TY + SHY), seg: rs.lseg, mode: 'limb', side: s, weights: (t) => L.armW(t, s > 0), uv: (u, t) => [u, t / SPEC.arm.y1] });
     grp.push([s1, g.idx.length - s1, 1]); s1 = g.idx.length;
-    const covered = !!(d.skirt || d.tail), from = covered ? rig.thighFrom : 0;
+    // under a skirt or coat the top of each thigh cannot be seen, so it is not drawn (nothing to poke through the cloth)
+    const depth = -Math.min(d.skirt ? skirtHemY(d.skirt, false) : 0, d.tail ? skirtHemY(d.tail, true) : 0) - 0.02, from = depth < 0.14 ? 0 : Math.min(T - 0.04, depth - 0.07);
     for (const s of [1, -1]) L.loft(g, { rings: L.legRings(f, innerFit, s, rs.leg, STAND_HIP, from), seg: rs.lseg, mode: 'limb', side: s, weights: (t) => L.legW(t, s > 0), uv: (u, t) => [u, t / SPEC.leg.y1] });
     grp.push([s1, g.idx.length - s1, 2]);
     const beltOps: Op[] = d.belt ? [{ z: 'torso', k: 'band', y0: 0.015, y1: 0.065, col: d.belt.col }, { z: 'torso', k: 'band', y0: 0.02, y1: 0.06, col: '#c9ced8', az: 0, hw: 9 }, { z: 'torso', k: 'band', y0: 0.03, y1: 0.05, col: d.belt.col, az: 0, hw: 5 }] : [];
@@ -165,7 +166,7 @@ export function createPerson(opts: PersonOpts = {}) {
     setDetail(dl: 'high' | 'low') { fig.setDetail(dl); if (dl !== detail) { detail = dl; rebuild(false); } },
     get detail() { return detail; },
     joints: fig.joints,
-    hit: [bodyMesh, shellMesh, ...fig.hit] as THREE.Object3D[], // the body, plus the head (and the rig's stand-ins) so the head can be clicked too
+    hit: [bodyMesh, ...fig.hit] as THREE.Object3D[], // the body and the head; not the outer layer, which may be empty (an empty skinned mesh cannot be ray-tested)
     animate(f: Parameters<typeof fig.animate>[0]) { fig.animate(f); sync(f.t, f.seed); },
     rig, bodyMesh, shellMesh, bones,
   };

@@ -90,7 +90,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     cylM(0.012, 0.012, 1.0, M.dark, 0, -0.5, 0, g, 5); const shade = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.3, 18, 1, true), arch({ color: '#f2a900', spec: 0.5, side: THREE.DoubleSide })); shade.position.y = -1.1; shade.castShadow = false; g.add(shade);
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff2c4', toneMapped: false })); bulb.position.y = -1.14; g.add(bulb); lampG.push({ g, ph: x + z });
   };
-  for (const [x, z] of [[-3.6, -2.9], [0.2, -2.9], [3.8, -2.9]] as const) makeLamp(x, z);
+  for (const [x, z] of [[-3.6, -2.9], [1.75, -2.9], [3.8, -2.9]] as const) makeLamp(x, z);
   // ---------- back wall furniture: pegboard, banner, shelf, workbench
   // painted clutter (art/clutter.ts): the tool wall above the bench, the bench top, and two flat standing cut-outs. Textures are lit by the same toon ramp as the room; `gain` lifts the paint to match.
   const lit = (map: THREE.Texture, gain = 1.35, alpha = false) => { const m = arch({ map, color: '#ffffff', spec: 0 }); m.color.setScalar(gain); if (alpha) m.alphaTest = 0.5; return m; };
@@ -152,6 +152,20 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     bake(g, new Set()); return g;
   };
   const liftL = mkLift(-14.15, -1.6), liftR = mkLift(14.15, -1.6);
+  // ---------- the championship monitor on the back wall, between the roller door and the tool wall. The garage bay is the same at the facility and trackside, so it is in both scenes. Click it for the standings.
+  const MON = v3(-0.1, 2.5, -HD + 0.17), monW = 3.0, monH = 1.7;
+  const monCan = document.createElement('canvas'); monCan.width = 640; monCan.height = 363; const monTex = new THREE.CanvasTexture(monCan); monTex.colorSpace = THREE.SRGBColorSpace;
+  const monitor = new THREE.Group(); root.add(monitor);
+  const monBody = new THREE.Mesh(new THREE.BoxGeometry(monW + 0.14, monH + 0.14, 0.1), M.dark); monBody.position.copy(MON); monBody.castShadow = true;
+  const monFace = new THREE.Mesh(new THREE.PlaneGeometry(monW, monH), new THREE.MeshBasicMaterial({ map: monTex, toneMapped: false })); monFace.position.set(MON.x, MON.y, MON.z + 0.056);
+  monitor.add(monBody, monFace);
+  const drawMonitor = (title: string, rows: { pos: number; name: string; points: number; me: boolean }[]) => {
+    const c = monCan.getContext('2d')!, w = 640, h = 363; c.fillStyle = '#10141c'; c.fillRect(0, 0, w, h); c.fillStyle = '#f2a900'; c.fillRect(0, 0, w, 58); c.fillStyle = '#14121f'; c.font = "700 30px 'Chakra Petch', sans-serif"; c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillText(title.toUpperCase(), 20, 31, w - 40);
+    c.font = "700 33px 'Chakra Petch', sans-serif";
+    rows.forEach((r, i) => { const y = 66 + i * 49; if (r.me) { c.fillStyle = '#14c4b8'; c.fillRect(10, y, w - 20, 45); } c.fillStyle = r.me ? '#10141c' : '#eef0f4'; c.textAlign = 'left'; c.fillText(String(r.pos), 22, y + 24); c.fillText(r.name, 90, y + 24, 420); c.textAlign = 'right'; c.fillText(String(r.points), w - 24, y + 24); });
+    monTex.needsUpdate = true;
+  };
+  drawMonitor('Championship', []);
   // ---------- the animated parts left unbaked: lamps, the screen's backdrop plane, the flying craft, dust
   const craft = new THREE.Group(); { const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.35, 4, 8), arch({ color: '#c8402f' })); b.rotation.z = Math.PI / 2; craft.add(b); const gl = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), new THREE.MeshBasicMaterial({ color: '#7be0ff', toneMapped: false })); gl.position.x = -0.22; craft.add(gl); } craft.visible = false; room.add(craft);
   const N = 36, dp = new Float32Array(N * 3), dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(dp, 3)), new THREE.PointsMaterial({ color: '#fff2c4', size: 0.06, transparent: true, opacity: 0.55, depthWrite: false })); dust.frustumCulled = false; room.add(dust);
@@ -305,9 +319,13 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     /** screen position (percent of the scene) of a world point, for hotspots and the speech bubble */
     project(camera: THREE.Camera, p: THREE.Vector3) { const q = p.clone().project(camera as THREE.PerspectiveCamera); return { x: (q.x * 0.5 + 0.5) * 100, y: (-q.y * 0.5 + 0.5) * 100 }; },
     headWorld() { return mech.head().getWorldPosition(new THREE.Vector3()).add(v3(0, 0.3, 0)); },
-    anchors() { const c = C(); return { fin: v3(-10, UP + 2.2, -1.2), store: v3(12.0, 2.0, 0.7), track: v3(-3.3, 2.0, -HD + 0.1), inspect: v3(c.x, 1.9, c.z), configure: v3(-5.4, 1.5, 2.5), report: v3(HW - 0.3, 2.4, -2.4) }; },
+    anchors() { const c = C(); return { standings: v3(MON.x, MON.y - monH / 2 - 0.3, MON.z), fin: v3(-10, UP + 2.2, -1.2), store: v3(12.0, 2.0, 0.7), track: v3(-3.3, 2.0, -HD + 0.1), inspect: v3(c.x, 1.9, c.z), configure: v3(-5.4, 1.5, 2.5), report: v3(HW - 0.3, 2.4, -2.4) }; },
     /** is a world ray over the mechanic? */
     pick(ray: THREE.Raycaster) { return ray.intersectObjects(clickable, false).length > 0; },
+    /** is a world ray over the championship monitor? */
+    pickMonitor(ray: THREE.Raycaster) { return ray.intersectObjects([monFace, monBody], false).length > 0; },
+    /** what the monitor shows: up to six rows of the player's league table */
+    setStandings: drawMonitor,
     setViewer(p: THREE.Vector3) { viewerPt.copy(p); },
     /** the fixed camera: near-isometric, from the front left; wider framing on narrow screens; `shift` pixels moves the picture left to make room for a panel */
     frame(camera: THREE.PerspectiveCamera, w: number, h: number, shift = 0) {

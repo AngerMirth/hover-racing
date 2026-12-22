@@ -217,6 +217,13 @@ body { background:#0c0f14; }
 @keyframes introfade { from { opacity:1; } to { opacity:0; } } @keyframes barT { from { transform:translateY(-100%); } } @keyframes barB { from { transform:translateY(100%); } } @keyframes capin { from { opacity:0; transform:translateX(-24px); } }
 .hud, #lights, #banner, #vignette { transition:opacity .5s; } #race.intro .hud, #race.intro #lights, #race.intro #banner, #race.intro #vignette { opacity:0 !important; }
 #s-note{white-space:pre-line}
+#wkgrp button:not(#approve){font-size:.84em;padding:.3em .7em} #wkgrp{justify-content:center;gap:8px}
+#standwin{position:fixed;inset:0;z-index:70;display:grid;place-items:center;background:rgba(6,8,12,.62)} #standwin[hidden]{display:none}
+#standwin .sw{width:min(680px,92vw);max-height:84vh;box-sizing:border-box;display:flex;flex-direction:column;padding:14px 18px}
+#standwin .sh{display:flex;justify-content:space-between;align-items:center;gap:12px} #standwin .sh h2{margin:0;font-size:18px} #standwin p{margin:6px 0} #standwin p:empty,#standwin .row:empty{display:none}
+#standwin .sbody{min-height:0;overflow:auto;margin-top:8px}
+#shop[data-event="1"] #hot-track{display:none}
+#shop.inspect #hot-standings{display:none}
 #shop.d3{background:radial-gradient(120% 90% at 50% 42%,#343c4d 0%,#1a1e29 68%,#0f1117 100%)} #shop.d3 > .layer{display:none} #shop.d3 #talk{display:none}
 #wkgrp[hidden]{display:none}
 #homeui{position:absolute;left:1.2%;top:2%;z-index:6;display:flex;gap:.9em;align-items:center} #homeui[hidden]{display:none}
@@ -253,7 +260,6 @@ body { background:#0c0f14; }
   <h1>Hover <em>Racing</em></h1>
   <nav role="tablist">
     <button id="tab-workshop" role="tab">Workshop</button>
-    <button id="tab-season" role="tab">Season</button>
     <button id="tab-track" role="tab">Test track</button>
     <button id="tab-saves" role="tab">Saves and controls</button>
   </nav>
@@ -276,7 +282,8 @@ body { background:#0c0f14; }
       <div id="homeui" hidden><button id="homeback">&#9666; Back to HQ</button><button id="homedeco">Decorate</button><button id="homechar">Character</button><span id="hometitle"></span><span id="homehint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <kbd>Shift</kbd> brisk <kbd>E</kbd> use</span></div><button id="homeprompt" hidden></button>
       <div id="creator" hidden></div>
       <div id="decor" hidden><div id="dc-tabs"></div><div id="dc-list"></div><div id="dc-sel"></div><div id="dc-foot"></div></div>
-      <button class="hot" id="hot-track" style="--x:14.5;--y:33;--d:0s">To the season</button>
+      <button class="hot" id="hot-track" style="--x:14.5;--y:33;--d:0s">Race weekend</button>
+      <button class="hot" id="hot-standings" style="--x:46;--y:22;--d:1s">Standings</button>
       <button class="hot" id="hot-configure" style="--x:27;--y:73;--d:.6s">Configure car</button>
       <button class="hot" id="hot-inspect" style="--x:34;--y:37;--d:1.2s">Inspect</button>
       <button class="hot" id="hot-fin" style="--x:30;--y:50;--d:.8s">Finances</button>
@@ -284,7 +291,7 @@ body { background:#0c0f14; }
       <button class="hot" id="hot-report" style="--x:16.5;--y:67;--d:1.8s">Build report</button>
       <button id="talk" aria-label="Talk to the mechanic" title="Have a word with the mechanic"></button>
       <div id="dock" class="panel">
-        <div class="grp" id="wkgrp" hidden><button id="approve" class="primary"></button><button id="wkleave">Abandon the weekend</button><span id="wk-note" class="hint"></span></div>
+        <div class="grp" id="wkgrp" hidden><button id="approve" class="primary"></button><button id="wk-ai">AI drives (watch)</button><button id="wk-sim">Simulate</button><button id="wk-all">Simulate the whole weekend</button><button id="wkleave">Abandon the weekend</button><span id="wk-note" class="hint"></span></div>
         <div class="grp"><span class="lab">View</span><div id="angles" class="chips"></div></div>
         <div class="grp" id="ridegrp" hidden><span class="lab">Ride height <b id="ride"></b></span><div id="rides" class="chips"></div></div>
         <button id="damage" role="switch" aria-pressed="false">Show damage</button>
@@ -300,22 +307,6 @@ body { background:#0c0f14; }
     </div>
   </div>
 </section>
-  </div>
-</section>
-<section id="season" hidden>
-  <div class="cols">
-    <div class="panel flow">
-      <h2>Season</h2>
-      <p id="s-head" class="carline"></p>
-      <p id="s-next" class="note"></p>
-      <div class="row" id="s-actions"></div>
-      <p id="s-note" class="note"></p>
-    </div>
-    <div class="panel flow">
-      <h2>Championship</h2>
-      <div class="row" id="s-leagues"></div>
-      <table id="s-table"></table>
-    </div>
   </div>
 </section>
 <section id="track" hidden>
@@ -360,6 +351,16 @@ body { background:#0c0f14; }
     </div>
   </div>
 </section>
+</div>
+<div id="standwin" hidden role="dialog" aria-modal="true" aria-label="Championship standings">
+  <div class="panel sw">
+    <div class="sh"><h2>Championship</h2><button id="stand-x">Close</button></div>
+    <p id="s-head" class="carline"></p>
+    <p id="s-next" class="note"></p>
+    <div class="row" id="s-actions"></div>
+    <p id="s-note" class="note" aria-live="polite"></p>
+    <div class="sbody"><table id="s-table"></table></div>
+  </div>
 </div>
 <div id="race" hidden>
   <div id="racecanvas"></div>

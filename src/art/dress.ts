@@ -2,39 +2,10 @@ import * as THREE from 'three';
 import { SKIN, type Fab, type Op, type Zone } from './wardrobe.ts';
 
 /**
- * The painter and the body parts it paints. Every part that wears cloth is a surface of revolution whose texture rows run in a straight line up the part, so a garment's
- * "y" (from wardrobe.ts) is simply a row in the picture, and whose texture columns run round it (the middle of the picture faces the front). The wardrobe says what goes where;
- * this file only turns that into pixels.
+ * The clothes painter. The wardrobe (wardrobe.ts) describes clothes as operations on zones (torso, arm, leg, skirt) by height and angle; this file turns that into pixels.
+ * A picture's rows follow height up the part and its columns run round it (the middle of the picture faces the front). The skinned body (person.ts) wears the pictures.
  */
 export interface PartSpec { zone: Zone; y0: number; y1: number; w: number; h: number; /** the part's radius, for the width of round things like buttons */ rad: number }
-
-/** a surface of revolution through (radius, height) points. The picture's rows follow height; its middle column faces +z; `flip` mirrors it for the right hand side of the body */
-export function tube(prof: [number, number][], seg = 24, flip = false, range?: [number, number]): THREE.BufferGeometry {
-  const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), seg), ys = prof.map((p) => p[1]), lo = range ? range[0] : Math.min(...ys), hi = range ? range[1] : Math.max(...ys), uv = g.attributes.uv as THREE.BufferAttribute, pos = g.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < uv.count; i++) uv.setY(i, (pos.getY(i) - lo) / (hi - lo || 1));
-  g.rotateY(Math.PI); // the seam goes to the back
-  if (flip) for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
-  return g;
-}
-/** a capsule-like profile: radius r from y0 to y1 with round ends (hemispheres of radius r, or an ellipse when the ends are shorter) */
-export function capsuleProfile(r: number, y0: number, y1: number, steps = 8, endR = r): [number, number][] {
-  const p: [number, number][] = [[0, y0]];
-  for (let i = 1; i <= steps; i++) { const a = (i / steps) * Math.PI / 2; p.push([Math.sin(a) * r, y0 + endR - Math.cos(a) * endR]); }
-  for (let i = 1; i <= steps; i++) { const a = (i / steps) * Math.PI / 2; p.push([Math.cos(a) * r, y1 - endR + Math.sin(a) * endR]); }
-  p.push([0, y1]); return p;
-}
-/** the chest: a capsule, with a bust pushed out of the front when `female`; the texture flows over it unbroken */
-export function chestGeo(female: boolean): THREE.BufferGeometry {
-  const g = tube(capsuleProfile(0.165, -0.315, 0.315, 9, 0.165), 28);
-  if (!female) return g;
-  const pos = g.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i); if (z <= 0) continue; for (const s of [-1, 1]) { const d = Math.hypot((x - s * 0.075) / 0.064, (y - 0.055) / 0.064); if (d < 1) { const k = Math.cos(d * Math.PI / 2); pos.setZ(i, z + 0.07 * k * k); } } }
-  g.computeVertexNormals();
-  // the seam is at the back where nothing moved, but computeVertexNormals would crease it: average the two seam columns
-  const n = g.attributes.normal as THREE.BufferAttribute, per = 20, cols = 28;
-  for (let j = 0; j < per; j++) { const a = j, b = cols * per + j, x = (n.getX(a) + n.getX(b)) / 2, y = (n.getY(a) + n.getY(b)) / 2, z = (n.getZ(a) + n.getZ(b)) / 2; n.setXYZ(a, x, y, z); n.setXYZ(b, x, y, z); }
-  return g;
-}
 
 // ---------- painting
 const px = (spec: PartSpec, az: number) => (0.5 + az / 360) * spec.w, row = (spec: PartSpec, y: number) => (1 - (y - spec.y0) / (spec.y1 - spec.y0)) * spec.h;
