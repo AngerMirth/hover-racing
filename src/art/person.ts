@@ -7,7 +7,7 @@ import { HIP_Z, STAND_HIP } from './pose.ts';
 import * as L from './bodyloft.ts';
 
 /**
- * A person with a smooth skinned body (the player; staff follow once it has proved itself).
+ * A person with a smooth skinned body (the player, the mechanic and all the staff).
  *
  * The head, face, hair, gestures and the IK rig are the existing figure's (figure.ts, built in `proxy` mode so its old tube body is invisible and only carries the pose).
  * This file draws the body instead: ONE skinned mesh (torso with a shaped chest, waist, hips and seat; tapering legs and arms; hands) driven by 14 bones that copy the rig's solved joints
@@ -165,7 +165,7 @@ export function createPerson(opts: PersonOpts = {}) {
     setDetail(dl: 'high' | 'low') { fig.setDetail(dl); if (dl !== detail) { detail = dl; rebuild(false); } },
     get detail() { return detail; },
     joints: fig.joints,
-    hit: [bodyMesh, shellMesh] as THREE.Object3D[],
+    hit: [bodyMesh, shellMesh, ...fig.hit] as THREE.Object3D[], // the body, plus the head (and the rig's stand-ins) so the head can be clicked too
     animate(f: Parameters<typeof fig.animate>[0]) { fig.animate(f); sync(f.t, f.seed); },
     rig, bodyMesh, shellMesh, bones,
   };

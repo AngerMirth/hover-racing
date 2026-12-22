@@ -56,8 +56,8 @@ export function startRace(o: RaceOptions) {
   const pilots = entry.drivers.map((d) => createAi(d));
 
   const built0 = performance.now(), view = buildTrackScene(TRACK, o.environment), farBake = bakeFarShadow(o.renderer, view.scene, TRACK, SUN); // the fixed scenery's shadows for the whole circuit, baked before any car exists
-  const models: { full: CarModel; proxy: CarModel["proxy"]; fs: FadeState; ps: FadeState; sig: string }[] = race.cars.map((c, i) => {
-    const full = buildCar(entry.cars[i].build), proxy = full.proxy; view.scene.add(full.group, proxy.group); const fs: FadeState = { v: 1, dir: 1 }, ps: FadeState = { v: 0, dir: -1 }; attachFade(full.group, fs); attachFade(proxy.group, ps); return { full, proxy, fs, ps, sig: damageSig(c.dmg) };
+  const models: { full: CarModel; proxy: CarModel["proxy"]; fs: FadeState; ps: FadeState; sig: string; body: boolean; fvis: boolean; pvis: boolean }[] = race.cars.map((c, i) => {
+    const full = buildCar(entry.cars[i].build), proxy = full.proxy; view.scene.add(full.group, proxy.group); const fs: FadeState = { v: 1, dir: 1 }, ps: FadeState = { v: 0, dir: -1 }; attachFade(full.group, fs); attachFade(proxy.group, ps); return { full, proxy, fs, ps, sig: damageSig(c.dmg), body: true, fvis: true, pvis: false };
   });
   const buildMs = Math.round(performance.now() - built0);
   const camera = new THREE.PerspectiveCamera(48, 1, 0.5, 1500), lance = o.build.engines.filter((e) => e === 'lance').length / 2, audio = createAudio(lance);
@@ -239,7 +239,7 @@ export function startRace(o: RaceOptions) {
     view.scene.remove(m.full.group, m.proxy.group); m.full.dispose(); m.proxy.dispose();
     const full = buildCar(entry.cars[i].build, c.dmg), proxy = full.proxy; view.scene.add(full.group, proxy.group);
     const fs: FadeState = { v: m.fs.v, dir: m.fs.dir }, ps: FadeState = { v: m.ps.v, dir: m.ps.dir }; attachFade(full.group, fs); attachFade(proxy.group, ps);
-    models[i] = { full, proxy, fs, ps, sig };
+    models[i] = { full, proxy, fs, ps, sig, body: m.body, fvis: m.fvis, pvis: m.pvis };
   }
   function placeCar(i: number, a: number, dt: number, paused: boolean, isPlayer: boolean) {
     refit(i);
@@ -248,7 +248,7 @@ export function startRace(o: RaceOptions) {
     const dist = Math.hypot(x - camera.position.x, z - camera.position.z), band = 14, fFull = isPlayer ? 1 : Math.max(0, Math.min(1, (quality.near + band - dist) / (2 * band))), showFull = fFull > 0, showProxy = fFull < 1;
     // the glow of the engines and the hover cushion outlasts the body: full strength to FX_FULL, gone by FX_END
     const fx = isPlayer ? 1 : Math.max(0, Math.min(1, (FX_END - dist) / (FX_END - FX_FULL))), showFx = showFull || fx > 0; // the two models cross-fade over a band of distance instead of swapping
-    m.fs.v = fFull; m.ps.v = 1 - fFull; m.full.group.visible = showFx; m.full.setBody(showFull); m.proxy.group.visible = showProxy; const ink = isPlayer ? quality.step < 2 : dist < inkRange(); m.full.setOutline(ink); m.proxy.setOutline(ink);
+    m.body = showFull; m.fvis = showFx; m.pvis = showProxy; m.fs.v = fFull; m.ps.v = 1 - fFull; m.full.group.visible = showFx; m.full.setBody(showFull); m.proxy.group.visible = showProxy; const ink = isPlayer ? quality.step < 2 : dist < inkRange(); m.full.setOutline(ink); m.proxy.setOutline(ink);
     const speed = Math.hypot(c.vx, c.vz), slope = c.airborne ? Math.atan2(c.vy, Math.max(speed, 12)) : Math.atan2(groundHeight(TRACK, c.s + 2, c.lat) - groundHeight(TRACK, c.s - 2, c.lat), 4) * (Math.cos(c.heading - Math.atan2(c.vx, c.vz)) || 1);
     const pitch = -Math.max(-0.2, Math.min(0.2, slope));
     if (showFx) { m.full.group.position.set(x, ground, z); m.full.group.rotation.y = h; m.full.update(t, paused ? 0 : dt, { ride: c.ride, steer: c.steer, throttle: c.throttle, altitude: y - ground, pitch, fx }); }
@@ -278,7 +278,10 @@ export function startRace(o: RaceOptions) {
     render() { if (settling) return;
       const wq = warmQ.pop(); if (wq) { // one swung view a frame (drawn full size, shadow map left alone, then covered by the real picture)
         const r = o.renderer, sh = r.shadowMap.autoUpdate, g = swung(rig, wq[0], wq[1]); warmCam.fov = camera.fov; warmCam.aspect = camera.aspect; warmCam.updateProjectionMatrix(); warmCam.position.set(g[0], g[1], g[2]); warmCam.lookAt(g[3], g[4], g[5]); warmCam.updateMatrixWorld(true);
-        r.shadowMap.autoUpdate = false; r.render(view.scene, warmCam); r.shadowMap.autoUpdate = sh; }
+        const all = warmQ.length >= 24; // the first dozen views draw every car's full model too (far cars are normally the simple stand-in, and swing into full detail the first time the view turns toward them)
+        if (all) for (const m of models) { m.full.group.visible = true; m.full.setBody(true); m.proxy.group.visible = true; }
+        r.shadowMap.autoUpdate = false; r.render(view.scene, warmCam); r.shadowMap.autoUpdate = sh;
+        if (all) for (const m of models) { m.full.group.visible = m.fvis; m.full.setBody(m.body); m.proxy.group.visible = m.pvis; } }
       const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 ? 0 : blurAmt), blurX, blurY); if (animeOn && quality.step < 3) { const hk = (window as unknown as { __hover?: { forceAnime?: number; forceHit?: number[] | null } }).__hover; if (hk?.forceHit) { const fh = hk.forceHit as unknown as number[][]; for (const q of Array.isArray(fh[0]) ? fh : [hk.forceHit]) anime.hit(q[0], q[1], q[2], q[3] ?? 0, q[4]); hk.forceHit = null; } anime.render(hk?.forceAnime ?? (paused0 ? 0 : animeAmt), animeX, animeY, animeBack); } }, // forceAnime / forceHit: test hooks // forceBlur: test hook
     mute() { if (audio) $('mute').textContent = audio.toggleMute() ? 'Sound off' : 'Sound on'; },
     frame(dt: number, paused: boolean) {

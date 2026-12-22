@@ -172,9 +172,9 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
     upper: { zone: 'arm', y0: 0, y1: A, w: 64, h: 96, rad: 0.052 }, fore: { zone: 'arm', y0: A, y1: A + B, w: 64, h: 96, rad: 0.046 }, thigh: { zone: 'leg', y0: 0, y1: T, w: 96, h: 112, rad: 0.078 }, shin: { zone: 'leg', y0: T, y1: T + S, w: 96, h: 112, rad: 0.066 },
     skirt: { zone: 'skirt', y0: -0.95, y1: 0.09, w: 256, h: 128, rad: 0.2 },
   };
-  const hood = part(new THREE.SphereGeometry(0.1, 14, 10), GM.hood, torso); hood.scale.set(1.15, 0.95, 0.7); hood.position.set(0, 0.52, -0.1);
-  const scarfRing = part(new THREE.TorusGeometry(0.085, 0.032, 8, 20), GM.scarf, torso); scarfRing.rotation.x = Math.PI / 2 - 0.12; scarfRing.position.set(0, 0.5, 0.005);
-  const scarfEnd = part(new THREE.BoxGeometry(0.055, 0.17, 0.03), GM.scarf, torso); scarfEnd.position.set(0.05, 0.4, 0.105); scarfEnd.rotation.z = 0.08;
+  const hood = part(new THREE.SphereGeometry(0.1, 14, 10), GM.hood, torso); hood.scale.set(1.5, 0.9, 0.95); hood.position.set(0, 0.5, -0.095); // a bunched cowl that sits on the shoulders behind the neck
+  const scarfRing = part(new THREE.TorusGeometry(0.09, 0.04, 8, 20), GM.scarf, torso); scarfRing.rotation.x = Math.PI / 2 - 0.12; scarfRing.position.set(0, 0.5, 0.005);
+  const scarfEnd = part(new THREE.BoxGeometry(0.07, 0.27, 0.034), GM.scarf, torso); scarfEnd.position.set(0.06, 0.37, 0.108); scarfEnd.rotation.z = 0.08;
   let skirtMesh: THREE.Mesh | null = null, tailMesh: THREE.Mesh | null = null, wished: Wear = opts.wear ?? DEFAULT_WEAR, wearing: Wear = wearFor(wished, bd.sex), custom: Pal = { ...MECH, a: L.suit, b: L.suitD, c: L.hi }, dressed = compose(wearing, custom);
   /** A skirt or coat tail. It starts snug on the waist (where it must meet the body, with no gap), follows the hips, then opens out to the hem; below the hips it is also pushed slightly forward
    * and widened front to back, so a swinging thigh (walking, sitting down) stays inside the cloth. The standing knees are nearly straight (STAND_HIP), so little room is needed. `out` keeps a coat's tail just outside a skirt. */

@@ -9,7 +9,8 @@ import { buildLab } from './lab.ts';
 import { buildSite, buildYard } from './site.ts';
 import { buildPits } from './pits.ts';
 import { INK, PALETTE } from './tokens.ts';
-import { createMechanic, type ArmGoal } from './figure.ts';
+import { type ArmGoal } from './figure.ts';
+import { createPerson } from './person.ts';
 import { advancePhase } from './gait.ts';
 import type { HairStyle } from './people.ts';
 import { GESTURES, blink, flyby, glance, hash, idleGesture, gesturePose, lampSway, sun, type Gesture } from './life.ts';
@@ -156,7 +157,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   const N = 36, dp = new Float32Array(N * 3), dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(dp, 3)), new THREE.PointsMaterial({ color: '#fff2c4', size: 0.06, transparent: true, opacity: 0.55, depthWrite: false })); dust.frustumCulled = false; room.add(dust);
 
   // ---------- the mechanic
-  const mech = createMechanic(); root.add(mech.group); const figH = 1.12; mech.group.scale.setScalar(figH);
+  const mech = createPerson(); root.add(mech.group); const figH = 1.12; mech.group.scale.setScalar(figH);
   const clickable = mech.hit;
   let carObj: THREE.Object3D | null = null;
   const C = () => carObj ? carObj.position : DIO.car;
@@ -205,7 +206,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   type Station = { x: number; z: number; yaw: number; look: THREE.Vector3; y?: number };
   const place = (st: Station, dx: number, dy: number): Station => ({ ...st, x: st.x + dx, y: dy, look: st.look.clone().add(v3(dx, dy, 0)) });
   const mkStaff = (lvl: number, look: Look, short: boolean | HairStyle, st: Station, sd: number, kind: 'table' | 'counter') => {
-    const fig = createMechanic({ look, short: short === true, hair: typeof short === 'string' ? short : undefined }); fig.group.scale.setScalar(figH); fig.group.position.set(st.x, st.y ?? 0, st.z); fig.group.rotation.y = st.yaw; fig.group.visible = false; root.add(fig.group); fig.group.traverse((o) => { o.castShadow = false; }); fig.setDetail('low'); // staff in the wings cast no shadow: it halves their cost (the mechanic keeps hers)
+    const fig = createPerson({ look, short: short === true, hair: typeof short === 'string' ? short : undefined }); fig.group.scale.setScalar(figH); fig.group.position.set(st.x, st.y ?? 0, st.z); fig.group.rotation.y = st.yaw; fig.group.visible = false; root.add(fig.group); fig.group.traverse((o) => { o.castShadow = false; }); fig.setDetail('low'); // staff in the wings cast no shadow: it halves their cost (the mechanic keeps hers)
     return {
       fig, lvl,
       update(t: number, dt: number) {
