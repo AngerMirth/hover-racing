@@ -218,7 +218,7 @@ async function start() {
   let homePrompt = ''; tap('homeprompt', () => home.interact());
   tap('gohome', () => setHome(true)); tap('homeback', () => setHome(false));
   // while at home the walking keys belong to the avatar, not to the car controls (capture phase, so the car input never sees them); Esc goes back to the HQ
-  const WALKKEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
+  const WALKKEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight'];
   addEventListener('keydown', (e) => { if (!homeOn || paused) return; if (creator.active()) { if (creator.key(e.code) || WALKKEYS.includes(e.code) || e.code === 'KeyE') { e.stopImmediatePropagation(); e.preventDefault(); } return; } if (decor.active()) { if (decor.key(e.code) || WALKKEYS.includes(e.code)) { e.stopImmediatePropagation(); e.preventDefault(); } return; } if (e.code === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); setHome(false); return; } if (e.code === 'KeyE') { e.stopImmediatePropagation(); e.preventDefault(); if (!e.repeat) home.interact(); return; } if (WALKKEYS.includes(e.code)) { e.stopImmediatePropagation(); e.preventDefault(); homeKeys.add(e.code); } }, true);
   addEventListener('keyup', (e) => { homeKeys.delete(e.code); }, true); addEventListener('blur', () => homeKeys.clear());
   tap('hot-inspect', toggleInspect); tap('dk-exit', toggleInspect);
@@ -430,7 +430,7 @@ async function start() {
     if (showing && homeOn && !paused) {
       const k = (c: string) => (homeKeys.has(c) ? 1 : 0), cw = el.clientWidth, ch = el.clientHeight;
       { const pr = home.prompt(), key = pr ? pr.label : ''; if (key !== homePrompt) { homePrompt = key; const el2 = $('homeprompt'); el2.hidden = !pr; el2.innerHTML = pr ? `<kbd>E</kbd> ${pr.label}` : ''; el2.classList.toggle('leave', !!pr?.leave); } }
-      home.update(dt, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'), k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown')); if (cw && ch) home.frame(camera, cw, ch, decor.width() || creator.width());
+      home.update(dt, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'), k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown'), !!(k('ShiftLeft') || k('ShiftRight'))); if (cw && ch) home.frame(camera, cw, ch, decor.width() || creator.width());
       stage.key.intensity = LIGHT.keyPower * 0.95; renderer.render(scene, camera); return;
     }
     if (paused || !showing || !car) { if (showing && paused) renderer.render(scene, camera); return; }

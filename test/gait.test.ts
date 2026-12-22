@@ -52,3 +52,11 @@ test('the foot path has no hitch: its speed and direction change smoothly throug
 test('the step length changes continuously with speed (no pops while accelerating)', () => {
   for (let v = 0.2; v < 2; v += 0.013) assert.ok(Math.abs(stepLength(v + 0.002) - stepLength(v)) < 0.0015, `jump near ${v.toFixed(3)}`);
 });
+test('a brisk walk (about 2 m/s) has a longer step, a bigger arm swing and more lean, and is still within reach and hitch-free', () => {
+  assert.ok(stepLength(2.0) > stepLength(1.5) + 0.08, `${stepLength(2.0)} vs ${stepLength(1.5)}`);
+  const easy = walkPose(0, 1.5), fast = walkPose(0, 2.0);
+  assert.ok(Math.abs(fast.arms[0].flex) > Math.abs(easy.arms[0].flex) * 1.2 && fast.lean > easy.lean);
+  for (let u = 0; u < 1; u += 0.025) { const w = walkPose(u, 2.0); [1, -1].forEach((s) => { const h = hipJoint(w.pelvis, s, 0.095), f = w.feet[s > 0 ? 1 : 0]; assert.ok(Math.hypot(h.x - f.x, h.y - f.y, h.z - f.z) <= LEG_REACH + 0.001); }); }
+  const l = stepLength(2.0), N = 2000; let worst = 0; for (let i = 0; i < N; i++) { const u = i / N, a0 = ankle(u - 1 / N, l), a1 = ankle(u, l), a2 = ankle(u + 1 / N, l); worst = Math.max(worst, Math.abs(a2.z - 2 * a1.z + a0.z) * N * N, Math.abs(a2.y - 2 * a1.y + a0.y) * N * N); }
+  assert.ok(worst < 150, `accel ${worst}`);
+});

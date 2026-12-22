@@ -23,7 +23,7 @@ import type { Look } from './mechanic.ts';
  * STAND-IN: the avatar is the workshop's procedural figure in plain clothes. It is replaced by the real character and animations later; the controls, collision and camera stay.
  */
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const AZ = Math.atan2(-0.68, 0.95), ELEV = 0.52, FOV = 22, R = 0.28, WALK = 1.5, ACCEL = 14;
+const AZ = Math.atan2(-0.68, 0.95), ELEV = 0.52, FOV = 22, R = 0.28, WALK = 1.5, BRISK = 2.0, ACCEL = 14;
 const PLAYER_LOOK: Look = { skin: '#c68a63', shade: '#a56b49', suit: '#3f6f9a', suitD: '#2b3d58', hi: '#c9ced8', hair: '#2a1f1a', hairD: '#4a3a46', hairHi: '#c9ced8', iris: '#3a2a20' };
 const mul = (hex: string, k: number) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString();
 export interface Target { kind: 'floor' | 'wall'; index: number }
@@ -192,7 +192,7 @@ export function createHome(scene: THREE.Scene) {
     /** test hook: put the avatar somewhere (still collides on the next step) */
     tp(x: number, z: number, yaw?: number) { me.x = x; me.z = z; cam.x = x; cam.z = z; if (yaw !== undefined) me.yaw = yaw; },
     /** advance by dt seconds; `ix`/`iz` is the held direction on the screen (D/A and W/S) */
-    update(dt: number, ix: number, iz: number) {
+    update(dt: number, ix: number, iz: number, brisk = false) {
       me.t += dt; view += (viewTo - view) * Math.min(1, dt * 5); if (Math.abs(viewTo - view) < 0.002) view = viewTo;
       zoom += (zoomTo - zoom) * Math.min(1, dt * 5); if (Math.abs(zoomTo - zoom) < 0.002) zoom = zoomTo;
       if (viewTo || zoomTo) { ix = 0; iz = 0; if (life!.busy) life!.reset(); }
@@ -201,7 +201,7 @@ export function createHome(scene: THREE.Scene) {
       if (life!.update(dt, ix, iz)) { const c = clampCam(), kc = Math.min(1, dt * 4); cam.x += (c.x - cam.x) * kc; cam.z += (c.z - cam.z) * kc; return; }
       if (held) { fig.group.position.set(me.x, 0, me.z); fig.group.rotation.y = me.yaw; fig.animate({ t: me.t, dt, seed: 3, speed: held.v, phase: held.ph, lean: 0, armL: { kind: 'rest' }, armR: { kind: 'rest' }, look: null, mood: 'focused', blink: 0, gesture: null }); return; }
       const want = heading(ix, iz, AZ), mag = Math.min(1, Math.hypot(ix, iz)), k = Math.min(1, dt * ACCEL);
-      me.vx += (want.x * WALK * mag - me.vx) * k; me.vz += (want.z * WALK * mag - me.vz) * k;
+      const top = brisk ? BRISK : WALK; me.vx += (want.x * top * mag - me.vx) * k; me.vz += (want.z * top * mag - me.vz) * k;
       const before = { x: me.x, z: me.z }, p = walk(before, me.vx * dt, me.vz * dt, R, F, blocks); me.x = p.x; me.z = p.z;
       const step = Math.hypot(me.x - before.x, me.z - before.z); me.speed = step / Math.max(dt, 1e-3); me.gs += (me.speed - me.gs) * Math.min(1, dt * 12); me.phase = advancePhase(me.phase, step, me.gs);
       if (me.speed > 0.15) { let dy = Math.atan2(me.vx, me.vz) - me.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); me.yaw += dy * Math.min(1, dt * 10); }

@@ -18,7 +18,7 @@ const ss = (t: number) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** a cubic Hermite from (0,p0) to (1,p1) with slopes m0, m1 (per unit t) */
 const herm = (p0: number, p1: number, m0: number, m1: number, t: number) => { const t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * p0 + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * p1 + (t3 - t2) * m1; };
-export const LEG_REACH = 0.87, STANCE = 0.6, STEP_MAX = 0.48;
+export const LEG_REACH = 0.87, STANCE = 0.6, STEP_MAX = 0.48, STEP_BRISK = 0.6;
 export interface Foot { x: number; y: number; z: number; /** toe-up positive, radians */ pitch: number; /** toe-out positive, radians */ yaw: number }
 export interface ArmSwing { flex: number; elbow: number }
 export interface Pelvis { x: number; y: number; yaw: number; roll: number }
@@ -53,11 +53,13 @@ export function contactZ(u: number, l: number): number { const S = 2 * l, h0 = 0
 // ---- the pelvis
 /** how big the walking motion is: 0 standing, 1 a normal walk */
 export const amp = (v: number) => clamp(v / 1.2, 0, 1);
+/** 0 at an easy walk, 1 at a brisk, purposeful one (about 2 m/s): the stride lengthens, the hips drop a little more, the arms swing and bend more and the body leans in */
+export const brisk = (v: number) => ss((v - 1.35) / 0.65);
 /** how much of the walk replaces the standing pose (so starting and stopping blend, with no snap) */
 export const blend = (v: number) => ss((v - 0.04) / 0.3);
-export const hipHeight = (u: number, v: number) => { const k = amp(v); return STAND_HIP - 0.008 * k - 0.032 * k * (0.5 + 0.5 * Math.cos(2 * TAU * u)); };
+export const hipHeight = (u: number, v: number) => { const k = amp(v); return STAND_HIP - (0.008 + 0.012 * brisk(v)) * k - (0.032 + 0.008 * brisk(v)) * k * (0.5 + 0.5 * Math.cos(2 * TAU * u)); };
 /** the pelvis at cycle fraction u: it rises and falls twice per cycle, sways over the standing leg, turns with the forward leg and drops on the swinging side */
-export function pelvisAt(u: number, v: number): Pelvis { const k = amp(v), ph = TAU * u; return { x: 0.012 * k * Math.sin(ph), y: hipHeight(u, v), yaw: -0.045 * k * Math.cos(ph), roll: 0.04 * k * Math.sin(ph) }; }
+export function pelvisAt(u: number, v: number): Pelvis { const b = brisk(v), k = amp(v) * (1 + 0.25 * b), ph = TAU * u; return { x: 0.012 * k * Math.sin(ph), y: hipHeight(u, v), yaw: -0.045 * k * Math.cos(ph), roll: 0.04 * k * Math.sin(ph) }; }
 /** the hip joint of one side (s = +1 left, -1 right) given the pelvis, in the body frame */
 export function hipJoint(p: Pelvis, s: number, half: number): { x: number; y: number; z: number } {
   const x = s * half, cy = Math.cos(p.yaw), sy = Math.sin(p.yaw), cr = Math.cos(p.roll), sr = Math.sin(p.roll);
@@ -70,7 +72,7 @@ const REACH_OK = Math.max(LEG_REACH - 0.0012, Math.hypot(HIP_Z - ANKLE_Z, STAND_
 const limit = new Map<number, number>();
 const stepAt = (kq: number): number => {
   const hit = limit.get(kq); if (hit !== undefined) return hit;
-  let l = clamp(0.12 + 0.34 * kq, 0.08, STEP_MAX);
+  let l = clamp(0.12 + 0.34 * kq, 0.08, STEP_MAX + (STEP_BRISK - STEP_MAX) * brisk(kq));
   const ok = (l: number) => { for (let i = 0; i < 80; i++) { const u = i / 80, p = pelvisAt(u, kq); for (const [uu, s] of [[u, 1], [u + 0.5, -1]]) { const a = ankle(uu, l), h = hipJoint(p, s, 0.095); if (Math.hypot(h.x - s * feetWidth(amp(kq)), h.y - a.y, h.z - (a.z + HIP_Z)) > REACH_OK) return false; } } return true; };
   if (!ok(l)) { let lo = 0.08, hi = l; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (ok(m)) lo = m; else hi = m; } l = lo; }
   limit.set(kq, l); return l;
@@ -92,11 +94,11 @@ export function walkPose(u: number, v: number, seed = 0): WalkPose {
   const foot = (a: { z: number; y: number; pitch: number }, s: number): Foot => ({ x: s * width, y: a.y, z: a.z + HIP_Z, pitch: a.pitch, yaw: s * toeOut });
   const pelvis = pelvisAt(u, v), roll = pelvis.roll;
   const spineYaw = 0.045 * k * Math.cos(ph), spineRoll = -0.5 * roll;
-  const arm = (uu: number): ArmSwing => { const f = -0.28 * k * Math.cos(TAU * uu); return { flex: f, elbow: k * (0.2 + 0.35 * Math.max(0, f / 0.28)) }; };
+  const bk = brisk(v), amax = 0.28 * (1 + 0.4 * bk), arm = (uu: number): ArmSwing => { const f = -amax * k * Math.cos(TAU * uu); return { flex: f, elbow: k * (0.2 + 0.25 * bk + 0.35 * Math.max(0, f / amax)) }; };
   void seed; void W;
   return {
     feet: [foot(right, -1), foot(left, 1)], pelvis, spineYaw, spineRoll,
-    head: { yaw: -spineYaw * 0.8, roll: -(roll + spineRoll) * 0.7, pitch: 0.018 * k * Math.cos(2 * ph + 0.7) }, arms: [arm(u + 0.5), arm(u)], lean: 0.035 * k, step: l,
+    head: { yaw: -spineYaw * 0.8, roll: -(roll + spineRoll) * 0.7, pitch: 0.018 * k * Math.cos(2 * ph + 0.7) }, arms: [arm(u + 0.5), arm(u)], lean: 0.035 * k + 0.04 * bk, step: l,
   };
 }
 /** standing: the weight drifts slowly from foot to foot, the hips rock a little */
