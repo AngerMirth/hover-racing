@@ -13,7 +13,7 @@ test('a planted foot never slides: in the body frame it moves back at exactly th
 });
 test('the foot always lands heel first, rolls and leaves toe last; it clears the ground in the swing', () => {
   const l = stepLength(1.3);
-  assert.ok(ankle(0, l).pitch > 0.1, 'toe up at heel strike'); assert.ok(ankle(0.5, l).pitch < -0.2, 'heel up before toe-off');
+  assert.ok(ankle(0, l).pitch > 0.1, 'toe up at heel strike'); assert.ok(ankle(0.58, l).pitch < -0.4, 'heel up before toe-off');
   let peak = 0; for (let u = STANCE; u < 1; u += 0.01) peak = Math.max(peak, ankle(u, l).y); assert.ok(peak > 0.1 && peak < 0.25, `swing height ${peak.toFixed(3)}`);
   for (let u = 0; u < 1; u += 0.01) { const a = ankle(u, l); assert.ok(a.y > 0.03, 'never below the floor'); }
 });
@@ -26,7 +26,7 @@ test('every pose is within the leg reach (no stretched knee, no floating foot)',
 test('the pelvis bobs twice per cycle (about 3-6 cm), sways once, and the stride grows with speed', () => {
   const ys = [], xs = []; for (let u = 0; u < 1; u += 0.01) { const p = pelvisAt(u, 1.3); ys.push(p.y); xs.push(p.x); }
   const range = (a: number[]) => Math.max(...a) - Math.min(...a);
-  assert.ok(range(ys) > 0.03 && range(ys) < 0.06, `bob ${range(ys).toFixed(3)}`); assert.ok(range(xs) > 0.025 && range(xs) < 0.06, `sway ${range(xs).toFixed(3)}`);
+  assert.ok(range(ys) > 0.03 && range(ys) < 0.06, `bob ${range(ys).toFixed(3)}`); assert.ok(range(xs) > 0.02 && range(xs) < 0.06, `sway ${range(xs).toFixed(3)}`);
   assert.ok(Math.abs(pelvisAt(0.1, 1.3).y - pelvisAt(0.6, 1.3).y) < 1e-9, 'bob repeats every half cycle');
   assert.ok(pelvisAt(0, 1.3).y < pelvisAt(0.25, 1.3).y, 'lowest with both feet down, highest at mid-stance');
   assert.ok(stride(0.5) < stride(1) && stride(1) < stride(1.6)); assert.ok(stride(1.3) > 0.9 && stride(1.3) < 1.7, `stride ${stride(1.3).toFixed(2)}`);

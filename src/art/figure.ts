@@ -275,7 +275,7 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
         if (f.feet) { const q = f.feet[i]; tx = q.x; ty = q.y; tz = q.z; pitch = 0.1; yaw = 0; }
         else if (W) { const q = W.feet[i]; tx = mix(l.s * 0.105, q.x); ty = mix(ANKLE_Y, q.y); tz = mix(ANKLE_Z, q.z); pitch = mix(0, q.pitch); yaw = mix(l.s * 0.12, q.yaw); }
         else { tx = l.s * 0.105; ty = ANKLE_Y; tz = ANKLE_Z; }
-        const r = ik(hip, v3(tx, ty, tz), T, S, f.feet ? v3(0, 1, 0.3) : v3(0, 0.2, 1)); legJ[i] = { hip, mid: r.mid, end: r.end }; placeO(l.th, hip, r.mid, l.s, 0.2); placeO(l.sh, r.mid, r.end, l.s, 0.2);
+        const r = ik(hip, v3(tx, ty, tz), T, S, f.feet ? v3(0, 1, 0.3) : v3(l.s * 0.12, 0.2, 1)); legJ[i] = { hip, mid: r.mid, end: r.end }; placeO(l.th, hip, r.mid, l.s, 0.2); placeO(l.sh, r.mid, r.end, l.s, 0.2);
         // the foot object's origin is 0.06 ahead of the ankle: turn it, then put the ankle back where the leg ends
         l.foot.rotation.set(-pitch, yaw, 0); l.foot.position.set(0, 0, 0.06).applyEuler(l.foot.rotation).add(v3(r.end.x, ty + (shoeNow.hgt - 1) * 0.0375, r.end.z));
       });

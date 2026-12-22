@@ -18,36 +18,37 @@ const ss = (t: number) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** a cubic Hermite from (0,p0) to (1,p1) with slopes m0, m1 (per unit t) */
 const herm = (p0: number, p1: number, m0: number, m1: number, t: number) => { const t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * p0 + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * p1 + (t3 - t2) * m1; };
-/** smooth interpolation through [u, value] keys (Catmull-Rom): the speed never drops to zero at a key, so the foot flows instead of stepping */
-const key = (k: [number, number][], u: number) => {
-  if (u <= k[0][0]) return k[0][1]; if (u >= k[k.length - 1][0]) return k[k.length - 1][1];
-  let i = 1; while (u > k[i][0]) i++;
-  const [u0, v0] = k[i - 1], [u1, v1] = k[i], h = u1 - u0, slope = (j: number) => (j <= 0 ? (k[1][1] - k[0][1]) / (k[1][0] - k[0][0]) : j >= k.length - 1 ? (k[j][1] - k[j - 1][1]) / (k[j][0] - k[j - 1][0]) : (k[j + 1][1] - k[j - 1][1]) / (k[j + 1][0] - k[j - 1][0]));
-  return herm(v0, v1, slope(i - 1) * h, slope(i) * h, (u - u0) / h);
-};
-
-export const LEG_REACH = 0.87, STANCE = 0.6, STEP_MAX = 0.53;
+export const LEG_REACH = 0.87, STANCE = 0.6, STEP_MAX = 0.48;
 export interface Foot { x: number; y: number; z: number; /** toe-up positive, radians */ pitch: number; /** toe-out positive, radians */ yaw: number }
 export interface ArmSwing { flex: number; elbow: number }
 export interface Pelvis { x: number; y: number; yaw: number; roll: number }
 export interface WalkPose { feet: [Foot, Foot]; pelvis: Pelvis; spineYaw: number; spineRoll: number; head: { yaw: number; roll: number; pitch: number }; arms: [ArmSwing, ArmSwing]; lean: number; step: number }
 
-// stance: where along the sole the body weight is (zc, from the ankle) and the foot's pitch, by fraction of the cycle since the heel landed
-const PHI: [number, number][] = [[0, 12 * D], [0.08, 0], [0.4, 0], [0.5, -20 * D], [STANCE, -40 * D]];
-const ZC: [number, number][] = [[0, -0.065], [0.08, -0.02], [0.4, 0], [0.5, 0.09], [STANCE, 0.15]];
+// The planted foot, done the way a real foot works: the heel lands and stays put while the foot lowers flat (pivot = the heel), the whole foot stays put while the body passes over it,
+// then the heel lifts with the ball of the foot staying put (pivot = the ball). In the world the pivot point never moves; in the body's frame it slides back at exactly the walking speed.
+// So the ankle moves forward a little as the heel rises, and never scoots back. (The old model slid the contact point along the sole, which skated the foot backwards.)
+const HEEL = 0.065, BALL = 0.12, HEEL_END = 0.1, TOE_START = 0.4;
+/** foot pitch (toe up positive) by cycle fraction: lowers onto the heel, flat while the body passes over, then the heel rises with growing speed */
+const pitchAt = (u: number) => (u < HEEL_END ? 12 * D * (1 - u / HEEL_END) ** 2 : u < TOE_START ? 0 : -42 * D * ((u - TOE_START) / (STANCE - TOE_START)) ** 2);
+/** the ankle in the stride's own frame (x forward from where the heel landed) */
+const stanceAnkle = (u: number) => {
+  const phi = pitchAt(u), c = Math.cos(phi), s = Math.sin(phi), h = ANKLE_Y;
+  if (u < TOE_START) return { x: HEEL * c - h * s, y: HEEL * s + h * c, phi };           // pivoting about the heel (or flat)
+  return { x: HEEL + BALL + (-BALL * c - h * s), y: -BALL * s + h * c, phi };            // pivoting about the ball
+};
 /** the body-frame ankle of one foot, `u` = fraction of the cycle since its heel landed, `l` = step length */
 export function ankle(u: number, l: number): { z: number; y: number; pitch: number } {
-  u = ((u % 1) + 1) % 1; const S = 2 * l, c0 = -0.03, xc0 = 0.25 * S + c0, h = ANKLE_Y;
-  const at = (uu: number) => { const phi = key(PHI, uu), zc = key(ZC, uu), xc = xc0 - S * uu; return { z: xc - (zc * Math.cos(phi) + h * Math.sin(phi)), y: h * Math.cos(phi) - zc * Math.sin(phi), pitch: phi }; };
-  if (u <= STANCE) return at(u);
-  const a = at(STANCE), b = at(0), w = (u - STANCE) / (1 - STANCE), sw = 1 - STANCE, e = 0.002;
+  u = ((u % 1) + 1) % 1; const S = 2 * l, h0 = 0.25 * S - HEEL - 0.02;
   type Q = { z: number; y: number; pitch: number };
+  const at = (uu: number): Q => { const q = stanceAnkle(uu); return { z: h0 + q.x - S * uu, y: q.y, pitch: q.phi }; };
+  if (u <= STANCE) return at(u);
+  const a = at(STANCE), b = at(0), w = (u - STANCE) / (1 - STANCE), sw = 1 - STANCE, e = 0.0005;
   const d0 = (f: (x: Q) => number) => ((f(at(STANCE)) - f(at(STANCE - e))) / e) * sw, d1 = (f: (x: Q) => number) => ((f(at(e)) - f(at(0))) / e) * sw; // the stance curve's slopes at both ends of the swing, so the foot never changes speed or direction abruptly
   const z0 = d0((q) => q.z), z1 = d1((q) => q.z), y0 = d0((q) => q.y), y1 = d1((q) => q.y), p0 = d0((q) => q.pitch), p1 = d1((q) => q.pitch);
   return { z: herm(a.z, b.z, z0, z1, w), y: herm(a.y, b.y, y0, y1, w) + 0.015 * Math.pow(Math.sin(Math.PI * w), 1.5), pitch: herm(a.pitch, b.pitch, p0, p1, w) };
 }
-/** the point of the sole on the ground in the body frame while the foot is planted (constant in the world = it moves back at S per cycle) */
-export function contactZ(u: number, l: number): number { const a = ankle(u, l), phi = key(PHI, u), zc = key(ZC, u); return a.z + (zc * Math.cos(phi) + ANKLE_Y * Math.sin(phi)); }
+/** the point of the sole that is on the ground (the heel, then the ball) in the body frame while the foot is planted: fixed in the world, so it moves back at exactly S per cycle */
+export function contactZ(u: number, l: number): number { const S = 2 * l, h0 = 0.25 * S - HEEL - 0.02; return h0 + (u < TOE_START ? 0 : HEEL + BALL) - S * u; }
 
 // ---- the pelvis
 /** how big the walking motion is: 0 standing, 1 a normal walk */
@@ -56,14 +57,14 @@ export const amp = (v: number) => clamp(v / 1.2, 0, 1);
 export const blend = (v: number) => ss((v - 0.04) / 0.3);
 export const hipHeight = (u: number, v: number) => { const k = amp(v); return STAND_HIP - 0.008 * k - 0.032 * k * (0.5 + 0.5 * Math.cos(2 * TAU * u)); };
 /** the pelvis at cycle fraction u: it rises and falls twice per cycle, sways over the standing leg, turns with the forward leg and drops on the swinging side */
-export function pelvisAt(u: number, v: number): Pelvis { const k = amp(v), ph = TAU * u; return { x: 0.018 * k * Math.sin(ph), y: hipHeight(u, v), yaw: -0.06 * k * Math.cos(ph), roll: 0.05 * k * Math.sin(ph) }; }
+export function pelvisAt(u: number, v: number): Pelvis { const k = amp(v), ph = TAU * u; return { x: 0.012 * k * Math.sin(ph), y: hipHeight(u, v), yaw: -0.045 * k * Math.cos(ph), roll: 0.04 * k * Math.sin(ph) }; }
 /** the hip joint of one side (s = +1 left, -1 right) given the pelvis, in the body frame */
 export function hipJoint(p: Pelvis, s: number, half: number): { x: number; y: number; z: number } {
   const x = s * half, cy = Math.cos(p.yaw), sy = Math.sin(p.yaw), cr = Math.cos(p.roll), sr = Math.sin(p.roll);
   const x1 = x * cr, y1 = x * sr; // roll about z
   return { x: p.x + x1 * cy + HIP_Z * sy, y: p.y + y1, z: -x1 * sy + HIP_Z * cy };
 }
-const feetWidth = (k: number) => 0.105 - 0.03 * k;
+const feetWidth = (k: number) => 0.105 - 0.01 * k;
 /** the leg may be a hair longer than standing (which is itself almost straight) but never past its reach */
 const REACH_OK = Math.max(LEG_REACH - 0.0012, Math.hypot(HIP_Z - ANKLE_Z, STAND_HIP - ANKLE_Y) + 0.0004);
 const limit = new Map<number, number>();
@@ -90,7 +91,7 @@ export function walkPose(u: number, v: number, seed = 0): WalkPose {
   const toeOut = 0.1 * (1 - 0.5 * k), width = feetWidth(k);
   const foot = (a: { z: number; y: number; pitch: number }, s: number): Foot => ({ x: s * width, y: a.y, z: a.z + HIP_Z, pitch: a.pitch, yaw: s * toeOut });
   const pelvis = pelvisAt(u, v), roll = pelvis.roll;
-  const spineYaw = 0.06 * k * Math.cos(ph), spineRoll = -0.5 * roll;
+  const spineYaw = 0.045 * k * Math.cos(ph), spineRoll = -0.5 * roll;
   const arm = (uu: number): ArmSwing => { const f = -0.28 * k * Math.cos(TAU * uu); return { flex: f, elbow: k * (0.2 + 0.35 * Math.max(0, f / 0.28)) }; };
   void seed; void W;
   return {
