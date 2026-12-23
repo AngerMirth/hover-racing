@@ -8,6 +8,7 @@ import { makeScatter, type Spot } from './scatter.ts';
 import { BRANDS, drawBrand, brandMaterial, type Brand } from '../art/brands.ts';
 import { type Track, elevAt, groundHeight, halfAt, sampleAt, project } from './track.ts';
 import { PIT, laneOuter, leftHalf, pitGeo, wallT, zoneD } from './pit.ts';
+import { type PitBox, buildPitBoxes } from '../art/pitbox.ts';
 
 const FONT = "'Chakra Petch', 'Arial Narrow', sans-serif";
 const repeat = (t: THREE.Texture) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
@@ -74,7 +75,7 @@ function skyTexture() {
   });
 }
 
-export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
+export function buildTrackScene(t: Track, environment: THREE.Texture | null, boxes: PitBox[] = []) {
   const scene = new THREE.Scene(), r = rng(7);
   scene.environment = environment; scene.environmentIntensity = 0.3;
   scene.background = new THREE.Color(HAZE);
@@ -210,11 +211,12 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
 
   // the pit road (race/pit.ts): entry road, lane and exit road as one carriageway beside the track, with the pit wall between them and the box markings along the lane
   {
-    const g = pitGeo(t), s0 = g.sa, s1 = g.sa + g.span, rowS = s0 + PIT.run, rowE = rowS + PIT.boxes * PIT.boxW;
+    const g = pitGeo(t), s0 = g.sa, s1 = g.sa + g.span;
     const laneTex = repeat(canvas(256, 256, (c) => {
       c.fillStyle = '#626b84'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#59627a'; for (let y = 0; y < 256; y += 128) c.fillRect(10, y, 236, 64);
       c.fillStyle = INK; c.fillRect(0, 0, 4, 256); c.fillRect(252, 0, 4, 256); c.fillStyle = '#fff3d6'; c.fillRect(4, 0, 8, 256); c.fillRect(244, 0, 8, 256);
-      c.fillStyle = '#ffc23d'; for (let y = 0; y < 256; y += 64) c.fillRect(150, y + 8, 7, 30); // the edge of the fast strip
+      c.fillStyle = '#ffc23d'; for (let y = 0; y < 256; y += 64) c.fillRect(104, y + 8, 5, 30); // the edge of the fast lane
+      c.fillStyle = INK; c.fillRect(208, 0, 3, 256); c.fillStyle = 'rgba(255,243,214,.22)'; c.fillRect(211, 0, 33, 256); // the crews' apron along the garages
     }));
     scene.add(ribbon(t, s0, s1, 4, 3, (s, i) => { const hl = leftHalf(t, s), T = wallT(t, s), o = laneOuter(t, s); return [-(hl + T + (i / 4) * (o - hl - T)), elevAt(t, s) - 0.005]; }, 20, tn('#ffffff', { map: laneTex })));
     // the pit wall: thick, with a steel top and a plain lane-side face (the track-side face is the ordinary barrier above)
@@ -224,15 +226,14 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-(leftHalf(t, s) + wallT(t, s)), (1 - i) * h * fh(s) + elevAt(t, s)], 1, wallM));
     // the garages' side of the lane: a low wall along its outer edge
     const outerWall = tn('#8d86a0'); scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-laneOuter(t, s), i * 1.1 + elevAt(t, s)], 1, outerWall), ribbon(t, s0, s1, 1, 3, (s, i) => [-laneOuter(t, s) - i * 0.5, 1.1 + elevAt(t, s) + 0.01], 1, steelM));
-    // the boxes: a painted rectangle for every car along the outer side of the lane
-    const boxTex = repeat(canvas(128, 256, (c) => { c.strokeStyle = '#fff3d6'; c.lineWidth = 9; c.strokeRect(6, 6, 116, 244); c.fillStyle = 'rgba(255,194,61,.5)'; c.fillRect(6, 120, 116, 14); }));
-    const boxMat = tn('#ffffff', { map: boxTex, transparent: true, depthWrite: false }); boxMat.polygonOffset = true; boxMat.polygonOffsetFactor = -3; boxMat.polygonOffsetUnits = -6;
-    scene.add(ribbon(t, rowS, rowE, 1, 3, (s, i) => [-(g.W + PIT.col - 3.4 + i * 6.8), elevAt(t, s) + 0.03], PIT.boxW, boxMat));
     // the speed-limiter line across the entry and a 'PIT' board on the wall: painted for the player to see where the lane begins
     const entryTex = repeat(canvas(64, 64, (c) => { c.fillStyle = '#ffc23d'; c.fillRect(0, 0, 64, 64); c.fillStyle = INK; c.fillRect(0, 0, 64, 6); c.fillRect(0, 58, 64, 6); for (let k = -64; k < 128; k += 32) { c.beginPath(); c.moveTo(k, 64); c.lineTo(k + 16, 64); c.lineTo(k + 48, 0); c.lineTo(k + 32, 0); c.fill(); } }));
     const eMat = tn('#ffffff', { map: entryTex }); eMat.polygonOffset = true; eMat.polygonOffsetFactor = -3; eMat.polygonOffsetUnits = -6;
     scene.add(ribbon(t, s0 + PIT.run - 6, s0 + PIT.run, 1, 1, (s, i) => [-(g.W + PIT.wall + i * PIT.lane), elevAt(t, s) + 0.03], 3, eMat));
   }
+
+  // a box for every car, numbered, and the light marker over the player's
+  const pits = buildPitBoxes(t, boxes); scene.add(pits.group);
 
   // repeated trackside objects give the eye something to measure speed against
   const scatter = makeScatter(scene);
@@ -261,7 +262,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const arrows = [new THREE.MeshBasicMaterial({ map: arrow(-1), side: THREE.DoubleSide }), new THREE.MeshBasicMaterial({ map: arrow(1), side: THREE.DoubleSide })];
   let last = -100;
   for (const p of t.samples) if (Math.abs(p.k) > 1 / 85 && p.s - last > 16) {
-    const left = p.k > 0, lat = (left ? -1 : 1) * (halfAt(t, p.s) + 0.9), o = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.2), arrows[left ? 0 : 1]);
+    const left = p.k > 0; if (left && zoneD(t, p.s) >= 0) continue; const lat = (left ? -1 : 1) * (halfAt(t, p.s) + 0.9), o = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.2), arrows[left ? 0 : 1]);
     o.position.set(p.x + p.tz * lat, 2.5 + elevAt(t, p.s), p.z - p.tx * lat); o.rotation.y = Math.atan2(-p.tx, -p.tz) + (left ? -0.5 : 0.5); scene.add(o); last = p.s;
   }
 
@@ -294,12 +295,13 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const venue = buildVenue({ scene, t, bounds: { x0, x1, z0, z1 }, full: identity === 'prestige', landY });
   gantries.push(...venue.gantries);
 
+  const inPaddock = (x: number, z: number) => { const q = project(t, x, z).sample; if (zoneD(t, q.s) < 0) return false; const lat = (x - q.x) * q.tz - (z - q.z) * q.tx; return lat < 0 && -lat < laneOuter(t, q.s) + 72; };
   // the land beyond the barriers: stylised trees (a trunk and a cone or two) in teal, green and gold, standing on the level of the land
   const trees: Spot[] = [], canopies: Spot[] = [], bushes: Spot[] = [], palette = ['#2fa39a', '#4cb86a', '#3a9f5a', '#e0a23a', '#2f8f8a'];
   for (let s = 6; s < t.length; s += 9 + r() * 12) {
     const a = sampleAt(t, s), side = r() < 0.5 ? 1 : -1, h = halfAt(t, s), drop = Math.max(10, (elevAt(t, s) - gy) * 3), lat = side * (h + 7 + drop + 4 + r() * 38);
     const x = a.x + a.tz * lat, z = a.z - a.tx * lat, near = project(t, x, z), d = Math.hypot(x - near.sample.x, z - near.sample.z), nh = halfAt(t, near.sample.s), nd = Math.max(10, (elevAt(t, near.sample.s) - gy) * 3);
-    if (d < nh + 7 + nd + 3 || (identity === 'remote' && r() < 0.55)) continue;
+    if (d < nh + 7 + nd + 3 || inPaddock(x, z) || (identity === 'remote' && r() < 0.55)) continue;
     const k = 0.8 + r() * 0.8, ry = r() * 6;
     const ly = landY(x, z), round = r() < 0.45; trees.push({ x, y: ly + 1 * k, z, sx: k, sy: k, sz: k, ry });
     (round ? bushes : canopies).push({ x, y: ly + (round ? 3.6 : 4.2) * k, z, sx: k, sy: k * (round ? 1.15 : 1), sz: k, ry, c: palette[(r() * palette.length) | 0] });
@@ -333,7 +335,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const viaduct = identity === 'urban' ? planViaduct() : null;
   for (let tries = 0; towers.length < want && tries < 9000; tries++) {
     const x = x0 - 300 + r() * (x1 - x0 + 600), z = z0 - 300 + r() * (z1 - z0 + 600), near = project(t, x, z), d = Math.hypot(x - near.sample.x, z - near.sample.z);
-    if (d < (identity === 'urban' ? 66 : 72) || (viaduct && viaduct.near(x, z, 34))) continue;
+    if (d < (identity === 'urban' ? 66 : 72) || inPaddock(x, z) || (viaduct && viaduct.near(x, z, 34))) continue;
     const h = identity === 'urban' ? (d < 120 ? 16 + r() * 30 : 34 + r() * 100) : d < 90 ? 6 + r() * 14 : 18 + r() * 60, v = (r() * 4) | 0; towers.push({ v, x, y: landY(x, z) + h / 2, z, sx: 9 + r() * 16, sy: h, sz: 9 + r() * 16, ry: r() * 3, c: pastel[(r() * pastel.length) | 0] });
   }
   // four silhouettes: a slab, a stepped tower, a drum with a crown, and a tapering spire with a mast
@@ -420,7 +422,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   let cnext = 0;
   let wdx = 0, wdz = 1;
   return {
-    scene, key, gantries,
+    scene, key, gantries, pits,
     /** Keep the sky centred on the camera. */
     follow(pos: THREE.Vector3) { dome.position.copy(pos); },
     /** Everything alive in the world, as a pure function of the race clock: light drift, flags, crowds, screens, traffic. */

@@ -9,7 +9,7 @@ import { type Layout, type Track, createTrack, groundHeight, halfAt, roughness, 
 import { KESTREL } from '../race/kestrel.ts';
 import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
-import { ahead, pitApproach, pitGeo, pitPilot, zoneD } from '../race/pit.ts';
+import { ahead, pitApproach, pitGeo, pitPilot, zoneD, boxS } from '../race/pit.ts';
 import { bakeFarShadow } from '../race/farshadow.ts';
 import { createSpeedBlur } from '../art/speedblur.ts';
 import { createAnimeFx } from '../art/anime.ts';
@@ -58,7 +58,7 @@ export function startRace(o: RaceOptions) {
   const approaches = field.map((f) => f.approach), names = new Map(entry.drivers.map((d) => [d.id, d.name])), byId = new Map(race.cars.map((c) => [c.id, c]));
   const pilots = entry.drivers.map((d) => createAi(d));
 
-  const built0 = performance.now(), view = buildTrackScene(TRACK, o.environment), farBake = bakeFarShadow(o.renderer, view.scene, TRACK, SUN); // the fixed scenery's shadows for the whole circuit, baked before any car exists
+  const built0 = performance.now(), view = buildTrackScene(TRACK, o.environment, o.qualifying ? [] : race.cars.map((c, i) => ({ bay: c.bay, number: entry.cars[i].build.number, color: LIVERIES[entry.cars[i].build.livery]?.base ?? '#888888', player: i === pi }))), farBake = bakeFarShadow(o.renderer, view.scene, TRACK, SUN); // the fixed scenery's shadows for the whole circuit, baked before any car exists
   const models: { full: CarModel; proxy: CarModel["proxy"]; fs: FadeState; ps: FadeState; sig: string; body: boolean; fvis: boolean; pvis: boolean }[] = race.cars.map((c, i) => {
     const full = buildCar(entry.cars[i].build), proxy = full.proxy; view.scene.add(full.group, proxy.group); const fs: FadeState = { v: 1, dir: 1 }, ps: FadeState = { v: 0, dir: -1 }; attachFade(full.group, fs); attachFade(proxy.group, ps); return { full, proxy, fs, ps, sig: damageSig(c.dmg), body: true, fvis: true, pvis: false };
   });
@@ -321,7 +321,7 @@ export function startRace(o: RaceOptions) {
       const w = $('racecanvas'); camera.aspect = w.clientWidth / Math.max(1, w.clientHeight);
       if (!paused) {
         t += dt; if (held) acc = 0; else if (introT < INTRO) { introT = Math.min(INTRO, introT + dt); introEl.classList.toggle('out', introT > INTRO - 0.4); if (introT >= INTRO) { introEl.hidden = true; raceEl.classList.remove('intro'); } } else acc += dt; while (acc >= STEP) { if (!settling) tick(); acc -= STEP; } checkEnd();
-        bannerFor -= dt; shake *= Math.exp(-7 * dt); view.tick(dt); view.update(t, boardInfo);
+        bannerFor -= dt; shake *= Math.exp(-7 * dt); view.pits.update(t, { active: pitReq || car.wantPit || car.road, serving: !!car.pit, dist: ahead(TRACK, car.s, boxS(TRACK, car.bay)), warm: held }); view.tick(dt); view.update(t, boardInfo);
       }
       // draw between the last two simulation steps so motion stays smooth on any screen
       const a = Math.min(1, acc / STEP);

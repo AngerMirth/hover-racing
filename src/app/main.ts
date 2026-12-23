@@ -7,10 +7,12 @@ import { toon } from '../art/toon.ts';
 import { buildGarage } from './garage.ts';
 import { createChatter, type Line } from './chatter.ts';
 import { createStage } from '../art/stage.ts';
+import { createBay } from '../art/bay.ts';
 import { LIGHT, LIGHT_DIR, applyTokens } from '../art/tokens.ts';
 import { syncOutline } from '../art/toon.ts';
 import { type LookTarget, workshopArt } from '../art/workshop.ts';
-import { DIO, createDiorama } from '../art/diorama.ts';
+import { DIO, MON_BEZEL, SCREEN_H, SCREEN_W, createDiorama } from '../art/diorama.ts';
+import { standingsScreen } from './standscreen.ts';
 import { createHome } from '../art/home.ts';
 import { defaultHome, readHomes, type HomeSave } from '../home/grid.ts';
 import { createDecor } from './decor.ts';
@@ -64,7 +66,7 @@ async function start() {
   const hot0: Record<string, [string, string]> = {}; for (const id of ['hot-track', 'hot-standings', 'hot-configure', 'hot-report']) { const h = $(id); hot0[id] = [h.style.getPropertyValue('--x'), h.style.getPropertyValue('--y')]; }
   let car: CarModel | null = null, t = 0, yaw = 0.72, pitch = 0.27, dist = 9.4, spin = true, carYaw = 0.8;
   const rebuild = () => { car?.dispose(); if (car) scene.remove(car.group); car = buildCar(build()); scene.add(car.group); car.update(t, 1, drive()); };
-  Object.assign((window as unknown as { __hover: object }).__hover, { fz: (v: number | null) => dio._fz(v), proj: (x: number, y: number, z: number) => { const v = new THREE.Vector3(x, y, z).project(camera), r = renderer.domElement.getBoundingClientRect(); return [r.left + (v.x * 0.5 + 0.5) * r.width, r.top + (-v.y * 0.5 + 0.5) * r.height]; }, venue: (v: 'hq' | 'circuit') => { dio.setVenue(v); modeUi(); }, skip: (n: number) => { t += n; }, visit: (seed: number) => shop.newVisit(seed, t), reduce: (on: boolean) => shop.reduce(on), look: (to: LookTarget) => shop.look(to, t), focus: (on: boolean) => shop.focus(on, true), home: () => home, decor: () => decor, raceScene: () => race?.scene ?? null, raceView: () => race?.view ?? null, raceCamera: () => race?.camera ?? null }); // test hooks
+  Object.assign((window as unknown as { __hover: object }).__hover, { orbit: (y: number, p: number, d: number) => { yaw = y; pitch = p; dist = d; spin = false; }, fz: (v: number | null) => dio._fz(v), proj: (x: number, y: number, z: number) => { const v = new THREE.Vector3(x, y, z).project(camera), r = renderer.domElement.getBoundingClientRect(); return [r.left + (v.x * 0.5 + 0.5) * r.width, r.top + (-v.y * 0.5 + 0.5) * r.height]; }, venue: (v: 'hq' | 'circuit') => { dio.setVenue(v); modeUi(); }, skip: (n: number) => { t += n; }, visit: (seed: number) => shop.newVisit(seed, t), reduce: (on: boolean) => shop.reduce(on), look: (to: LookTarget) => shop.look(to, t), focus: (on: boolean) => shop.focus(on, true), home: () => home, decor: () => decor, raceScene: () => race?.scene ?? null, raceView: () => race?.view ?? null, raceCamera: () => race?.camera ?? null }); // test hooks
   let race: ReturnType<typeof startRace> | null = null;
   const input = createInput({ ride: () => { if (race) return race.cycleRide(nextRide); save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused, pit: () => race?.togglePit() });
   const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: !inspect });
@@ -101,9 +103,12 @@ async function start() {
   const rm = matchMedia('(prefers-reduced-motion: reduce)'); shop.reduce(rm.matches); rm.addEventListener('change', () => shop.reduce(rm.matches));
   /** `look`: what the mechanic glances at while she speaks; `talk`: reserved for a true interactive conversation (the scene pushes in on her). Nothing uses it yet: one-liners and mutters never take over the scene. */
   type SayOpts = { look?: LookTarget; talk?: boolean };
-  let unsaid: [Line, SayOpts] | null = null; // said while the car was being configured (she is out of the picture): kept for when the garage comes back
+  let unsaid: [Line, SayOpts] | null = null; // said while the player is somewhere else (or the car is being configured, and she is out of the picture): kept for when they are next in the garage
+  /** she only speaks to someone who is in the garage with her: not from across the facility */
+  const inGarage = () => view === 'workshop' && !race && !homeOn && (!d3 || roomNow === 'garage');
+  let wasInGarage = false, greetAt = 0;
   const say = (l: Line, o: SayOpts = {}) => {
-    if (inspect) { unsaid = [l, o]; return; }
+    if (inspect || !inGarage()) { unsaid = [l, o]; return; }
     shop.setMood(l.mood); shop.gesture(l.gesture); if (o.look) shop.look(o.look, t); if (o.talk && !panel) shop.focus(true); bubble.textContent = l.text; placeBubble(); bubble.classList.add('show');
     clearTimeout(bubbleTimer); bubbleTimer = window.setTimeout(() => { bubble.classList.remove('show'); shop.setMood('focused'); shop.focus(false); }, Math.min(9000, 3800 + l.text.length * 45));
   };
@@ -214,13 +219,13 @@ async function start() {
   el.addEventListener('pointerup', (e) => {
     if (downAt && !race && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 5 && !paused) {
       const hot = hotAt(e); if (hot) { downAt = null; drag = null; hover(null); $(hot).click(); return; }
-      const mech = overMech(e), rm = roomAt(e); if (mech) say(chatter.poke(), { look: 'viewer' });
+      const mech = overMech(e), rm = roomAt(e); if (mech && inGarage()) say(chatter.poke(), { look: 'viewer' }); // from the whole facility a click on her walks in to the garage instead
       if (d3 && !inspect) { if (rm && rm !== roomNow) setFocus(rm); else if (!rm && !mech && roomNow) setFocus(null); }
     }
     downAt = null; drag = null;
   });
   el.addEventListener('pointercancel', () => (drag = null));
-  el.addEventListener('wheel', (e) => { if (view !== 'workshop' || race || paused || !inspect) return; e.preventDefault(); dist = Math.min(18, Math.max(6, dist + e.deltaY * 0.008)); }, { passive: false });
+  el.addEventListener('wheel', (e) => { if (view !== 'workshop' || race || paused || !inspect) return; e.preventDefault(); dist = Math.min(d3 ? 12 : 18, Math.max(6, dist + e.deltaY * 0.008)); }, { passive: false }); // the workshop's walls
   const rides = $('rides');
   function modeUi() {
     $('shop').dataset.gate = d3 ? '1' : '0'; if (!d3) setFocus(null); buildChips(); if (roomNow && !dio.rooms().some((r) => r.id === roomNow)) setFocus(null);
@@ -256,7 +261,7 @@ async function start() {
     const entering = v === 'workshop' && view !== 'workshop'; view = v;
     for (const id of ['workshop', 'track', 'saves'] as const) { $(id).hidden = id !== v; $(`tab-${id}`).setAttribute('aria-selected', String(id === v)); }
     if (v === 'workshop') { $('shopcar').prepend(el); weekendUi(); }
-    if (entering) { shop.newVisit((Math.random() * 1e9) | 0, t); nextMutter = t + 30 + Math.random() * 30; if (!pendingRepair && Math.random() < 0.7) setTimeout(() => { if (view === 'workshop' && !pendingRepair) say(chatter.greet(), { look: 'viewer' }); }, 1100); }
+    if (entering) shop.newVisit((Math.random() * 1e9) | 0, t);
     if (v === 'track') { const b = build(); $('carline').textContent = `Your car: #${b.number}, ${CHASSIS[b.chassis]}, ${MOUNTS[b.mount]}, ${b.emitters} emitters.`; }
     resize();
   }
@@ -360,27 +365,25 @@ async function start() {
 
   // ---- championship: the monitor in the garage, and the panel it opens
   let qualiOpen = false, simming = false;
-  function drawStandings() {
-    const w = save.world; if (!w) return;
-    const s = currentSeason(w), lid = playerLeague(w), rows = leagueStandings(w, s, lid), me = rows.findIndex((r) => r.driverId === save.career.driver.id);
-    const at = rows.map((_, i) => i).slice(0, 6); if (me >= 6) at[5] = me;
-    dio.setStandings(`${leagueOf(configOf(w, s), lid).name} standings`, at.map((i) => ({ pos: i + 1, name: i === me ? 'You' : w.drivers[rows[i].driverId].name, points: rows[i].points, me: i === me })));
-  }
+  /** the monitor on the wall always shows the panel as it looks up close (app/standscreen.ts) */
+  function drawStandings() { if (save.world && $('standwin').hidden) renderSeason(); }
   // standK: 0 = the screen on the garage wall, 1 = up close. The page's panel (crisp text, the whole table) takes its place once it arrives.
   let standK = 0, standTo = 0, standFly = false;
   const standWin = $('standwin'), standBox = standWin.querySelector<HTMLElement>('.sw')!;
+  const screen = standingsScreen(standBox, dio.screen, () => dio.screenChanged());
+  /** where the flown screen ends up: the whole monitor for the 3D one, and the unseen panel over its picture */
   function fitStandings() {
-    const c = el.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
-    const w = Math.min(Math.max(c.width * 0.72, Math.min(vw * 0.94, 560)), 900), h = Math.min(Math.max(c.height * 0.94, Math.min(vh * 0.86, 520)), vh * 0.94);
-    const x = Math.max(4, Math.min(vw - w - 4, c.left + (c.width - w) / 2)), y = Math.max(4, Math.min(vh - h - 4, c.top + (c.height - h) / 2));
+    const c = el.getBoundingClientRect(), vh = innerHeight;
+    let h = Math.min(c.height, vh) * 0.95, w = (h * SCREEN_W) / SCREEN_H; if (w > c.width * 0.96) { w = c.width * 0.96; h = (w * SCREEN_H) / SCREEN_W; }
+    const x = c.left + (c.width - w) / 2, y = Math.max(4, Math.min(vh - h - 4, c.top + (c.height - h) / 2)), bx = (w * MON_BEZEL.x) / 2, by = (h * MON_BEZEL.y) / 2;
     Object.assign(standBox.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
-    return { x: (x - c.left) / c.width, y: (y - c.top) / c.height, w: w / c.width, h: h / c.height };
+    return { x: (x - bx - c.left) / c.width, y: (y - by - c.top) / c.height, w: (w + 2 * bx) / c.width, h: (h + 2 * by) / c.height };
   }
   function openStandings(message = '') {
     if (!save.world) return; openPanel(null);
     const fresh = standWin.hidden || standTo === 0;
     standWin.hidden = false; standTo = 1; renderSeason(); if (message) $('s-note').textContent = message;
-    if (view !== 'workshop' || !d3 || race || homeOn) { standFly = false; standBox.removeAttribute('style'); standK = 1; standWin.className = 'plain arrived'; return; }
+    if (view !== 'workshop' || !d3 || race || homeOn || el.getBoundingClientRect().width < 600) { standFly = false; standBox.removeAttribute('style'); standK = 1; standWin.className = 'plain arrived'; screen.update(false); return; }
     if (fresh) { standFly = true; standWin.className = 'fly'; bubble.classList.remove('show'); fitStandings(); }
     if (rm.matches) { standK = 1; standWin.className = 'fly arrived'; }
   }
@@ -391,6 +394,7 @@ async function start() {
   }
   /** each frame the garage is drawn, after the camera is placed */
   function stepStandings(dt: number) {
+    screen.update(!standWin.hidden && standFly);
     if (!standFly) return;
     standK = Math.max(0, Math.min(1, standK + (standTo ? dt : -dt) / 0.7));
     dio.flyMonitor(camera, standK, fitStandings());
@@ -515,7 +519,7 @@ async function start() {
   $('copy').onclick = async () => { backup.value = JSON.stringify(save); try { await navigator.clipboard.writeText(backup.value); note('Backup copied. Paste it into a text file to keep it.'); } catch { backup.select(); note('Copy is blocked here. The text is selected: press Ctrl+C or Cmd+C.'); } };
   $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = ensureWorld(s); markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); };
 
-  $('loading').hidden = true; show('workshop'); modeUi(); refresh(); setTimeout(() => say(chatter.greet(), { look: 'viewer' }), 1200); backup.value = JSON.stringify(save);
+  $('loading').hidden = true; show('workshop'); modeUi(); refresh(); backup.value = JSON.stringify(save);
   $('savestate').textContent = save.savedAt ? 'Save loaded' : 'New game';
   readCloud().then((s) => { if (s && s.savedAt > save.savedAt && !dirty) { save = ensureWorld(s); refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); } });
 
@@ -579,6 +583,7 @@ async function start() {
   // ---- the configure view: a veil that rubs the room out to the page's backdrop, and a camera that closes on the car
   const veil = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneMinusSrcAlphaFactor })); veil.frustumCulled = false;
   const veilScene = new THREE.Scene(), veilCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); veilScene.add(veil);
+  const bay = createBay(build().number); scene.add(bay.group);
   const orbit = new THREE.PerspectiveCamera(), tgt = new THREE.Vector3(), roomPos = new THREE.Vector3(), roomQuat = new THREE.Quaternion();
   const smooth = (x: number) => x * x * (3 - 2 * x);
   /** the camera between the garage's fixed view (confP 0) and the free orbit round the car (confP 1) */
@@ -595,18 +600,20 @@ async function start() {
     camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
   }
   function drawGarage() {
-    if (!d3 || confP <= 0 || confP >= 1) { if (d3) dio.show(confP < 1 && !homeOn); stage.catcher.visible = !d3 || confP > 0; (stage.catcher.material as THREE.ShadowMaterial).opacity = 0.4; renderer.render(scene, camera); return; }
-    const e = smooth(confP);
-    // the room (with the car's cradles) without the car, then rubbed out by the veil, then the car on its own over the top
-    dio.show(true); stands.visible = true; stage.catcher.visible = false; car!.group.visible = false; renderer.render(scene, camera);
-    renderer.autoClear = false; (veil.material as THREE.MeshBasicMaterial).opacity = e; renderer.render(veilScene, veilCam); renderer.clearDepth();
-    dio.show(false); stands.visible = false; car!.group.visible = true; stage.catcher.visible = true; (stage.catcher.material as THREE.ShadowMaterial).opacity = 0.4 * e; renderer.render(scene, camera);
+    const e = smooth(confP), shade = stage.catcher.material as THREE.ShadowMaterial;
+    stage.bayLight(d3 ? e : 0); bay.place(car!.group, camera);
+    if (!d3 || confP <= 0 || confP >= 1) { const inBay = d3 && confP >= 1; if (d3) dio.show(confP < 1 && !homeOn); bay.group.visible = inBay; stage.catcher.visible = !d3; shade.opacity = 0.4; renderer.render(scene, camera); return; }
+    // through the dark: first the room (with the car's cradles) is rubbed out behind the car, then the workshop comes up round it
+    const first = e < 0.5, cover = first ? e * 2 : 2 - e * 2;
+    dio.show(first); stands.visible = first; bay.group.visible = !first; stage.catcher.visible = false; car!.group.visible = !first; renderer.render(scene, camera);
+    renderer.autoClear = false; (veil.material as THREE.MeshBasicMaterial).opacity = cover; renderer.render(veilScene, veilCam); renderer.clearDepth();
+    dio.show(false); stands.visible = false; bay.group.visible = false; car!.group.visible = true; stage.catcher.visible = first; shade.opacity = 0.4 * cover; renderer.render(scene, camera);
     renderer.autoClear = true; dio.show(true); stands.visible = !inspect;
   }
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
-    if (race) { wkLine.hidden = true; if (car) car.group.visible = true; race.frame(dt, paused); race.render(); return; }
+    if (race) { wasInGarage = false; wkLine.hidden = true; if (car) car.group.visible = true; race.frame(dt, paused); race.render(); return; }
     if (wkFps !== fpsPref()) { wkFps = fpsPref(); wkShow(); } // switched in a race
     if (wkFps) { fpsN++; fpsT += raw; if (fpsT > 0.5) { const i = renderer.info.render; wkLine.hidden = false; wkLine.textContent = `${Math.round(fpsN / fpsT)} fps  ·  ${((fpsT / fpsN) * 1000).toFixed(1)} ms  ·  ${i.calls} draws  ·  ${Math.round(i.triangles / 1000)}k tris`; fpsN = 0; fpsT = 0; } }
     const showing = view === 'workshop';
@@ -614,8 +621,9 @@ async function start() {
       const k = (c: string) => (homeKeys.has(c) ? 1 : 0), cw = el.clientWidth, ch = el.clientHeight;
       { const pr = home.prompt(), key = pr ? pr.label : ''; if (key !== homePrompt) { homePrompt = key; const el2 = $('homeprompt'); el2.hidden = !pr; el2.innerHTML = pr ? `<kbd>E</kbd> ${pr.label}` : ''; el2.classList.toggle('leave', !!pr?.leave); } }
       home.update(dt, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'), k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown'), !!(k('ShiftLeft') || k('ShiftRight'))); if (cw && ch) home.frame(camera, cw, ch, decor.width() || creator.width());
-      stage.key.intensity = LIGHT.keyPower * 0.95; renderer.render(scene, camera); return;
+      wasInGarage = false; stage.key.intensity = LIGHT.keyPower * 0.95; stage.bayLight(0); bay.group.visible = false; renderer.render(scene, camera); return;
     }
+    if (!showing) wasInGarage = false;
     if (paused || !showing || !car) { if (showing && paused) renderer.render(scene, camera); return; }
     t += dt; if (spin && inspect) yaw += dt * 0.22;
     const step01 = rm.matches || !d3 ? 1 : dt / 0.8;
@@ -628,12 +636,17 @@ async function start() {
     } else if (inspect) { car.group.position.set(0, 0, 0); car.group.rotation.y = 0; camera.position.set(Math.sin(yaw) * Math.cos(pitch) * dist, 0.75 + Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist); camera.lookAt(0, 0.75, 0); }
     else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.15, 0, 0); car.group.rotation.y = carYaw; }
     if (bubble.classList.contains('show')) placeBubble();
-    if (t > nextMutter) { nextMutter = t + 40 + Math.random() * 55; if (!bubble.classList.contains('show') && !inspect && standWin.hidden) say(chatter.mutter(shop.hasCat())); }
+    // walking into the garage: she may say hello, then mutters now and then; walking out ends whatever she was saying
+    const here = inGarage();
+    if (here && !wasInGarage) { greetAt = t + 0.9; nextMutter = t + 30 + Math.random() * 30; } else if (!here) { greetAt = 0; bubble.classList.remove('show'); }
+    wasInGarage = here;
+    if (greetAt && t >= greetAt && !inspect && standWin.hidden) { greetAt = 0; if (!pendingRepair && !unsaid && !bubble.classList.contains('show') && Math.random() < 0.7) say(chatter.greet(), { look: 'viewer' }); }
+    if (t > nextMutter) { nextMutter = t + 40 + Math.random() * 55; if (here && !bubble.classList.contains('show') && !inspect && standWin.hidden) say(chatter.mutter(shop.hasCat())); }
     // what she has been waiting to say: first the repairs (once the player is in the garage and nothing is over it), then anything from the configure view
-    const inGarage = !inspect && confP <= 0 && standWin.hidden && !fin.isOpen() && (!d3 || dio.venue() === 'circuit' || roomNow === 'garage');
-    seenFor = inGarage ? seenFor + dt : 0;
+    const listening = here && !inspect && confP <= 0 && standWin.hidden && !fin.isOpen();
+    seenFor = listening ? seenFor + dt : 0;
     if (pendingRepair && seenFor > 0.7 && !bubble.classList.contains('show')) { say(chatter.repaired(pendingRepair), { look: 'car' }); pendingRepair = null; unsaid = null; }
-    else if (unsaid && !inspect && confP <= 0) { const [l, o] = unsaid; unsaid = null; say(l, o); }
+    else if (unsaid && here && !inspect && confP <= 0) { const [l, o] = unsaid; unsaid = null; say(l, o); }
     if (!inspect && d3) {
       if (!roomNow) for (const r of dio.rooms()) { const c = chipEls.get(r.id); if (c) { const q = dio.project(camera, r.anchor); c.style.setProperty('--x', q.x.toFixed(2)); c.style.setProperty('--y', q.y.toFixed(2)); c.classList.toggle('hov', roomHover === r.id); } }
       const A = dio.anchors(); for (const [id, k] of [['hot-track', 'track'], ['hot-standings', 'standings'], ['hot-configure', 'configure'], ['hot-report', 'report'], ['hot-store', 'store'], ['hot-fin', 'fin']] as const) { const q = dio.project(camera, A[k]), h = $(id); h.style.setProperty('--x', q.x.toFixed(2)); h.style.setProperty('--y', q.y.toFixed(2)); }

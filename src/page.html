@@ -243,14 +243,15 @@ body { background:#0c0f14; }
 #standwin.fly, #standwin.closing { background:transparent; } #standwin.closing { pointer-events:none; }
 #standwin.fly .sw, #standwin.plain .sw { position:fixed; }
 #standwin.plain .sw { position:static; }
-#standwin .sw { background:#10141c !important; border:7px solid #232838 !important; border-radius:6px; padding:0 !important; box-shadow:0 24px 70px rgba(0,0,0,.6); color:#eef0f4; font-family:var(--display); opacity:0; transition:opacity .16s; }
-#standwin.arrived .sw { opacity:1; }
+#standwin .sw { background:#10141c !important; border:7px solid #232838 !important; border-radius:6px; padding:0 !important; box-shadow:0 24px 70px rgba(0,0,0,.6); color:#eef0f4; font-family:var(--display); }
+/* flown up from the wall, the picture is the monitor itself (app/standscreen.ts): the panel lies over it unseen, for its buttons and for screen readers */
+#standwin.fly .sw { opacity:0; border:0 !important; border-radius:0; overflow:hidden; box-shadow:none; max-width:none; max-height:none; } #standwin.fly:not(.arrived) .sw { pointer-events:none; }
 #standwin .sh { background:#f2a900; color:#14121f; padding:8px 14px; } #standwin .sh h2 { color:#14121f; -webkit-text-stroke:0; font:700 clamp(14px,2.4vh,22px) var(--display); }
 #standwin p, #standwin .row { padding:0 14px; } #standwin .sbody { padding:0 8px 8px; margin-top:4px; flex:1; }
 #standwin table { width:100%; border-collapse:collapse; font:600 clamp(12px,1.85vh,19px) var(--display); font-variant-numeric:tabular-nums; }
 #standwin th, #standwin td { padding:.12em .5em; text-align:left; border:0; line-height:1.3; } #standwin th { color:#8c98ac; font-size:.75em; letter-spacing:.14em; text-transform:uppercase; }
 #standwin th:nth-child(n+4), #standwin td:nth-child(n+4) { text-align:right; } #standwin tr.me td { background:#14c4b8; color:#10141c; }
-body:has(#standwin:not([hidden])) #shop .hot, body:has(#standwin:not([hidden])) #roombar, body:has(#standwin:not([hidden])) #roomchips { visibility:hidden; }
+body:has(#standwin:not([hidden])) :is(#shop .hot, #roombar, #roomchips, #dock, #hint, #talk) { visibility:hidden; } /* nothing may sit between the player and the flown screen */
 @keyframes introfade { from { opacity:1; } to { opacity:0; } } @keyframes barT { from { transform:translateY(-100%); } } @keyframes barB { from { transform:translateY(100%); } } @keyframes capin { from { opacity:0; transform:translateX(-24px); } }
 .hud, #lights, #banner, #vignette { transition:opacity .5s; } #race.intro .hud, #race.intro #lights, #race.intro #banner, #race.intro #vignette { opacity:0 !important; }
 #s-note{white-space:pre-line}
