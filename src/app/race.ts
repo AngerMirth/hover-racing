@@ -15,7 +15,7 @@ import { bakeFarShadow } from '../race/farshadow.ts';
 import { createSpeedBlur } from '../art/speedblur.ts';
 import { createAnimeFx } from '../art/anime.ts';
 import { SUN, SHADOW_DIST, SHADOW_HALF, SHADOW_MAP, buildTrackScene } from '../race/view.ts';
-import { carSound, createAudio, engineVoice, type RivalSound } from './audio.ts';
+import { carSound, createAudio, EARSHOT, engineVoice, type RivalSound } from './audio.ts';
 import { EMITTER_MODELS, ENGINE_MODELS } from '../core/models.ts';
 import { type Damage, describe, rebuildCost, repairPlan } from '../race/damage.ts';
 import { money } from '../core/parts.ts';
@@ -96,7 +96,7 @@ export function startRace(o: RaceOptions) {
     race.cars.forEach((c, i) => {
       if (i === pi) return;
       const dx = c.x - car.x, dz = c.z - car.z, dist = Math.hypot(dx, dz);
-      if (dist > 60) return;
+      if (dist > EARSHOT) return;
       list.push({ id: c.id, muscle: muscles[i], dist, pan: (-dx * fz + dz * fx) / Math.max(4, dist), closing: -((c.vx - car.vx) * dx + (c.vz - car.vz) * dz) / Math.max(1, dist), ahead: dx * fx + dz * fz, throttle: c.finished ? 0.3 : c.throttle, fast: Math.min(1, Math.hypot(c.vx, c.vz) / Math.max(1, car.eff.topSpeed)) });
     });
     return list;

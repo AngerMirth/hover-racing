@@ -60,6 +60,12 @@ export function launchRevs(free: number, road: number, speed: number) {
   const t = clamp01(speed / 22), ceiling = 0.58 + 0.34 * (1 - t * t * (3 - 2 * t));
   return Math.max(road, Math.min(free, ceiling));
 }
+/** How far off another car can be heard (m). */
+export const EARSHOT = 140;
+/** How loud another car is at this distance, 1 right alongside: it falls away gently, so a car well up the road can still be heard. */
+export const rivalReach = (dist: number) => { const t = clamp01((EARSHOT - dist) / 40); return (t * t * (3 - 2 * t)) / (1 + (Math.max(0, dist) / 24) ** 1.6); };
+/** Each rival's engine is pitched a little its own way, so it does not hide inside the sound of yours. */
+export const ownPitch = (id: string) => { let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 9973; return 0.86 + (h % 9) * 0.038; };
 /** The sharp end: above `SHELF` Hz the whole mix is held back by `SOFTEN` dB, with an extra dip where the ear is tenderest. */
 const SHELF = 2600, SOFTEN = -9;
 const REF = { muscle: 100, pull: 100, v6: 200 };
@@ -207,12 +213,14 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
 
   // ---- the other cars: a few voices, handed to whoever is nearest
   const voices = [0, 1, 2, 3, 4, 5, 6].map((i) => {
-    const out2 = pan(0), level = gain(0, out2), far = ctx.createBiquadFilter(); far.type = 'lowpass'; far.frequency.value = 900; far.connect(level);
+    // left and right by the speakers, ahead and behind by its tone: most of an engine is too deep for headphone tricks to place
+    const place = pan(0), out2 = ctx.createBiquadFilter(); out2.type = 'lowshelf'; out2.frequency.value = 200; out2.gain.value = 0; out2.connect(place);
+    const level = gain(0, out2), far = ctx.createBiquadFilter(); far.type = 'lowpass'; far.frequency.value = 900; far.connect(level);
     const kinds = (['pull', 'v6'] as const).map((kind) => { const src = ctx.createBufferSource(); src.buffer = buffers[kind] ??= pulseLoop(ctx, kind); src.loop = true; const g = gain(0, far); src.connect(g); src.start(0, 0.23 + i * 0.41); return { kind, src, g }; });
     out2.connect(roomSend);
     const nozzle = gain(0, out2), dull = ctx.createBiquadFilter(); dull.type = 'lowpass'; dull.frequency.value = 640; dull.connect(nozzle);
     const whistle = ctx.createOscillator(); whistle.setPeriodicWave(v12); whistle.frequency.value = 110; whistle.connect(dull); whistle.start();
-    return { id: '', level, far, out: out2, kinds, nozzle, whistle, rpm: IDLE };
+    return { id: '', level, far, out: out2, place, kinds, nozzle, whistle, rpm: IDLE };
   });
   const tempers = new Map<string, { want: number; until: number }>(); // each driver on the grid blipping to their own nerves
   const sides2 = new Map<string, number>(); // whether each car was in front or behind, to hear it go by
@@ -224,7 +232,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
     p.pan.value = Math.max(-1, Math.min(1, from * 1.4)); src.connect(f); f.connect(g); g.connect(p); p.connect(engine); src.start(now, Math.random() * 3); src.stop(now + dur + 0.05);
   }
   function others(now: number, dt: number, rivals: RivalSound[], byRoad: boolean, grid: boolean) {
-    const near = rivals.filter((r) => r.dist < 55).sort((a, b) => a.dist - b.dist).slice(0, voices.length);
+    const near = rivals.filter((r) => r.dist < EARSHOT).sort((a, b) => a.dist - b.dist).slice(0, voices.length);
     for (const v of voices) if (v.id && !near.some((r) => r.id === v.id)) { v.id = ''; v.level.gain.setTargetAtTime(0, now, 0.12); v.nozzle.gain.setTargetAtTime(0, now, 0.12); }
     for (const r of near) {
       let v = voices.find((x) => x.id === r.id);
@@ -233,14 +241,19 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       if (grid && now >= t.until) { const stab = t.want < 0.4; t.want = stab ? 0.5 + Math.random() * 0.46 : IDLE + Math.random() * 0.14; t.until = now + (stab ? 0.14 + Math.random() * 0.45 : 0.1 + Math.random() * 0.7); }
       const want = grid ? t.want : byRoad ? launchRevs(IDLE + (FULL - IDLE) * clamp01(r.throttle), roadRevs(r.fast), r.fast * car.top) : IDLE + (FULL - IDLE) * clamp01(r.throttle);
       v.rpm += (want - v.rpm) * (1 - Math.exp(-(want > v.rpm ? 9 : 4) * dt));
-      const big = r.muscle > 0.5, bend = doppler(r.closing);
+      const big = r.muscle > 0.5, bend = doppler(r.closing) * ownPitch(r.id);
+      // where it is: 1 dead ahead, -1 dead astern
+      const along = Math.max(-1, Math.min(1, r.ahead / Math.max(1, r.dist))), front = smooth(along, 0, 0.8), back = smooth(-along, 0, 0.8);
       for (const k of v.kinds) { k.src.playbackRate.setTargetAtTime((firing(big, v.rpm) / REF[k.kind]) * bend, now, 0.04); k.g.gain.setTargetAtTime((k.kind === 'pull') === big ? 1 : 0, now, 0.05); }
-      const reach = 1 / (1 + (r.dist / (grid ? 15 : 8)) ** 2), spin = clamp01((v.rpm - IDLE) / (FULL - IDLE));
-      v.level.gain.setTargetAtTime(reach * (grid ? 0.14 + 0.2 * spin : 0.14 * (0.65 + 0.35 * clamp01(r.throttle))), now, grid ? 0.05 : 0.08);
+      const reach = rivalReach(r.dist), spin = clamp01((v.rpm - IDLE) / (FULL - IDLE));
+      v.level.gain.setTargetAtTime(reach * (grid ? 0.11 + 0.16 * spin : 0.13 * (0.7 + 0.3 * clamp01(r.throttle))), now, grid ? 0.05 : 0.08);
       v.whistle.frequency.setTargetAtTime(spoolNote(grid ? spin : clamp01(r.throttle), r.fast, 0) * bend, now, 0.06);
-      v.nozzle.gain.setTargetAtTime(0.03 * reach * (0.2 + 0.8 * (grid ? spin : clamp01(r.throttle))), now, 0.07);
-      v.far.frequency.setTargetAtTime(350 + 2200 / (1 + r.dist / 10), now, 0.1); // distance takes the edge off
-      v.out.pan.setTargetAtTime(Math.max(-1, Math.min(1, r.pan)), now, 0.06);
+      // ahead of you, you are looking into its nozzle: the whine is clear. Behind, you get its chest and little whine
+      v.nozzle.gain.setTargetAtTime(0.035 * reach * (0.2 + 0.8 * (grid ? spin : clamp01(r.throttle))) * (1 + 1.3 * front - 0.85 * back), now, 0.07);
+      v.out.gain.setTargetAtTime(8 * back - 3 * front, now, 0.1);
+      v.far.frequency.setTargetAtTime((450 + 2100 / (1 + r.dist / 30)) * (1 - 0.5 * back), now, 0.1); // distance takes the edge off, and so does being behind
+      const across = Math.max(-1, Math.min(1, r.pan));
+      v.place.pan.setTargetAtTime(across * 0.95, now, 0.06);
     }
     for (const r of rivals) {
       const side = Math.sign(r.ahead), before = sides2.get(r.id);
