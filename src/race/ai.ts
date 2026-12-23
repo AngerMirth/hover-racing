@@ -49,7 +49,7 @@ function planTime(r: RaceState, c: CarState, speed: number, now: RideHeight, lea
   for (let i = 0; i <= n; i++) {
     const hw = hs[i], s = c.s + i * PLAN_STEP, k = Math.abs(sampleAt(t, s).k);
     let v = c.eff.topSpeed * hw.top;
-    if (k > 0.002) v = Math.min(v, Math.sqrt((c.eff.grip * hw.grip * plan.corner * Math.min(1.1, c.eff.turn) * Math.min(1, hw.under) * margin(hw) ** 2) / k));
+    if (k > 0.002) v = Math.min(v, Math.sqrt((c.eff.grip * hw.grip * plan.corner * Math.min(1.1, c.eff.turn) * Math.min(1, hw.under) * margin({ ...hw, hold: hw.hold * c.eff.hold }) ** 2) / k));
     for (const z of t.rough) if ((s - z.s + t.length) % t.length < z.length) v *= ROUGH_KEEP[hr[i]];
     cap.push(v);
   }
@@ -194,7 +194,7 @@ export function createAi(profile: DriverProfile) {
       const s = c.s + d, k = Math.abs(sampleAt(t, s).k);
       if (k < 0.002) continue;
       const corner = Math.floor(s / 45), mood = (1 + (noise(r.seed + salt, corner + c.lap * 131) - 0.5) * 0.12 * (1.05 - profile.consistency) * (1 - 0.6 * c.edge)) * (diveNow ? 1.07 : 1);
-      const v2 = (c.eff.grip * Math.min(hw.grip, h.grip) * plan.corner * mood * Math.min(1.1, c.eff.turn) * Math.min(1, hw.under) * margin(hw) ** 2) / k;
+      const v2 = (c.eff.grip * Math.min(hw.grip, h.grip) * plan.corner * mood * Math.min(1.1, c.eff.turn) * Math.min(1, hw.under) * margin({ ...hw, hold: hw.hold * c.eff.hold }) ** 2) / k;
       limit = Math.min(limit, Math.sqrt(v2 + 2 * c.eff.brake * hw.brake * plan.brake * respond * Math.max(0, d - speed * 0.15)));
     }
     if (pre) limit = Math.min(limit, pre.vmax);

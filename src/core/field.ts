@@ -1,13 +1,14 @@
 // A starting grid for a race. Pure data: later the career decides who is in the field; for now it is generated.
 import type { Approach, CarBuild, CarEntry, DriverProfile, RaceEntry, RaceRelation, RideHeight } from './types.ts';
-import { LIVERIES, PRESETS, clone } from './build.ts';
+import { LIVERIES, clone } from './build.ts';
+import { rivalPool } from './rivals.ts';
 import { noise } from '../race/sim.ts';
 
 const FIRST = ['Ines', 'Kofi', 'Mara', 'Teodor', 'Yuki', 'Rafa', 'Delia', 'Oskar', 'Priya', 'Benno', 'Lucia', 'Anders', 'Naomi', 'Cass', 'Viktor', 'Soraya', 'Hale', 'Mirela', 'Jun'];
 const LAST = ['Okafor', 'Brandt', 'Valdez', 'Nakamura', 'Ferreira', 'Holm', 'Duarte', 'Sato', 'Lindqvist', 'Mbeki', 'Rosen', 'Quill', 'Arden', 'Voss', 'Kerr', 'Novak', 'Sims', 'Tanaka', 'Wray'];
 const TEAMS = ['Halverson', 'Okka', 'Meridian', 'Vanta', 'Nova', 'Corvid', 'Brasa', 'Tallow', 'Ridgeline', 'Quill'];
 const TEAM_LIVERY = ['crimson', 'ember', 'glacier', 'nightjar', 'verdant', 'cobalt', 'orchid', 'slate', 'saffron', 'marigold'];
-const BASES = [0, 1, 4, 0, 1, 4, 0, 1, 4]; // preset indexes the rivals start from: a league-matched pool (solo laps within ~4%), so the field is close before the race controller helps. The dart (2) and bruiser (3) are ~8% faster / ~5% slower and return as guest or higher-league cars once the parts catalogue exists (Stage 5)
+// rivals on the test track drive feeder-level cars (core/rivals.ts), so the field is close before the race controller helps.
 
 export interface FieldCar { entry: CarEntry; driver: DriverProfile; approach: Approach; name: string }
 
@@ -20,7 +21,7 @@ export function makeField(player: CarEntry, playerDriver: DriverProfile, seed: n
   const rivals: FieldCar[] = [];
   for (let i = 0; i < size - 1; i++) {
     const team = i >> 1, id = `r${i + 1}`, n = i * 7;
-    const b: CarBuild = clone(PRESETS[BASES[Math.floor(rnd(n) * BASES.length)]].build);
+    const pool = rivalPool(0), b: CarBuild = clone(pool[Math.floor(rnd(n) * pool.length)]);
     b.livery = TEAM_LIVERY[team % TEAM_LIVERY.length]; b.number = 3 + ((i * 11 + team * 5) % 96);
     if (!(b.livery in LIVERIES)) b.livery = 'ember';
     const aggression = 0.15 + 0.8 * rnd(n + 1), discipline = 0.2 + 0.7 * rnd(n + 2);

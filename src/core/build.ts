@@ -1,12 +1,12 @@
+import { COMPANIES } from '../world/sponsors.ts';
+import { AERO_STYLES, ASSIST_MODELS, CHASSIS_MODELS, CONTROL_MODELS, EMITTER_MODELS, ENGINE_MODELS, FRAME_MODELS } from './models.ts';
 import type { Aero, CarBuild, ChassisId, ControlId, EngineId, Mount, PanelClass, RideHeight, SaveGame } from './types.ts';
 
 // Names and numbers below are working placeholders, open to the designer's changes.
-export const CHASSIS: Record<ChassisId, string> = { needle: 'Needle (long, low)', maul: 'Maul (blunt, heavy)', warden: 'Warden (high cockpit)' };
-export const ENGINES: Record<EngineId, { name: string; teuPerEngine: 2 | 4 }> = {
-  cyclone: { name: 'Cyclone (wide intake)', teuPerEngine: 4 },
-  lance: { name: 'Lance (long, slim)', teuPerEngine: 2 },
-};
-export const CONTROLS: Record<ControlId, string> = { blade: 'Blade fins', delta: 'Delta vanes', plank: 'Plank and strut' };
+const names = <K extends string>(o: Record<K, { name: string }>) => Object.fromEntries(Object.entries<{ name: string }>(o).map(([k, v]) => [k, v.name])) as Record<K, string>;
+export const CHASSIS: Record<ChassisId, string> = names(CHASSIS_MODELS);
+export const ENGINES = Object.fromEntries(Object.entries(ENGINE_MODELS).map(([k, v]) => [k, { name: v.name, teuPerEngine: v.teu }])) as Record<EngineId, { name: string; teuPerEngine: 2 | 4 | 6 }>;
+export const CONTROLS: Record<ControlId, string> = names(CONTROL_MODELS);
 export const MOUNTS: Record<Mount, string> = { stacked: 'Stacked central', central: 'Side-by-side central', spaced: 'Side-by-side spaced' };
 
 /** Wider engine layouts leave less room for side protection. */
@@ -77,7 +77,11 @@ export function parseSave(text: string): SaveGame | null {
     const ok = (s.version === 1 || s.version === 2) && Number.isFinite(s.savedAt) && b.chassis in CHASSIS && b.mount in MOUNTS &&
       b.engines.length === 2 && b.engines.every((e) => e in ENGINES) && [4, 5, 6, 7, 8].includes(b.emitters) &&
       b.control in CONTROLS && b.livery in LIVERIES && ['feeder', 'league1'].includes(b.finish) &&
-      typeof b.aero.frontWing === 'boolean' && Number.isInteger(b.number) && s.settings.rideHeight in RIDE;
+      (b.emitterModel === undefined || b.emitterModel in EMITTER_MODELS) && (b.frame === undefined || b.frame in FRAME_MODELS) && (b.assist === undefined || b.assist in ASSIST_MODELS) &&
+      Object.values(b.aeroStyles ?? {}).every((s) => s in AERO_STYLES) && ['full', 'minimum', 'none', undefined].includes(b.upkeep) &&
+      typeof b.aero.frontWing === 'boolean' && Number.isInteger(b.number) && s.settings.rideHeight in RIDE &&
+      (b.decals === undefined || (Array.isArray(b.decals) && b.decals.every((x) => typeof x === 'string'))) &&
+      (s.econ === undefined || (Array.isArray(s.econ.contracts) && s.econ.contracts.every((c) => c.company in COMPANIES && Number.isFinite(c.fee)) && Array.isArray(s.econ.paid) && Array.isArray(s.econ.gone)));
     return ok ? s : null;
   } catch { return null; }
 }

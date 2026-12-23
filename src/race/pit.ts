@@ -1,7 +1,7 @@
 import type { CarState, RaceState } from './sim.ts';
 import { applyDamage, wrapAngle } from './sim.ts';
 import { halfAt, sampleAt, type Track } from './track.ts';
-import { repairAll, repairPlan } from './damage.ts';
+import { repairAll, type Damage, repairPlan } from './damage.ts';
 import { handlingAt } from '../core/stats.ts';
 
 /**
@@ -11,13 +11,15 @@ import { handlingAt } from '../core/stats.ts';
  * slowed to `vlim`), track limits not applying there, and the crew: a car that stops in its own box is serviced. A driver can use the lane for no reason at all.
  *
  * Geometry is in the track's own frame (s along the centreline, lat across it, negative to the left). From the start of the zone (`sa`): `run` metres of entry road, the box row
- * (`boxes` x `boxW`), then `run` metres of exit road. Across: the track barrier line `lh`, the pit wall (`wall` thick) beyond it, then the lane (`lane` wide). The lane has a fast
- * strip beside the wall and the boxes along its outer edge, so a car being serviced never blocks one driving through.
+ * (`boxes` x `boxW`), then `run` metres of exit road. Across: the track barrier line `lh`, the pit wall (`wall` thick) beyond it, then the lane (`lane` wide, close to the width of the
+ * racing surface). Across the lane from the wall: a wide fast lane, the row of boxes (`boxD` deep, centred `col` beyond the wall line; one per car) and an apron for the crews, so a car
+ * being serviced never blocks one driving through.
  */
-export const PIT = { vlim: 66, limDecel: 40, boxes: 20, boxW: 12, wall: 2, lane: 11, run: 130, start: -150, nose: 100, ease: 110, open: 60, fast: 5.2, col: 9.6, brake: 27 };
-export interface PitState { hold: number; stop: number }
+export const PIT = { vlim: 66, limDecel: 40, boxes: 20, boxW: 14, boxD: 8, wall: 2, lane: 22, run: 110, start: -150, nose: 100, ease: 110, open: 60, fast: 6.5, col: 16, brake: 28, turnIn: 26 };
+export interface PitState { hold: number; stop: number; /** where it stands: the box's pad holds a car still while the crew works, so passing traffic cannot knock it out of its box */ x: number; z: number; h: number }
 /** how long the crew takes: quick, and parts are changed in parallel */
-export const stopTime = (parts: number) => (parts ? Math.min(1.6, 0.6 + 0.3 * parts) : 0);
+/** Seconds in the box: 0.7 for the lightest job up to 1.7 for a wreck. It follows how much is broken (every part's lost health added up; four parts' worth is the most). */
+export const stopTime = (d: Damage) => 0.7 + Math.min(1, [...d.em, ...Object.values(d.aero), d.ctl].reduce((a, h) => a + (1 - Math.max(0, h)), 0) / 4);
 
 export interface PitGeo { /** the widest the left half-width gets across the zone: the pit wall's line */ W: number; /** distance along the lap where the zone starts */ sa: number; /** length of the zone */ span: number }
 const cache = new WeakMap<Track, PitGeo>();
@@ -29,7 +31,7 @@ export function pitGeo(t: Track): PitGeo {
 }
 const sm = (u: number) => { const x = Math.max(0, Math.min(1, u)); return x * x * (3 - 2 * x); };
 /** how far into the pit zone `s` is, or -1 outside it */
-export function zoneD(t: Track, s: number) { const g = pitGeo(t), d = (((s - g.sa) % t.length) + t.length) % t.length; return d <= g.span ? d : -1; }
+export function zoneD(t: Track, s: number) { if (t.noPit) return -1; const g = pitGeo(t), d = (((s - g.sa) % t.length) + t.length) % t.length; return d <= g.span ? d : -1; }
 /** signed distance from `a` along the lap to `b` (+ = b is ahead) */
 export const ahead = (t: Track, a: number, b: number) => ((((b - a) % t.length) + 1.5 * t.length) % t.length) - t.length / 2;
 /** Left barrier line: the track's own half-width, widened through the zone to the pit wall's line. */
@@ -69,26 +71,34 @@ function pitClear(r: RaceState, c: CarState) {
 /** The crew: a car that stands still in its own box is serviced; it is released when the work is done and the lane ahead is clear. */
 export function pitService(r: RaceState, c: CarState, dt: number, event: (kind: string, detail?: string) => void) {
   if (c.pit) {
+    c.x = c.pit.x; c.z = c.pit.z; c.heading = c.pit.h; c.vx = c.vz = c.yawRate = 0;
     c.pit.hold -= dt;
     if (c.pit.hold <= 0 && pitClear(r, c)) { repairAll(c.build, c.dmg); applyDamage(c); c.wantPit = false; c.pit = null; event('pit', 'fixed'); }
     return;
   }
-  if (r.flying || c.finished || Math.hypot(c.vx, c.vz) > 1.5 || !pitOnRoad(r.track, c.s, c.lat)) return;
-  const t = r.track, m = -c.lat - pitGeo(t).W;
-  if (Math.abs(ahead(t, c.s, boxS(t, c.bay))) > PIT.boxW / 2 - 0.5 || m < PIT.wall || m > PIT.wall + PIT.lane) return;
+  if (r.flying || c.finished || !pitOnRoad(r.track, c.s, c.lat)) return;
+  const t = r.track, v = Math.hypot(c.vx, c.vz), short = -c.lat - boxLat(t);
+  // held up or nudged on the way in, a car can reach its box off the mark: it is a hover car, so at a crawl it glides the rest of the way onto it
+  const off = ahead(t, c.s, boxS(t, c.bay));
+  if (c.wantPit && v < 7 && Math.abs(off) < PIT.boxW / 2 && (Math.abs(short) > 1 || Math.abs(off) > 2)) {
+    const q = sampleAt(t, c.s), step = 7 * dt, dl = Math.max(-step, Math.min(step, short)), ds = v < 1.5 ? Math.max(-step, Math.min(step, off)) : 0; // what is still needed, across (dl) and along (ds)
+    c.x += q.tz * dl + q.tx * ds; c.z += -q.tx * dl + q.tz * ds; c.heading += wrapAngle(Math.atan2(q.tx, q.tz) - c.heading) * Math.min(1, 4 * dt);
+  }
+  if (v > 1.5) return;
+  const m = -c.lat - pitGeo(t).W;
+  if (Math.abs(off) > 3 || Math.abs(m - PIT.col) > 3) return; // properly inside its own box, not just somewhere alongside it
   const plan = repairPlan(c.build, c.dmg), n = plan.items.length;
   if (!n) { if (c.wantPit) { c.wantPit = false; event('pit', 'none'); } return; }
-  c.pit = { hold: stopTime(n), stop: stopTime(n) }; c.repairCost += plan.cost; c.pits++; c.wantPit = false; event('pit', `in:${n}:${Math.round(plan.cost)}`);
+  const hold = stopTime(c.dmg) * (c.crew ?? 1); c.pit = { hold, stop: hold, x: c.x, z: c.z, h: c.heading }; c.repairCost += plan.cost; c.pits++; c.wantPit = false; event('pit', `in:${n}:${Math.round(plan.cost)}`);
 }
 
 /** Where on the road a car heading for the pits wants to be (a positive distance to the left of the centre line) at `s`. */
 function targetM(t: Track, g: PitGeo, c: CarState, s: number, goal: boolean) {
   const d = zoneD(t, s), fast = g.W + PIT.fast, col = g.W + PIT.col, a0 = Math.min(halfAt(t, g.sa) - 6, 14), a1 = Math.min(halfAt(t, g.sa + g.span) - 6, 14), rowEnd = PIT.run + PIT.boxes * PIT.boxW;
   if (d < 0) return a0;
-  if (d < PIT.run) return a0 + (fast - a0) * sm((d + 30) / PIT.ease);
-  if (d > rowEnd) return fast - (fast - a1) * sm((d - rowEnd) / PIT.ease);
-  if (goal) { const db = ahead(t, s, boxS(t, c.bay)); return fast + (col - fast) * sm((11 - db) / 8); }
-  return fast;
+  const lane = d < PIT.run ? a0 + (fast - a0) * sm((d + 30) / PIT.ease) : d > rowEnd ? fast - (fast - a1) * sm((d - rowEnd) / PIT.ease) : fast;
+  if (!goal) return lane;
+  const db = ahead(t, s, boxS(t, c.bay)); return lane + (col - lane) * sm((PIT.turnIn - db) / (PIT.turnIn - 2)); // a diagonal peel into the box, past whoever is stopped before it
 }
 export interface Pilot { steer: number; throttle: number }
 /**
@@ -109,13 +119,17 @@ export function pitPilot(r: RaceState, c: CarState, full: boolean): Pilot | null
   // the lane is an offset of the centre line, so a bend is tighter on the inside and gentler on the outside: the curvature of the path actually being driven
   const bendAt = (sx: number, latPath: number) => { const q = sampleAt(t, sx); return q.k / Math.max(0.25, 1 - q.k * latPath); };
   const sT = c.s + Math.max(8, speed * 0.35), lat = -targetM(t, g, c, sT, goal), q0 = sampleAt(t, c.s);
-  const thDes = Math.max(-0.28, Math.min(0.28, (lat - c.lat) / 40)), thRel = wrapAngle(c.heading - Math.atan2(q0.tx, q0.tz));
+  // turning into the box the path crosses most of the lane, so the car follows its slope (and corrects what is left) instead of drifting towards a point
+  const peel = goal && d >= 0 && dBox < PIT.turnIn + 4;
+  let thDes = Math.max(-0.28, Math.min(0.28, (lat - c.lat) / 40));
+  if (peel) { const at = (x: number) => -targetM(t, g, c, x, true), l = Math.max(2, speed * 0.2); thDes = Math.max(-0.62, Math.min(0.62, Math.atan((at(c.s + l + 2) - at(c.s + l)) / 2) + (at(c.s) - c.lat) / 7)); }
+  const thRel = wrapAngle(c.heading - Math.atan2(q0.tx, q0.tz));
   const yawDes = 4 * (thDes - thRel) + speed * bendAt(c.s + speed * lag, lat);
   const steer = Math.max(-1, Math.min(1, yawDes / Math.max(0.2, cap)));
   // speed: the limiter once on the road (with the braking done before it), and a stop at the box
   let vdes = PIT.vlim;
   if (!road && toSa > 0) vdes = Math.sqrt(PIT.vlim ** 2 + 2 * 20 * toSa);
-  if (goal) vdes = Math.min(vdes, dBox <= 0.3 ? 0 : Math.min(dBox < 14 ? 12 : dBox < 30 ? 20 : 99, Math.sqrt(2 * PIT.brake * (dBox - 0.3))));
+  if (goal) vdes = Math.min(vdes, dBox <= 0.3 ? 0 : Math.min(dBox < 14 ? 13 : dBox < 32 ? 19 : 99, Math.sqrt(2 * PIT.brake * (dBox - 0.3))));
   // keep a safe gap to a car ahead in the same strip of road (a car stopping for its box is slow; the one behind it must not run into it)
   for (const o of r.cars) {
     if (o === c || o.finished) continue; const a = ahead(t, c.s, o.s);
@@ -129,6 +143,8 @@ export function pitPilot(r: RaceState, c: CarState, full: boolean): Pilot | null
   const vf = c.vx * Math.sin(c.heading) + c.vz * Math.cos(c.heading);
   return { steer, throttle: Math.max(-1, Math.min(1, (vdes - vf) * 0.9)) };
 }
+/** On the run in to the pits: close enough for a car that wants to stop to be setting itself up for it. */
+export const pitNear = (t: Track, s: number) => !t.noPit && (zoneD(t, s) >= 0 || ahead(t, s, pitGeo(t).sa) < 1000);
 /** For a rival still on the racing line well before the entry: where to be (a positive distance to the left) and the most speed it can carry to arrive at the limiter speed. */
 export function pitApproach(r: RaceState, c: CarState): { lat: number; vmax: number; w: number } | null {
   const t = r.track, g = pitGeo(t), toSa = ahead(t, c.s, g.sa);

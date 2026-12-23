@@ -148,8 +148,11 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
   const scarfRing = part(new THREE.TorusGeometry(0.09, 0.04, 8, 20), GM.scarf, torso); scarfRing.rotation.x = Math.PI / 2 - 0.12; scarfRing.position.set(0, 0.5, 0.005);
   const scarfEnd = part(new THREE.BoxGeometry(0.07, 0.27, 0.034), GM.scarf, torso); scarfEnd.position.set(0.06, 0.37, 0.108); scarfEnd.rotation.z = 0.08;
   let wished: Wear = opts.wear ?? DEFAULT_WEAR, wearing: Wear = wearFor(wished, bd.sex), custom: Pal = { ...MECH, a: L.suit, b: L.suitD, c: L.hi }, dressed = compose(wearing, custom);
+  // no clothes at all (the shower): bare feet are the shoe shape in the skin colour, a little smaller. person.ts adds the pixel censor over the private areas
+  let bare = false;
+  const bareDress = () => ({ ...compose({ top: '', outer: '', bottom: '', shoes: '', extra: '' }), shoe: { col: tone.skin, sole: tone.skin, h: 'low' as const, w: 0.82, hgt: 0.62, len: 0.86 } });
   const applyDress = () => {
-    const d = (dressed = compose(wearing, custom));
+    const d = (dressed = bare ? bareDress() : compose(wearing, custom));
     GM.shoe.color.set(d.shoe.col); GM.sole.color.set(d.shoe.sole); shoeNow = d.shoe; for (const l of legs) l.foot.scale.set(d.shoe.w, d.shoe.hgt, d.shoe.len);
     Object.assign(fitNow, d.fit); applyBuild(); // fit: how roomy the clothes are
     hood.visible = !!d.hood; if (d.hood) GM.hood.color.set(d.hood); scarfRing.visible = scarfEnd.visible = !!d.scarf; if (d.scarf) GM.scarf.color.set(d.scarf);
@@ -172,6 +175,9 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
     /** put on an outfit (wardrobe.ts); `mech` colourways use `look` palette: jacket, trousers and trim colours */
     dress(w: Wear, pal?: Partial<Pal>) { wished = w; wearing = wearFor(w, bd.sex); if (pal) custom = { ...custom, ...pal }; applyDress(); },
     get wearing() { return wearing; },
+    /** take everything off or put it back on; the outfit worn is remembered */
+    undress(on: boolean) { if (on === bare) return; bare = on; applyDress(); },
+    get bare() { return bare; },
     /** the work clothes in other colours (staff palettes; the old outfit swap) */
     recolour(suit: string, suitD: string) { custom = { ...custom, a: suit, b: suitD }; applyDress(); },
     /** change the person: hair style and colour, skin, eye colour (a character creator or a trip to the salon) */

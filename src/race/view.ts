@@ -8,6 +8,8 @@ import { makeScatter, type Spot } from './scatter.ts';
 import { BRANDS, drawBrand, brandMaterial, type Brand } from '../art/brands.ts';
 import { type Track, elevAt, groundHeight, halfAt, sampleAt, project } from './track.ts';
 import { PIT, laneOuter, leftHalf, pitGeo, wallT, zoneD } from './pit.ts';
+import { type PitBox, buildPitBoxes } from '../art/pitbox.ts';
+import { BUSH_LAND, dirtTexture, dressBush, shoulderTexture } from './bushscene.ts';
 
 const FONT = "'Chakra Petch', 'Arial Narrow', sans-serif";
 const repeat = (t: THREE.Texture) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
@@ -15,7 +17,7 @@ const repeat = (t: THREE.Texture) => { t.wrapS = t.wrapT = THREE.RepeatWrapping;
 /** Warm haze: the sky's horizon colour, the fog and the far ground all meet here, so distance reads as golden-hour air. */
 const HAZE = '#f3c48c';
 /** Where the sun is, as a direction from the world (the key light and the painted sun in the sky both use it, so shadows point away from it). */
-export type Identity = 'prestige' | 'urban' | 'remote';
+export type Identity = 'prestige' | 'urban' | 'remote' | 'bush';
 /** The key light's shadow box (metres across = 2 x SHADOW_HALF) follows the player; shadows fade out toward its edge. */
 export const SHADOW_HALF = 56, SHADOW_MAP = 2048, SHADOW_DIST = 300;
 export const SUN = new THREE.Vector3(24, 17, -11).normalize();
@@ -74,7 +76,7 @@ function skyTexture() {
   });
 }
 
-export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
+export function buildTrackScene(t: Track, environment: THREE.Texture | null, boxes: PitBox[] = []) {
   const scene = new THREE.Scene(), r = rng(7);
   scene.environment = environment; scene.environmentIntensity = 0.3;
   scene.background = new THREE.Color(HAZE);
@@ -95,19 +97,21 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
 
   // the land: broad hand-painted patches of two or three greens and ochres, repeated across the whole ground
   // circuit identity: the same toolkit dresses a prestige international venue, a dense city circuit or a remote landscape circuit differently
-  const identity: Identity = ((typeof location !== 'undefined' && new URLSearchParams(location.search).get('venue')) as Identity | null) || (t.id === 'kestrel' ? 'prestige' : 'urban');
-  const pal = identity === 'remote' ? { base: '#d9b26f', patch: ['#cfa561', '#e2c184', '#c4915a'], blade: '#a9774a', tint: ['#ffffff', '#f6dcb0', '#e9b98a', '#d99a6e'] } : { base: '#a9b457', patch: ['#9aaa4e', '#b9c462', '#c6b25c'], blade: '#7f9444', tint: ['#ffffff', '#f2e8c6', '#e3d3a4', '#d4c08a'] };
-  const amp = identity === 'remote' ? { base: 10, hill: 80 } : identity === 'urban' ? { base: 1, hill: 7 } : { base: 4, hill: 46 };
+  const identity: Identity = ((typeof location !== 'undefined' && new URLSearchParams(location.search).get('venue')) as Identity | null) || (t.id === 'kestrel' ? 'prestige' : t.id === 'bush' ? 'bush' : 'urban');
+  const bush = identity === 'bush'; // a country road: none of the circuit's furniture (see bushscene.ts)
+  const pal = bush ? BUSH_LAND : identity === 'remote' ? { base: '#d9b26f', patch: ['#cfa561', '#e2c184', '#c4915a'], blade: '#a9774a', tint: ['#ffffff', '#f6dcb0', '#e9b98a', '#d99a6e'] } : { base: '#a9b457', patch: ['#9aaa4e', '#b9c462', '#c6b25c'], blade: '#7f9444', tint: ['#ffffff', '#f2e8c6', '#e3d3a4', '#d4c08a'] };
+  const amp = bush ? { base: 3, hill: 30 } : identity === 'remote' ? { base: 10, hill: 80 } : identity === 'urban' ? { base: 1, hill: 7 } : { base: 4, hill: 46 };
   const landTex = repeat(canvas(512, 512, (c) => {
     c.fillStyle = pal.base; c.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 26; i++) { c.fillStyle = pal.patch[i % 3]; c.beginPath(); c.ellipse(r() * 512, r() * 512, 30 + r() * 70, 18 + r() * 40, r() * 3, 0, 7); c.fill(); }
     c.fillStyle = pal.blade; for (let i = 0; i < 70; i++) { const x = r() * 512, y = r() * 512; c.beginPath(); c.moveTo(x, y); c.lineTo(x + 6, y - 15); c.lineTo(x + 12, y); c.closePath(); c.fill(); }
   }));
-  landTex.repeat.set(26, 26);
   // the lowest road sets the level of the surrounding land; embankments and verges rise from it to the road
   const gy = Math.min(0, ...t.elev) - 0.08, xs = t.samples.map((q) => q.x), zs = t.samples.map((q) => q.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
   // the land: flat beside the circuit, rolling up into terraced hills beyond it (stepped tints make the contours read in flat-shaded light)
-  const SIZE = 2600, GRID = 130, CELL = SIZE / GRID, ox = cx - SIZE / 2, oz = cz - SIZE / 2, V = GRID + 1, hgt = new Float32Array(V * V), dist = new Float32Array(V * V).fill(1e9);
+  // (a point-to-point road is only ever seen along the stretch that is raced, so the country is centred on that)
+  const raced = bush ? t.samples.filter((q) => q.s > t.length - 3700 || q.s < 500) : null, rx = raced?.map((q) => q.x) ?? [], rz = raced?.map((q) => q.z) ?? [];
+  const SIZE = raced ? Math.ceil(Math.max(Math.max(...rx) - Math.min(...rx), Math.max(...rz) - Math.min(...rz)) + 2000) : 2600, GRID = raced ? Math.ceil(SIZE / 20) : 130, CELL = SIZE / GRID, ox = (raced ? (Math.min(...rx) + Math.max(...rx)) / 2 : cx) - SIZE / 2, oz = (raced ? (Math.min(...rz) + Math.max(...rz)) / 2 : cz) - SIZE / 2, V = GRID + 1, hgt = new Float32Array(V * V), dist = new Float32Array(V * V).fill(1e9);
   for (const q of t.samples) {
     const i0 = Math.max(0, Math.floor((q.x - 340 - ox) / CELL)), i1 = Math.min(GRID, Math.ceil((q.x + 340 - ox) / CELL)), j0 = Math.max(0, Math.floor((q.z - 340 - oz) / CELL)), j1 = Math.min(GRID, Math.ceil((q.z + 340 - oz) / CELL));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const d = Math.hypot(ox + i * CELL - q.x, oz + j * CELL - q.z); if (d < dist[j * V + i]) dist[j * V + i] = d; }
@@ -122,6 +126,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   for (let j = 0; j < GRID; j++) for (let i = 0; i < GRID; i++) { const a = j * V + i, c = a + V; gidx.push(a, c, a + 1, a + 1, c, c + 1); }
   const landGeo = new THREE.BufferGeometry(); landGeo.setAttribute('position', new THREE.BufferAttribute(gpos, 3)); landGeo.setAttribute('uv', new THREE.BufferAttribute(guv, 2)); landGeo.setAttribute('color', new THREE.BufferAttribute(gcol, 3)); landGeo.setIndex(gidx); landGeo.computeVertexNormals();
   const landY = (x: number, z: number) => { const fx = Math.min(GRID - 0.001, Math.max(0, (x - ox) / CELL)), fz = Math.min(GRID - 0.001, Math.max(0, (z - oz) / CELL)), i = Math.floor(fx), j = Math.floor(fz), u = fx - i, w = fz - j; return hgt[j * V + i] * (1 - u) * (1 - w) + hgt[j * V + i + 1] * u * (1 - w) + hgt[(j + 1) * V + i] * (1 - u) * w + hgt[(j + 1) * V + i + 1] * u * w; };
+  landTex.repeat.set(SIZE / 100, SIZE / 100);
   const ground = new THREE.Mesh(landGeo, tn('#ffffff', { map: landTex, vertexColors: true })); ground.receiveShadow = true; scene.add(ground);
 
   // racing surface: flat slate with painted slabs, an inked edge, yellow edge lines and cream lane dashes
@@ -136,7 +141,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     c.fillStyle = 'rgba(255,255,255,.1)'; c.fillRect(44, 440, 424, 16);
   }));
   const core = (s: number) => Math.min(t.core, halfAt(t, s));
-  scene.add(ribbon(t, 0, t.length, 8, 2, (s, i) => { const h = core(s); return [h - (i / 8) * h * 2, elevAt(t, s)]; }, 24, tn('#ffffff', { map: asphalt })));
+  scene.add(ribbon(t, 0, t.length, 8, 2, (s, i) => { const h = core(s); return [h - (i / 8) * h * 2, elevAt(t, s)]; }, 24, tn('#ffffff', { map: bush ? dirtTexture() : asphalt })));
   // runoff: paved recovery area between the racing surface and the barrier, wide where a mistake is likely
   const runoffTex = repeat(canvas(256, 256, (c) => {
     c.fillStyle = '#a9b4c8'; c.fillRect(0, 0, 256, 256);
@@ -145,12 +150,12 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   }));
   // the barrier line on the left is the pit wall's line through the pit zone (race/pit.ts): `hw` is the half-width on a side, `outer` the far edge of the paved ground
   const hw = (side: number, s: number) => (side < 0 ? leftHalf(t, s) : halfAt(t, s)), outer = (side: number, s: number) => (side < 0 ? laneOuter(t, s) : halfAt(t, s));
-  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 1, 3, (s, i) => [side * (core(s) + i * (hw(side, s) - core(s))), elevAt(t, s) - 0.01], 14, tn('#ffffff', { map: runoffTex })));
+  for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 1, 3, (s, i) => [side * (core(s) + i * (hw(side, s) - core(s))), elevAt(t, s) - 0.01], 14, tn('#ffffff', { map: bush ? shoulderTexture() : runoffTex })));
   // raised kerbs at the inside edge of the racing surface through corners (painted for now; they do not yet act on the car)
   const kerbTex = repeat(canvas(32, 64, (c) => { c.fillStyle = '#fff3d6'; c.fillRect(0, 0, 32, 64); c.fillStyle = '#e8412f'; c.fillRect(0, 0, 32, 32); c.fillStyle = INK; c.fillRect(0, 0, 32, 3); c.fillRect(0, 32, 32, 3); c.fillRect(0, 0, 3, 64); c.fillRect(29, 0, 3, 64); }));
   const kerbMat = tn('#ffffff', { map: kerbTex }); for (const k of [kerbMat]) { k.polygonOffset = true; k.polygonOffsetFactor = -2; k.polygonOffsetUnits = -4; }
   for (let i = 0, from = -1; i <= t.samples.length; i++) {
-    const q = t.samples[i % t.samples.length], on = i < t.samples.length && Math.abs(q.k) > 1 / 240 && halfAt(t, q.s) > t.core + 1.5;
+    const q = t.samples[i % t.samples.length], on = !bush && i < t.samples.length && Math.abs(q.k) > 1 / 240 && halfAt(t, q.s) > t.core + 1.5;
     if (on && from < 0) from = i; if ((!on || i === t.samples.length) && from >= 0) {
       const a = t.samples[from].s, b = t.samples[i - 1].s, side = Math.sign(t.samples[from + Math.floor((i - from) / 2)].k);
       // kerbs stop short of broken surface and jumps that reach the same part of the road (the ground there changes faster than a kerb can follow)
@@ -173,6 +178,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     c.fillStyle = '#93a24c'; c.fillRect(32, 0, 32, 64); c.fillStyle = '#7f9444'; for (let i = 0; i < 6; i++) c.fillRect(34 + r() * 26, r() * 60, 3, 8);
     c.fillStyle = INK; c.fillRect(0, 0, 2, 64);
   }));
+  if (bush) { vergeTex.image = canvas(64, 64, (c) => { c.fillStyle = '#c0a262'; c.fillRect(0, 0, 32, 64); c.fillStyle = '#b39a55'; c.fillRect(32, 0, 32, 64); c.fillStyle = '#9a8c42'; for (let i = 0; i < 16; i++) c.fillRect(r() * 62, r() * 60, 2, 6); }).image; }
   for (const side of [1, -1]) scene.add(ribbon(t, 0, t.length, 2, 4, (s, i) => { const h = outer(side, s), e = elevAt(t, s), drop = Math.max(10, (e - gy) * 3); return [side * (h + [0, 7, 7 + drop][i]), i === 2 ? gy : e - 0.02]; }, 20, tn('#ffffff', { map: vergeTex })));
 
   const chevrons = repeat(canvas(256, 256, (c) => { c.fillStyle = '#2b2540'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#ffc23d'; for (let y = 0; y < 256; y += 85) { c.beginPath(); c.moveTo(0, y); c.lineTo(128, y + 55); c.lineTo(256, y); c.lineTo(256, y + 30); c.lineTo(128, y + 85); c.lineTo(0, y + 30); c.fill(); } }));
@@ -199,7 +205,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   // wall panels follow the commercial hierarchy: series and sponsors recur most, makers punctuate, teams fill the gaps
   const wallOrder = ['hover', 'ferro', 'okka', 'cyclone', 'skyline', 'halverson', 'prism', 'lance', 'meridian', 'hover', 'nova', 'ferro', 'vanta', 'skyline', 'corvid', 'cyclone'];
   const wallTex = repeat(canvas(4096, 64, (c) => wallOrder.forEach((id, k) => drawBrand(c, BRANDS[id], k * 256, 0, 256, 64))));
-  for (const side of [1, -1]) {
+  if (!bush) for (const side of [1, -1]) {
     const tex = wallTex.clone(); tex.needsUpdate = true;
     const fh = (s: number) => (side < 0 && zoneD(t, s) >= 0 ? wallT(t, s) / PIT.wall : 1); // the left barrier stands only where the pit wall does: the entry and exit roads are open
     const g = ribbon(t, 0, t.length, 1, 3, (s, i) => [side * hw(side, s), (side > 0 ? i : 1 - i) * 1.15 * fh(s) + elevAt(t, s)], 1, tn('#ffffff', { map: tex }));
@@ -209,12 +215,13 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   }
 
   // the pit road (race/pit.ts): entry road, lane and exit road as one carriageway beside the track, with the pit wall between them and the box markings along the lane
-  {
-    const g = pitGeo(t), s0 = g.sa, s1 = g.sa + g.span, rowS = s0 + PIT.run, rowE = rowS + PIT.boxes * PIT.boxW;
+  if (!t.noPit) {
+    const g = pitGeo(t), s0 = g.sa, s1 = g.sa + g.span;
     const laneTex = repeat(canvas(256, 256, (c) => {
       c.fillStyle = '#626b84'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#59627a'; for (let y = 0; y < 256; y += 128) c.fillRect(10, y, 236, 64);
       c.fillStyle = INK; c.fillRect(0, 0, 4, 256); c.fillRect(252, 0, 4, 256); c.fillStyle = '#fff3d6'; c.fillRect(4, 0, 8, 256); c.fillRect(244, 0, 8, 256);
-      c.fillStyle = '#ffc23d'; for (let y = 0; y < 256; y += 64) c.fillRect(150, y + 8, 7, 30); // the edge of the fast strip
+      c.fillStyle = '#ffc23d'; for (let y = 0; y < 256; y += 64) c.fillRect(104, y + 8, 5, 30); // the edge of the fast lane
+      c.fillStyle = INK; c.fillRect(208, 0, 3, 256); c.fillStyle = 'rgba(255,243,214,.22)'; c.fillRect(211, 0, 33, 256); // the crews' apron along the garages
     }));
     scene.add(ribbon(t, s0, s1, 4, 3, (s, i) => { const hl = leftHalf(t, s), T = wallT(t, s), o = laneOuter(t, s); return [-(hl + T + (i / 4) * (o - hl - T)), elevAt(t, s) - 0.005]; }, 20, tn('#ffffff', { map: laneTex })));
     // the pit wall: thick, with a steel top and a plain lane-side face (the track-side face is the ordinary barrier above)
@@ -224,20 +231,19 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-(leftHalf(t, s) + wallT(t, s)), (1 - i) * h * fh(s) + elevAt(t, s)], 1, wallM));
     // the garages' side of the lane: a low wall along its outer edge
     const outerWall = tn('#8d86a0'); scene.add(ribbon(t, s0, s1, 1, 3, (s, i) => [-laneOuter(t, s), i * 1.1 + elevAt(t, s)], 1, outerWall), ribbon(t, s0, s1, 1, 3, (s, i) => [-laneOuter(t, s) - i * 0.5, 1.1 + elevAt(t, s) + 0.01], 1, steelM));
-    // the boxes: a painted rectangle for every car along the outer side of the lane
-    const boxTex = repeat(canvas(128, 256, (c) => { c.strokeStyle = '#fff3d6'; c.lineWidth = 9; c.strokeRect(6, 6, 116, 244); c.fillStyle = 'rgba(255,194,61,.5)'; c.fillRect(6, 120, 116, 14); }));
-    const boxMat = tn('#ffffff', { map: boxTex, transparent: true, depthWrite: false }); boxMat.polygonOffset = true; boxMat.polygonOffsetFactor = -3; boxMat.polygonOffsetUnits = -6;
-    scene.add(ribbon(t, rowS, rowE, 1, 3, (s, i) => [-(g.W + PIT.col - 3.4 + i * 6.8), elevAt(t, s) + 0.03], PIT.boxW, boxMat));
     // the speed-limiter line across the entry and a 'PIT' board on the wall: painted for the player to see where the lane begins
     const entryTex = repeat(canvas(64, 64, (c) => { c.fillStyle = '#ffc23d'; c.fillRect(0, 0, 64, 64); c.fillStyle = INK; c.fillRect(0, 0, 64, 6); c.fillRect(0, 58, 64, 6); for (let k = -64; k < 128; k += 32) { c.beginPath(); c.moveTo(k, 64); c.lineTo(k + 16, 64); c.lineTo(k + 48, 0); c.lineTo(k + 32, 0); c.fill(); } }));
     const eMat = tn('#ffffff', { map: entryTex }); eMat.polygonOffset = true; eMat.polygonOffsetFactor = -3; eMat.polygonOffsetUnits = -6;
     scene.add(ribbon(t, s0 + PIT.run - 6, s0 + PIT.run, 1, 1, (s, i) => [-(g.W + PIT.wall + i * PIT.lane), elevAt(t, s) + 0.03], 3, eMat));
   }
 
+  // a box for every car, numbered, and the light marker over the player's
+  const pits = t.noPit ? { group: new THREE.Group(), update() {} } as unknown as ReturnType<typeof buildPitBoxes> : buildPitBoxes(t, boxes); scene.add(pits.group);
+
   // repeated trackside objects give the eye something to measure speed against
   const scatter = makeScatter(scene);
   const posts: { x: number; y: number; z: number }[] = [];
-  for (let s = 0; s < t.length; s += 18) for (const side of [1, -1]) {
+  for (let s = 0; !bush && s < t.length; s += 18) for (const side of [1, -1]) {
     // along the pit road the lamp posts stand on the pit wall between the track and the lane, and only where the wall stands
     const zd = side < 0 ? zoneD(t, s) : -1, inZone = zd >= 0, onWall = inZone && wallT(t, s) >= PIT.wall - 0.01; if (inZone && !onWall) continue;
     const off = onWall ? leftHalf(t, s) + PIT.wall / 2 : halfAt(t, s) + 2, a = sampleAt(t, s);
@@ -251,7 +257,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const legs = (() => { const a = new THREE.BoxGeometry(0.22, 0.9, 0.22); a.translate(-3, -1.1, -0.14); const b = a.clone().translate(6, 0, 0); return outlineMerge([a, b]); })();
   sponsors.forEach((id, k) => {
     const list: { x: number; y: number; z: number; ry: number }[] = [];
-    for (let s = k * 35 + 12, n = 0; s < t.length; s += 9 * 35, n++) { const side = (n + k) % 2 ? 1 : -1, a = sampleAt(t, s), lat = side * (halfAt(t, s) + 4.6); if (side < 0 && zoneD(t, s) >= 0) continue; list.push({ x: a.x + a.tz * lat, y: 1.55 + elevAt(t, s), z: a.z - a.tx * lat, ry: Math.atan2(-side * a.tz, side * a.tx) }); }
+    for (let s = k * 35 + 12, n = 0; !bush && s < t.length; s += 9 * 35, n++) { const side = (n + k) % 2 ? 1 : -1, a = sampleAt(t, s), lat = side * (halfAt(t, s) + 4.6); if (side < 0 && zoneD(t, s) >= 0) continue; list.push({ x: a.x + a.tz * lat, y: 1.55 + elevAt(t, s), z: a.z - a.tx * lat, ry: Math.atan2(-side * a.tz, side * a.tx) }); }
     scatter(new THREE.PlaneGeometry(8, 1.7), brandMaterial(BRANDS[id], 512, 108, THREE.DoubleSide), list);
     scatter(legs, tn(PALETTE.steelDark), list);
   });
@@ -261,7 +267,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const arrows = [new THREE.MeshBasicMaterial({ map: arrow(-1), side: THREE.DoubleSide }), new THREE.MeshBasicMaterial({ map: arrow(1), side: THREE.DoubleSide })];
   let last = -100;
   for (const p of t.samples) if (Math.abs(p.k) > 1 / 85 && p.s - last > 16) {
-    const left = p.k > 0, lat = (left ? -1 : 1) * (halfAt(t, p.s) + 0.9), o = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.2), arrows[left ? 0 : 1]);
+    const left = p.k > 0; if (left && zoneD(t, p.s) >= 0) continue; const lat = (left ? -1 : 1) * (halfAt(t, p.s) + 0.9), o = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.2), arrows[left ? 0 : 1]);
     o.position.set(p.x + p.tz * lat, 2.5 + elevAt(t, p.s), p.z - p.tx * lat); o.rotation.y = Math.atan2(-p.tx, -p.tz) + (left ? -0.5 : 0.5); scene.add(o); last = p.s;
   }
 
@@ -284,22 +290,24 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
     if (start) for (let k = 0; k < 5; k++) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.3, 10), new THREE.MeshBasicMaterial({ color: '#e8412f' })); l.rotation.x = Math.PI / 2; l.position.set((k - 2) * 1.2, 6.5, -0.7); top.add(l); }
     scene.add(g);
   };
-  gantry(2, [BRANDS.aurelia, BRANDS.hover, BRANDS.aurelia], true);
-  [[BRANDS.ferro, BRANDS.skyline, BRANDS.ferro], [BRANDS.prism, BRANDS.cyclone, BRANDS.prism], [BRANDS.lance, BRANDS.skyline, BRANDS.lance]].forEach((b, i) => gantry(t.length * [0.24, 0.47, 0.7][i], b));
+  if (!bush) gantry(2, [BRANDS.aurelia, BRANDS.hover, BRANDS.aurelia], true);
+  if (!bush) [[BRANDS.ferro, BRANDS.skyline, BRANDS.ferro], [BRANDS.prism, BRANDS.cyclone, BRANDS.prism], [BRANDS.lance, BRANDS.skyline, BRANDS.lance]].forEach((b, i) => gantry(t.length * [0.24, 0.47, 0.7][i], b));
   const line = repeat(canvas(128, 32, (c) => { for (let x = 0; x < 8; x++) for (let y = 0; y < 2; y++) { c.fillStyle = (x + y) % 2 ? '#fff3d6' : INK; c.fillRect(x * 16, y * 16, 16, 16); } }));
   const lineMat = tn('#ffffff', { map: line }); lineMat.polygonOffset = true; lineMat.polygonOffsetFactor = -4; lineMat.polygonOffsetUnits = -8; // the start line sits 2 cm above the road: without an offset it z-fights away at distance
-  scene.add(ribbon(t, 0, 3, 1, 1, (s, i) => { const h = halfAt(t, s); return [h - i * h * 2, elevAt(t, s) + 0.03]; }, 3, lineMat));
+  if (!bush) scene.add(ribbon(t, 0, 3, 1, 1, (s, i) => { const h = halfAt(t, s); return [h - i * h * 2, elevAt(t, s) + 0.03]; }, 3, lineMat));
 
   // the venue: grandstands, pit complex, paddock, bridge, masts, flags, screens, crew and background traffic (race/venue.ts)
-  const venue = buildVenue({ scene, t, bounds: { x0, x1, z0, z1 }, full: identity === 'prestige', landY });
-  gantries.push(...venue.gantries);
+  const venue = bush ? null : buildVenue({ scene, t, bounds: { x0, x1, z0, z1 }, full: identity === 'prestige', landY });
+  gantries.push(...(venue?.gantries ?? []));
+  const country = bush ? dressBush({ scene, t, tn, landY, ribbon: (from, to, at, m, ds = 3) => ribbon(t, from, to, 1, ds, at, 1, m) }) : null;
 
+  const inPaddock = (x: number, z: number) => { const q = project(t, x, z).sample; if (zoneD(t, q.s) < 0) return false; const lat = (x - q.x) * q.tz - (z - q.z) * q.tx; return lat < 0 && -lat < laneOuter(t, q.s) + 72; };
   // the land beyond the barriers: stylised trees (a trunk and a cone or two) in teal, green and gold, standing on the level of the land
   const trees: Spot[] = [], canopies: Spot[] = [], bushes: Spot[] = [], palette = ['#2fa39a', '#4cb86a', '#3a9f5a', '#e0a23a', '#2f8f8a'];
-  for (let s = 6; s < t.length; s += 9 + r() * 12) {
+  for (let s = 6; !bush && s < t.length; s += 9 + r() * 12) {
     const a = sampleAt(t, s), side = r() < 0.5 ? 1 : -1, h = halfAt(t, s), drop = Math.max(10, (elevAt(t, s) - gy) * 3), lat = side * (h + 7 + drop + 4 + r() * 38);
     const x = a.x + a.tz * lat, z = a.z - a.tx * lat, near = project(t, x, z), d = Math.hypot(x - near.sample.x, z - near.sample.z), nh = halfAt(t, near.sample.s), nd = Math.max(10, (elevAt(t, near.sample.s) - gy) * 3);
-    if (d < nh + 7 + nd + 3 || (identity === 'remote' && r() < 0.55)) continue;
+    if (d < nh + 7 + nd + 3 || inPaddock(x, z) || (identity === 'remote' && r() < 0.55)) continue;
     const k = 0.8 + r() * 0.8, ry = r() * 6;
     const ly = landY(x, z), round = r() < 0.45; trees.push({ x, y: ly + 1 * k, z, sx: k, sy: k, sz: k, ry });
     (round ? bushes : canopies).push({ x, y: ly + (round ? 3.6 : 4.2) * k, z, sx: k, sy: k * (round ? 1.15 : 1), sz: k, ry, c: palette[(r() * palette.length) | 0] });
@@ -316,7 +324,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   // the city beyond: pastel towers in warm haze. Inked only where the ink would not look black through the fog.
   const windows = canvas(64, 128, (c) => { c.fillStyle = '#ffffff'; c.fillRect(0, 0, 64, 128); for (let x = 6; x < 58; x += 14) for (let y = 8; y < 122; y += 14) { c.fillStyle = r() > 0.82 ? '#fff6c8' : '#8a93b8'; c.fillRect(x, y, 7, 8); } });
   const towers: (Spot & { v: number })[] = [], pastel = ['#f6c58a', '#ffd9a0', '#d4b0e0', '#9fd0ea', '#fff3d6', '#eba286', '#b8d8a0'];
-  const want = identity === 'remote' ? 0 : Math.max(260, Math.min(identity === 'urban' ? 900 : 520, Math.round(((x1 - x0 + 600) * (z1 - z0 + 600)) / (identity === 'urban' ? 1700 : 3500))));
+  const want = bush || identity === 'remote' ? 0 : Math.max(260, Math.min(identity === 'urban' ? 900 : 520, Math.round(((x1 - x0 + 600) * (z1 - z0 + 600)) / (identity === 'urban' ? 1700 : 3500))));
   const extras: ((time: number) => void)[] = [];
   // an elevated road, parallel to the straightest stretch of the circuit and kept well clear of it (city circuits)
   function planViaduct() {
@@ -333,7 +341,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const viaduct = identity === 'urban' ? planViaduct() : null;
   for (let tries = 0; towers.length < want && tries < 9000; tries++) {
     const x = x0 - 300 + r() * (x1 - x0 + 600), z = z0 - 300 + r() * (z1 - z0 + 600), near = project(t, x, z), d = Math.hypot(x - near.sample.x, z - near.sample.z);
-    if (d < (identity === 'urban' ? 66 : 72) || (viaduct && viaduct.near(x, z, 34))) continue;
+    if (d < (identity === 'urban' ? 66 : 72) || inPaddock(x, z) || (viaduct && viaduct.near(x, z, 34))) continue;
     const h = identity === 'urban' ? (d < 120 ? 16 + r() * 30 : 34 + r() * 100) : d < 90 ? 6 + r() * 14 : 18 + r() * 60, v = (r() * 4) | 0; towers.push({ v, x, y: landY(x, z) + h / 2, z, sx: 9 + r() * 16, sy: h, sz: 9 + r() * 16, ry: r() * 3, c: pastel[(r() * pastel.length) | 0] });
   }
   // four silhouettes: a slab, a stepped tower, a drum with a crown, and a tapering spire with a mast
@@ -398,12 +406,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const sparkMat = sparks.material as THREE.PointsMaterial, glintMat = new THREE.PointsMaterial({ map: glint, size: 0.85, transparent: true, alphaTest: 0.4, depthWrite: false, toneMapped: false });
   let anime = false;
   let next = 0;
-  // wind: long, faint streaks that flow past the car along its direction of travel, starting beside and above it (never far ahead)
-  const SN = 56, sp = new Float32Array(SN * 6), sc = new Float32Array(SN * 8), sx = Array.from({ length: SN }, () => ({ lat: 0, h: 0, ahead: -99, len: 1 }));
-  for (let i = 0; i < SN; i++) sc.set([1, 1, 1, 1, 1, 1, 1, 0], i * 8); // solid at the head, fading to nothing
-  const stg = new THREE.BufferGeometry(); stg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); stg.setAttribute('color', new THREE.BufferAttribute(sc, 4));
-  const streakMat = new THREE.LineBasicMaterial({ vertexColors: true, color: '#fffaf0', transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
-  const streaks = new THREE.LineSegments(stg, streakMat); streaks.frustumCulled = false; scene.add(streaks);
+  const wind = createWind(scene);
   // dust and smoke: flat soft discs that swell and fade. A tiny shader gives each puff its own size, colour and fade without sorting.
   const DN = 280, dp = new Float32Array(DN * 3).fill(-99), dcol = new Float32Array(DN * 3), dpf = new Float32Array(DN * 2), dv = Array.from({ length: DN }, () => ({ x: 0, y: 0, z: 0, age: 0, life: 0, size: 1, grow: 1 }));
   const dgeo = new THREE.BufferGeometry(); dgeo.setAttribute('position', new THREE.BufferAttribute(dp, 3)); dgeo.setAttribute('aColor', new THREE.BufferAttribute(dcol, 3)); dgeo.setAttribute('aPuff', new THREE.BufferAttribute(dpf, 2));
@@ -418,31 +421,19 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
   const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.BufferAttribute(cp, 3));
   const chips = new THREE.Points(cg, new THREE.PointsMaterial({ color: '#2a2540', size: 0.55, toneMapped: false })); chips.frustumCulled = false; scene.add(chips);
   let cnext = 0;
-  let wdx = 0, wdz = 1;
   return {
-    scene, key, gantries,
+    scene, key, gantries, pits,
     /** Keep the sky centred on the camera. */
     follow(pos: THREE.Vector3) { dome.position.copy(pos); },
     /** Everything alive in the world, as a pure function of the race clock: light drift, flags, crowds, screens, traffic. */
-    update(time: number, info?: BoardInfo) { key.intensity = LIGHT.keyPower * sun(time) / 0.95; venue.update(time, info); for (const f of extras) f(time); },
+    update(time: number, info?: BoardInfo) { key.intensity = LIGHT.keyPower * sun(time) / 0.95; venue?.update(time, info); country?.update(time); for (const f of extras) f(time); },
+    /** the country road's own moving parts (null on a circuit) */
+    country,
     /** Call each frame with the car's position and velocity; amount is 0..1. */
     /** Switch the anime look for impacts (glint sparks, cartoon puffs). Only has an effect when the comic impacts are enabled. */
     setAnime(on: boolean, impacts = false) { anime = on; sparks.material = on && impacts ? glintMat : sparkMat; dustMat.uniforms.uAnime.value = on && impacts ? 1 : 0; },
     /** Wind streaks, flowing past the car. */
-    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false) {
-      streaks.visible = amount > 0.01;
-      streakMat.opacity = amount * 0.5; if (!streaks.visible) return;
-      const sp2 = Math.hypot(vx, vz) || 1, k = 1 - Math.exp(-9 * dt);
-      wdx += (vx / sp2 - wdx) * k; wdz += (vz / sp2 - wdz) * k; const wl = Math.hypot(wdx, wdz) || 1, dx = wdx / wl, dz = wdz / wl;
-      const len = Math.min(7, 1.2 + 0.07 * sp2) * (0.6 + 0.4 * amount);
-      for (let i = 0; i < SN; i++) {
-        const q = sx[i]; q.ahead -= sp2 * 0.8 * dt;
-        if (q.ahead < -18) { q.ahead = 2 + Math.random() * 8; q.lat = (Math.random() < 0.5 ? -1 : 1) * (1.7 + Math.random() * 4.6); q.h = (low ? 0.4 : 0.3) + Math.random() * (low ? 1.6 : 3.4); q.len = 0.6 + Math.random() * 0.8; }
-        const px = x + dx * q.ahead + dz * q.lat, pz = z + dz * q.ahead - dx * q.lat, L = len * q.len;
-        sp.set([px, y + q.h, pz, px + dx * L, y + q.h, pz + dz * L], i * 6);
-      }
-      stg.attributes.position.needsUpdate = true;
-    },
+    streak: wind,
     /** Sparks scale with the impact; hard ones also throw chips of debris and a puff of smoke. */
     burst(x: number, y: number, z: number, vx: number, vz: number, n: number) {
       for (let i = 0; i < n; i++) { const k = next++ % MAX; p.set([x, y, z], k * 3); v[k] = { x: vx * 0.6 + (Math.random() - 0.5) * 14, y: Math.random() * 7, z: vz * 0.6 + (Math.random() - 0.5) * 14, life: 0.3 + Math.random() * 0.4 }; }
@@ -461,7 +452,37 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null) {
       for (let k = 0; k < CN; k++) { const c = cv[k]; if (c.life <= 0) continue; c.life -= dt; c.y -= 22 * dt; cp[k * 3] += c.x * dt; cp[k * 3 + 2] += c.z * dt; let y = cp[k * 3 + 1] + c.y * dt; if (y < 0.08) { y = 0.08; c.y = Math.abs(c.y) * 0.35; c.x *= 0.6; c.z *= 0.6; } cp[k * 3 + 1] = c.life > 0 ? y : -99; }
       cg.attributes.position.needsUpdate = true;
       for (let k = 0; k < MAX; k++) { const s = v[k]; if (s.life <= 0) continue; s.life -= dt; s.y -= 20 * dt; p[k * 3] += s.x * dt; p[k * 3 + 1] = s.life > 0 ? Math.max(0.05, p[k * 3 + 1] + s.y * dt) : -99; p[k * 3 + 2] += s.z * dt; } sg.attributes.position.needsUpdate = true; },
-    dispose() { glintMat.map?.dispose(); glintMat.dispose(); scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { if (m === outlineMaterial) continue; (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); },
+    dispose() { glintMat.map?.dispose(); glintMat.dispose(); scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points || o instanceof THREE.LineSegments) { o.geometry.dispose(); for (const m of [o.material].flat()) { if (m === outlineMaterial) continue; (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); },
+  };
+}
+
+/**
+ * Wind lines: long, faint streaks that flow past a car along its direction of travel, starting beside and above it (never far ahead).
+ * One set follows the player in a race; the opening hangs a set on every car while the race is held still.
+ * `spread` starts them already strung out along the car, so they look right on a frozen frame. Call with the car's position and velocity; amount is 0..1.
+ */
+export function createWind(scene: THREE.Object3D, spread = false) {
+  const SN = 56, sp = new Float32Array(SN * 6), sc = new Float32Array(SN * 8);
+  const place = (low: boolean) => ({ lat: (Math.random() < 0.5 ? -1 : 1) * (1.7 + Math.random() * 4.6), h: (low ? 0.4 : 0.3) + Math.random() * (low ? 1.6 : 3.4), len: 0.6 + Math.random() * 0.8 });
+  const sx = Array.from({ length: SN }, () => (spread ? { ...place(false), ahead: -18 + Math.random() * 26 } : { lat: 0, h: 0, ahead: -99, len: 1 }));
+  for (let i = 0; i < SN; i++) sc.set([1, 1, 1, 1, 1, 1, 1, 0], i * 8); // solid at the head, fading to nothing
+  const stg = new THREE.BufferGeometry(); stg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); stg.setAttribute('color', new THREE.BufferAttribute(sc, 4));
+  const streakMat = new THREE.LineBasicMaterial({ vertexColors: true, color: '#fffaf0', transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+  const streaks = new THREE.LineSegments(stg, streakMat); streaks.frustumCulled = false; scene.add(streaks);
+  let wdx = 0, wdz = 1, first = spread;
+  return (x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false) => {
+    streaks.visible = amount > 0.01;
+    streakMat.opacity = amount * 0.5; if (!streaks.visible) return;
+    const sp2 = Math.hypot(vx, vz) || 1, k = first ? 1 : 1 - Math.exp(-9 * dt); first = false;
+    wdx += (vx / sp2 - wdx) * k; wdz += (vz / sp2 - wdz) * k; const wl = Math.hypot(wdx, wdz) || 1, dx = wdx / wl, dz = wdz / wl;
+    const len = Math.min(7, 1.2 + 0.07 * sp2) * (0.6 + 0.4 * amount);
+    for (let i = 0; i < SN; i++) {
+      const q = sx[i]; q.ahead -= sp2 * 0.8 * dt;
+      if (q.ahead < -18) Object.assign(q, place(low), { ahead: 2 + Math.random() * 8 });
+      const px = x + dx * q.ahead + dz * q.lat, pz = z + dz * q.ahead - dx * q.lat, L = len * q.len;
+      sp.set([px, y + q.h, pz, px + dx * L, y + q.h, pz + dz * L], i * 6);
+    }
+    stg.attributes.position.needsUpdate = true;
   };
 }
 

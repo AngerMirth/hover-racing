@@ -63,6 +63,28 @@ const SPECIFIC: Record<string, string[]> = {
   'mount:stacked': ['Stacked up the middle. Slim from the front, full panels down the sides. Tidy.', 'Stacked central keeps the flanks covered. I like a covered flank.', '+Stacked? Best protected layout we have. Sensible.'],
   'mount:central': ['Side by side, centre-mounted. Slim panels, so keep contact short.', 'Central pair. Balanced, but the side panels are on the thin side.', 'Two across the middle. Fair compromise, if you ask me.'],
   'mount:spaced': ['Spaced right out. Hood panels only, flanks wide open.', '-Spaced engines? Every shove is going straight into the hardware.', 'Wide engines. Plenty of room to work, nothing to hide behind.'],
+  'chassis:kite': ['A Kite. It is more holes than car, but it was cheap.', '-Kite. I have seen sturdier garden furniture. We will make it work.', '+The Kite! Everyone starts somewhere, and this is somewhere.'],
+  'chassis:mako': ['Mako. Short and twitchy. It will turn before you have finished asking.', '+A Mako. Feisty little thing. Mind the back end.'],
+  'chassis:ampere': ['Ampere: open spine, forked nose. Do not let anyone lean on it.', '+The Ampere. Looks like it is already switched on.'],
+  'chassis:anvil': ['Anvil. You could drive through a wall. Please do not.', '+An Anvil! I will need a bigger jack, and I am not sorry.'],
+  'chassis:manta': ['Manta: wide and flat. It will stick in the corners.', '+The Manta. All floor. Lovely thing to work under, if there were room.'],
+  'chassis:lancet': ['Lancet. All nose. Glorious in a straight line.', '-A Lancet. Beautiful, and it hates corners. Just so you know.'],
+  'chassis:wisp': ['Wisp. I am afraid to touch it, and I am the mechanic.', '+The Wisp. There is almost nothing there. Exquisite.'],
+  'chassis:sovereign': ['+A Sovereign. They do not hand these to just anyone.', 'Sovereign tub. I will be washing my hands before I touch it.'],
+  'engine:mule': ['A Mule. Heavy, slow, cheap. It does turn up, mostly.', '-Mule engines. Well. They are engines.'],
+  'engine:salvage': ['Scrapper: quick for the money. Keep it serviced or it will bite.', '-That Scrapper came out of a wreck. I recognise the dent.'],
+  'engine:bulldog': ['+Bulldog. Shoves like a freight lift and never complains.', 'Bulldog. Plenty of pull, not much top end.'],
+  'engine:monsoon': ['Monsoon: thrifty and dependable. My kind of engine.', '+Monsoon. Two coolers and no drama.'],
+  'engine:snap': ['Snap answers the moment you ask. Ask carefully.', '+A Snap engine. Jumpy, in the good way.'],
+  'engine:gale': ['Gale: clean ducting, nice on the straights.', '+The Gale. Somebody at Strake actually sweated over that intake.'],
+  'engine:arc': ['Arc. Six coolers a side and a temper. Watch the budget.', '-Arc engines. I will need more coolers, more seals, and a lie down.'],
+  'engine:stiletto': ['Stiletto: fastest thing there is, eventually.', '+A Stiletto. Give it a long straight and stand back.'],
+  'engine:seraph': ['+Seraph. Light as anything. Costs as much as a house.', 'Seraph. Look after it and it will look after you.'],
+  'engine:zephyr': ['+A Zephyr. Vesper do not hand those to just anyone.', 'Zephyr. Quick as they come. Skimp on its servicing and you will regret it.'],
+  'engine:tempest': ['+A Tempest! Works hardware. Do not tell the neighbours.', 'Tempest. Voltaic will want to hear it is being treated well.'],
+  'engine:upkeep:none': ['-No servicing at all? Then do not look at me when an engine stops.', '-You want me to leave the engines alone? On your head.'],
+  'engine:upkeep:minimum': ['-Bare minimum it is. I will do what I can, and no promises.', 'Skimping on seals. It will probably be fine. Probably.'],
+  'engine:upkeep:full': ['+Full service. Thank you. I will sleep tonight.', '+Proper servicing. The engines appreciate it.'],
   'engine:cyclone': ['Cyclone is the thirsty one: wide intake, four cooling units each.', '+Cyclone. Big mouth, big appetite. I will stock the cooling units.', 'A Cyclone drinks air like it is free. Keep an eye on the heat.'],
   'engine:lance': ['Lance: long, slim, only two cooling units a side. Fine until it is not.', '+Lance. Sleek. Sounds like tearing silk.', 'Lance has fewer cooling units to lean on. Do not cook it.'],
   'emitters:4': ['Four. Bare minimum. She will lift, but do not ask for miracles.', '-Four emitters? Brave. Or broke.'],
@@ -106,6 +128,7 @@ const REPAIR = {
   lost: ['You left your {part} out on the track, so we found you a new one.', 'New {part} is on. The old one belongs to the circuit now.', '-One {part}, gone. I have bolted another one on. You are welcome.'],
   losts: ['Well, you left some aero pieces on the track, but we got you some new ones.', '-Half your aero is still out there. Fresh pieces are bolted on.', 'New aero all round. Somebody at the circuit has a nice set of souvenirs.'],
   hurt: ['That {part} was looking sorry for itself. All sorted now.', '{Part} was bent. It is not any more.', '+Patched up the {part}. Looks like it never happened.'],
+  engine: ['Your engine is sorted. It would not have gone wrong if it had been looked after.', '-Engine trouble. That is what a thin service budget buys you.', '-I have put the engine right. Let me do the servicing properly and I will not have to.'],
   control: ['Control surfaces were bent. I have straightened you out.', 'Sorted that bent control surface. She will turn properly again.'],
   mixed: ['Rough one out there. We have put {what} right, and you are good to go.', 'We have sorted {what}. Try to bring it all home next time.', '-{What}, all needing work. It is done. Go easier, would you?'],
 };
@@ -151,8 +174,8 @@ export function createChatter(rand: () => number = Math.random, now: () => numbe
     /** After a session: what the garage has just repaired. */
     repaired(b: Broken): Line {
       const list = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-      const things = [b.emitters ? (b.emitters === 1 ? 'the emitter' : 'the emitters') : '', ...[...b.lost, ...b.hurt].map((x) => `the ${x}`), b.control ? 'the control surfaces' : ''].filter(Boolean);
-      const kind: keyof typeof REPAIR = things.length === 1 ? (b.emitters ? (b.emitters === 1 ? 'emitter' : 'emitters') : b.control ? 'control' : b.lost.length ? 'lost' : 'hurt') : b.lost.length > 1 && !b.emitters && !b.control && !b.hurt.length ? 'losts' : 'mixed';
+      const things = [b.emitters ? (b.emitters === 1 ? 'the emitter' : 'the emitters') : '', ...[...b.lost, ...b.hurt].map((x) => `the ${x}`), b.control ? 'the control surfaces' : '', b.engines ? (b.engines === 1 ? 'the engine' : 'the engines') : ''].filter(Boolean);
+      const kind: keyof typeof REPAIR = things.length === 1 ? (b.engines ? 'engine' : b.emitters ? (b.emitters === 1 ? 'emitter' : 'emitters') : b.control ? 'control' : b.lost.length ? 'lost' : 'hurt') : b.lost.length > 1 && !b.emitters && !b.control && !b.hurt.length ? 'losts' : 'mixed';
       const vars: Record<string, string> = { part: b.lost[0] ?? b.hurt[0] ?? '', num: NUM[b.emitters] ?? String(b.emitters), what: things.length > 3 ? 'the whole lot' : list(things) };
       for (const k of Object.keys(vars)) vars[k[0].toUpperCase() + k.slice(1)] = vars[k].charAt(0).toUpperCase() + vars[k].slice(1);
       return finish(pick(`repair:${kind}`, REPAIR[kind]), vars);

@@ -7,6 +7,59 @@ import { SKIN, type Fab, type Op, type Zone } from './wardrobe.ts';
  */
 export interface PartSpec { zone: Zone; y0: number; y1: number; w: number; h: number; /** the part's radius, for the width of round things like buttons */ rad: number }
 
+// ---------- skin
+/**
+ * Bare skin with a little drawn anatomy (collarbones, spine, navel, elbows, knees ...) so it does not read as one flat colour. Soft warm shadows and pale highlights only.
+ * Nothing is drawn on the chest of a female frame, or anywhere on the groin or seat.
+ */
+function skinCanvas(spec: PartSpec, skin: string, female: boolean): HTMLCanvasElement {
+  const el = document.createElement('canvas'); el.width = spec.w; el.height = spec.h; const c = el.getContext('2d')!;
+  c.fillStyle = skin; c.fillRect(0, 0, spec.w, spec.h);
+  if (spec.zone === 'skirt') return el;
+  const SHADE = '95,32,18', LIGHT = '255,240,225';
+  const at = (az: number, y: number): [number, number] => [px(spec, az), row(spec, y)];
+  /** a soft-edged line through [angle, height] points: three strokes, wide and faint to narrow */
+  const line = (pts: number[][], width: number, rgb: string, alpha: number) => {
+    c.lineCap = 'round'; c.lineJoin = 'round'; c.filter = 'blur(1.2px)';   // (a browser without canvas filters draws the three strokes alone)
+    for (const k of [2.4, 1.5, 0.8]) { c.strokeStyle = `rgba(${rgb},${(alpha * 0.72) / 2.2})`; c.lineWidth = Math.max(0.8, width * k); c.beginPath(); pts.forEach(([a, y], i) => (i ? c.lineTo(...at(a, y)) : c.moveTo(...at(a, y)))); c.stroke(); }
+    c.filter = 'none';
+  };
+  /** a soft round patch, `ha` degrees by `hy` metres half-size */
+  const blob = (az: number, y: number, ha: number, hy: number, rgb: string, alpha: number) => {
+    const [x, v] = at(az, y), rx = (ha / 360) * spec.w, ry = (hy / (spec.y1 - spec.y0)) * spec.h;
+    c.save(); c.translate(x, v); c.scale(rx, ry); const g = c.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, `rgba(${rgb},${alpha * 0.85})`); g.addColorStop(1, `rgba(${rgb},0)`); c.fillStyle = g; c.fillRect(-1, -1, 2, 2); c.restore();
+  };
+  if (spec.zone === 'torso') {
+    blob(0, 0.548, 75, 0.035, SHADE, 0.34);                                              // shadow under the chin
+    for (const s of [-1, 1]) {
+      line([[s * 34, 0.565], [s * 20, 0.515], [s * 5, 0.472]], 2.2, SHADE, 0.16);        // neck
+      line([[s * 7, 0.452], [s * 24, 0.456], [s * 44, 0.47], [s * 60, 0.468]], 2.2, SHADE, 0.34);   // collarbone, shadow under
+      line([[s * 9, 0.466], [s * 26, 0.47], [s * 44, 0.482]], 1.8, LIGHT, 0.3);
+      blob(s * 92, 0.2, 22, 0.19, SHADE, 0.16);                                          // the side of the ribs and waist
+      line([[s * 166, 0.39], [s * 146, 0.37], [s * 138, 0.31], [s * 150, 0.27]], 2.2, SHADE, 0.22);   // shoulder blade
+      if (!female) line([[s * 4, 0.292], [s * 22, 0.278], [s * 42, 0.29], [s * 56, 0.33]], 2.4, SHADE, 0.2);
+    }
+    blob(0, 0.452, 7, 0.014, SHADE, 0.3);                                                // the notch of the throat
+    line([[0, female ? 0.19 : 0.25], [0, 0.1]], 1.6, SHADE, female ? 0.08 : 0.14);       // midline of the stomach
+    if (!female) { line([[0, 0.3], [0, 0.4]], 1.6, SHADE, 0.12); for (const y of [0.14, 0.19]) for (const s of [-1, 1]) line([[s * 3, y], [s * 17, y + 0.004]], 1.4, SHADE, 0.09); }
+    blob(0, 0.072, 4.5, 0.012, SHADE, 0.75); blob(0, 0.084, 6, 0.006, LIGHT, 0.4);       // navel
+    for (const a of [-180, 180]) line([[a, 0.05], [a, 0.2], [a, 0.34], [a, 0.45]], 2.8, SHADE, 0.24);   // the spine (the back is split across the picture's two edges)
+  } else if (spec.zone === 'arm') {
+    blob(0, 0.14, 70, 0.08, LIGHT, 0.16); blob(0, 0.37, 70, 0.07, LIGHT, 0.13);         // upper arm and forearm catch the light
+    line([[-42, 0.294], [-12, 0.284], [20, 0.29], [42, 0.3]], 1.1, SHADE, 0.34);         // inside of the elbow
+    for (const a of [-180, 180]) blob(a, 0.29, 55, 0.028, SHADE, 0.34);                  // the point of the elbow
+    line([[-55, 0.522], [0, 0.526], [55, 0.522]], 0.8, SHADE, 0.3);                      // wrist
+    for (const side of [-90, 90]) for (const d of [-24, 0, 24]) line([[side + d, 0.588], [side + d, 0.632]], 0.6, SHADE, 0.34);   // fingers
+  } else {
+    blob(0, 0.3, 45, 0.11, LIGHT, 0.13);                                                 // lower thigh
+    blob(0, 0.428, 34, 0.032, LIGHT, 0.34); line([[-36, 0.452], [-14, 0.472], [14, 0.472], [36, 0.452]], 1.6, SHADE, 0.32); line([[-30, 0.402], [0, 0.39], [30, 0.402]], 1.2, SHADE, 0.14);   // kneecap
+    for (const a of [-180, 180]) { line([[a - 40, 0.444], [a, 0.436], [a + 40, 0.444]], 1.3, SHADE, 0.32); blob(a, 0.57, 55, 0.09, LIGHT, 0.14); line([[a, 0.52], [a, 0.62]], 1.4, SHADE, 0.12); }   // back of the knee and calf
+    line([[0, 0.5], [2, 0.64], [0, 0.78]], 1.8, LIGHT, 0.22);                            // shin
+    for (const side of [-90, 90]) blob(side, 0.848, 34, 0.022, SHADE, 0.36);             // ankle bones
+  }
+  return el;
+}
+
 // ---------- painting
 const px = (spec: PartSpec, az: number) => (0.5 + az / 360) * spec.w, row = (spec: PartSpec, y: number) => (1 - (y - spec.y0) / (spec.y1 - spec.y0)) * spec.h;
 function overlay(c: CanvasRenderingContext2D, fab: Fab | undefined, x: number, y: number, w: number, h: number) {
@@ -29,13 +82,15 @@ function pattern(c: CanvasRenderingContext2D, pat: string, col: string, sz: numb
   c.restore();
 }
 /** paint the operations of a zone onto a fresh canvas texture */
-export function paintTexture(spec: PartSpec, ops: Op[], skin: string): THREE.CanvasTexture {
-  const t = new THREE.CanvasTexture(paintCanvas(spec, ops, skin)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+export function paintTexture(spec: PartSpec, ops: Op[], skin: string, female = false): THREE.CanvasTexture {
+  const t = new THREE.CanvasTexture(paintCanvas(spec, ops, skin, female)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
-export function paintCanvas(spec: PartSpec, ops: Op[], skin: string): HTMLCanvasElement {
+export function paintCanvas(spec: PartSpec, ops: Op[], skin: string, female = false): HTMLCanvasElement {
   const el = document.createElement('canvas'); el.width = spec.w; el.height = spec.h; const c = el.getContext('2d')!;
-  const colour = (s: string) => (s === SKIN ? skin : s);
-  c.fillStyle = skin; c.fillRect(0, 0, spec.w, spec.h);
+  // the skin itself has some modelling painted on it; anything cut back to skin (necklines, rips, cut-outs) is filled from the same picture so it keeps it
+  const bareSkin = skinCanvas(spec, skin, female), skinFill = c.createPattern(bareSkin, 'no-repeat') ?? skin;
+  const colour = (s: string) => (s === SKIN ? skinFill : s);
+  c.drawImage(bareSkin, 0, 0);
   const wrap = (f: (dx: number) => void) => { f(0); f(-spec.w); f(spec.w); };
   for (const o of ops) {
     if (o.z !== spec.zone) continue;
@@ -49,7 +104,7 @@ export function paintCanvas(spec: PartSpec, ops: Op[], skin: string): HTMLCanvas
       c.fillStyle = colour(o.col); const ry = (o.r / (spec.y1 - spec.y0)) * spec.h, rx = (o.r / (2 * Math.PI * spec.rad)) * spec.w;
       for (const y of o.ys) if (y >= spec.y0 && y <= spec.y1) wrap((dx) => { c.beginPath(); c.ellipse(px(spec, o.az) + dx, row(spec, y), rx, ry, 0, 0, 7); c.fill(); });
     } else if (o.k === 'pat') {
-      const y0 = Math.max(o.y0, spec.y0), y1 = Math.min(o.y1, spec.y1); if (y1 > y0) pattern(c, o.pat, colour(o.col), o.sz, 0, row(spec, y1), spec.w, row(spec, y0) - row(spec, y1), spec);
+      const y0 = Math.max(o.y0, spec.y0), y1 = Math.min(o.y1, spec.y1); if (y1 > y0) pattern(c, o.pat, o.col === SKIN ? skin : o.col, o.sz, 0, row(spec, y1), spec.w, row(spec, y0) - row(spec, y1), spec);
     }
   }
   return el;

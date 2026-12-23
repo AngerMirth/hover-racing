@@ -101,12 +101,12 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
   const plinth = (g: THREE.Object3D, x0: number, x1: number, z0: number, z1: number, depth = 9) => box(g, M.concreteD, Math.abs(x1 - x0), depth, z1 - z0, (x0 + x1) / 2, -depth / 2, (z0 + z1) / 2);
 
   /** A grandstand: stepped tiers with crowds, an optional suite band, a cantilevered roof on raked columns, a branded fascia, stair towers and flags. */
-  function stand(g: THREE.Object3D, side: number, z0: number, z1: number, o: { tiers: number; rise: number; depth: number; suites?: boolean; roof?: boolean; brand: Brand; led?: number }) {
-    const len = z1 - z0, zc = (z0 + z1) / 2, x0 = W + 9, T = o.tiers, L = o.suites ? Math.floor(T / 2) : T, lift = o.suites ? 4.4 : 0;
+  function stand(g: THREE.Object3D, side: number, z0: number, z1: number, o: { tiers: number; rise: number; depth: number; suites?: boolean; roof?: boolean; brand: Brand; led?: number; /** where the stand starts counting from, when something (the pit lane) lies between it and the track */ from?: number }) {
+    const len = z1 - z0, zc = (z0 + z1) / 2, inner = o.from ?? W, x0 = inner + 9, T = o.tiers, L = o.suites ? Math.floor(T / 2) : T, lift = o.suites ? 4.4 : 0;
     const top = (i: number) => o.rise * (i + 1) + (i >= L ? lift : 0), xc = (i: number) => side * (x0 + o.depth * (i + 0.5));
     plinth(g, side * (x0 - 1), side * (x0 + o.depth * T + 3), z0 - 3, z1 + 3);
     // catch fencing between the verge and the first row: posts, a top rail and a diamond mesh
-    { const fx = side * (W + 7.6); plane(g, fenceMat, len, 3.4, fx, 1.9, zc, -side * Math.PI / 2, 0, len / 3.4, 1);
+    { const fx = side * (inner + 7.6); plane(g, fenceMat, len, 3.4, fx, 1.9, zc, -side * Math.PI / 2, 0, len / 3.4, 1);
       box(g, M.steel, 0.2, 0.2, len, fx, 3.65, zc); for (let z = z0; z <= z1; z += 5) box(g, M.steel, 0.22, 3.8, 0.22, fx, 1.9, z); }
     for (let i = 0; i < T; i++) {
       box(g, M.concrete, o.depth, top(i), len, xc(i), top(i) / 2, zc);
@@ -146,7 +146,7 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
     for (let z = 226; z < 330; z += 16) { flag(W + 11, 8.5, z); }
   } else {
     stand(mk(), 1, -90, 90, { tiers: 5, rise: 1.2, depth: 2.4, brand: BRANDS.aurelia });
-    stand(mk(), -1, -90, 90, { tiers: 5, rise: 1.2, depth: 2.4, brand: BRANDS.ferro, led: 1 });
+    stand(mk(), -1, -90, 90, { tiers: 5, rise: 1.2, depth: 2.4, brand: BRANDS.ferro, led: 1, from: pitGeo(t).W + PIT.wall + PIT.lane }); // behind the pit lane
   }
 
   // ---- the pit complex (visual only for now: pit lane logic is Stage 4 and will reuse this strip) ----
@@ -157,7 +157,7 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
     // the lane itself (a drivable road with a wall, 20 boxes, entry and exit) is built by the track scene from race/pit.ts; the garages stand along its outer edge, one per team over two boxes
     const pg = pitGeo(t), bays = TEAM_IDS.length, bayW = 2 * PIT.boxW, zA = (pg.sa > t.length / 2 ? pg.sa - t.length : pg.sa) + PIT.run, // pit zone start in this frame: z runs negative before the line, pitGeo's `sa` is wrapped into 0..length
        zB = zA + bays * bayW, xF = -(W + PIT.wall + PIT.lane + 1), depth = 16, xC = xF - depth / 2;
-    plinth(g, -(W + 2), xF - depth - 4, zA - 6, zB + 6);
+    plinth(g, xF + 0.6, xF - depth - 4, zA - 6, zB + 6); // from the lane's outer edge back: the pit road is its own surface (race/view.ts) and nothing may lie over it
     box(g, M.concrete, depth, 5.6, zB - zA, xC, 2.8, (zA + zB) / 2);
     TEAM_IDS.forEach((id, i) => {
       const b = BRANDS[id], z = zA + bayW * (i + 0.5);
@@ -166,7 +166,7 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
       plane(g, brandMaterial(b, 512, 108), 19, 2.5, xF + 0.4, 6.7, z, Math.PI / 2);
       box(g, M.lamp, 0.3, 0.22, 17.5, xF + 0.3, 5.15, z);
       box(g, M.concrete, 1.0, 5.6, 1.0, xF + 0.2, 2.8, zA + bayW * i);
-      for (let k = 0; k < 4; k++) crew.push({ i, x: -(W + PIT.col + 2.9) - r() * 0.4, z: z + (k - 1.5) * 5.4 + (r() - 0.5) * 1.2 });
+      for (let k = 0; k < 4; k++) crew.push({ i, x: -(W + PIT.col + PIT.boxD / 2 + 1.4) - r() * 0.6, z: z + (k < 2 ? -PIT.boxW / 2 : PIT.boxW / 2) + (k % 2 ? 2.4 : -2.4) + (r() - 0.5) * 1.2 }); // two beside each of the team's boxes, on the apron
     });
     // the paddock club on top: a terrace, a glass band, a cantilevered roof with a branded and animated fascia
     box(g, M.concrete, 6, 0.7, zB - zA, xF + 2.6, 5.7, (zA + zB) / 2);

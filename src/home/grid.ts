@@ -124,7 +124,7 @@ export function defaultHome(flat = 'starter'): HomeSave {
     F('counter3p', 10, 0, 1, 1), F('fridge', 10, 3, 1, 1), F('islandL', 6, 1, 0, 1), F('dining6', 2, 0), F('sofaCd', 3, 4, 0, 3, true), F('coffeem', 3, 6), F('arml', 7, 6, 1, 1), F('tvl', 3, 8, 2), F('rugP', 1, 5, 0, 2), F('piano', 12, 6), F('fire', 15, 5, 1),
     F('bed4p', 11, 0, 0, 1), F('nightd', 14, 0), F('wardrobe2', 14, 2), F('statue', 1, 3), F('cheval', 15, 8, 1), F('palm', 15, 4), F('fig', 0, 8), F('flampa', 6, 8)],
     wall: [W('clock', 'back', 5), W('art1', 'back', 10), W('mirror', 'back', 11), W('sconce', 'back', 0), W('art1', 'right', 0)] } as HomeSave;
-  return { flat, style, floor: [F('counter2', 0, 0), F('fridge', 2, 0), F('sofa2', 3, 0), F('nightstand', 5, 0, 0, 1), F('shelf1', 5, 1, 1), F('plant', 5, 2, 1), F('armchair', 4, 2, 0, 1), F('bed1', 6, 0, 0, 2), F('wardrobe2', 8, 0, 1), F('desk', 8, 3, 1), F('rugS', 3, 1, 0, 4)],
+  return { flat, style, floor: [F('counter2', 0, 0), F('fridge', 2, 0), F('sofa2', 3, 0), F('nightstand', 5, 0, 0, 1), F('shelf1', 5, 1, 1), F('plant', 5, 2, 1), F('armchair', 4, 2, 0, 1), F('bed1', 6, 0, 0, 2), F('wardrobe2', 8, 0, 1), F('desk', 8, 3, 1), F('rugS', 3, 1, 0, 4), F('shower', 0, 4, 3)],
     wall: [W('art2', 'back', 3), W('art1', 'right', 3, 1)] };
 }
 /** the placement of a floor item nearest to a point on the floor (fx, fz in cells from the corner), preferring a rotation and mirroring; `ok` false means nothing fits near the point and `p` is just where it would sit under the cursor */

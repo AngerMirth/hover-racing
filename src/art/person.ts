@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createMechanic } from './figure.ts';
 import { characterOutline, outlineHull, skinnedHull, toon } from './toon.ts';
 import { paintTexture, type PartSpec } from './dress.ts';
+import { createCensor } from './censor.ts';
 import { skirtHemY, skirtR, type Op, type Skirt } from './wardrobe.ts';
 import { HIP_Z, STAND_HIP } from './pose.ts';
 import * as L from './bodyloft.ts';
@@ -56,7 +57,7 @@ export function createPerson(opts: PersonOpts = {}) {
   // ---- materials (one per painted picture)
   const cloth = () => { const m = toon({ color: '#ffffff', spec: 0, rim: 0.1 }); return m; };
   const body = { torso: cloth(), arm: cloth(), leg: cloth() }, shell = { torso: cloth(), arm: cloth(), skirt: cloth(), tail: cloth() };
-  const setMap = (m: THREE.MeshToonMaterial, spec: PartSpec, ops: Op[], skin: string) => { m.map?.dispose(); m.map = paintTexture(spec, ops, skin); m.needsUpdate = true; };
+  const setMap = (m: THREE.MeshToonMaterial, spec: PartSpec, ops: Op[], skin: string) => { m.map?.dispose(); m.map = paintTexture(spec, ops, skin, rig.build.sex === 'f'); m.needsUpdate = true; };
   const bodyMesh = new THREE.SkinnedMesh(new THREE.BufferGeometry(), [body.torso, body.arm, body.leg]), shellMesh = new THREE.SkinnedMesh(new THREE.BufferGeometry(), [shell.torso, shell.arm, shell.skirt, shell.tail]);
   for (const m of [bodyMesh, shellMesh]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; root.add(m); }
   bodyMesh.userData.person = shellMesh.userData.person = true;
@@ -120,8 +121,11 @@ export function createPerson(opts: PersonOpts = {}) {
     swap(shellMesh, sg.idx.length ? toGeo(sg, sgrp) : null);
   };
   /** rebuild after a change of frame (bones move: re-bind) or of clothes and skin (geometry and pictures only) */
-  const rebuild = (rebind: boolean) => { if (rebind) bind(); build(); };
+  const rebuild = (rebind: boolean) => { if (rebind) bind(); build(); cover(); };
   bind(); build();
+  // ---- the pixel censor: only there while the person has no clothes on
+  const censor = createCensor(bones[L.BONE.hips], bones[L.BONE.chest]);
+  const cover = () => censor.set(fig.bare, frame(), rig.skin);
 
   const QL = bindInv(1), QR = bindInv(-1), tmp = new THREE.Quaternion(), headRot = fig.head().rotation;
   const follow = (b: THREE.Bone, src: THREE.Object3D, inv: THREE.Quaternion) => { b.position.copy(src.position); b.quaternion.copy(src.quaternion).multiply(inv); };
@@ -160,6 +164,9 @@ export function createPerson(opts: PersonOpts = {}) {
     setBuild(b: Parameters<typeof fig.setBuild>[0]) { fig.setBuild(b); rebuild(true); },
     dress(w: Parameters<typeof fig.dress>[0], pal?: Parameters<typeof fig.dress>[1]) { fig.dress(w, pal); rebuild(false); },
     get wearing() { return fig.wearing; },
+    /** no clothes (the shower): the censor goes on in the same call, so there is never a frame without it */
+    undress(on: boolean) { if (on === fig.bare) return; fig.undress(on); rebuild(false); },
+    get bare() { return fig.bare; },
     recolour(suit: string, suitD: string) { fig.recolour(suit, suitD); rebuild(false); },
     restyle(o: Parameters<typeof fig.restyle>[0]) { fig.restyle(o); if (o.skin) rebuild(false); },
     head: fig.head,
@@ -167,7 +174,7 @@ export function createPerson(opts: PersonOpts = {}) {
     get detail() { return detail; },
     joints: fig.joints,
     hit: [bodyMesh, ...fig.hit] as THREE.Object3D[], // the body and the head; not the outer layer, which may be empty (an empty skinned mesh cannot be ray-tested)
-    animate(f: Parameters<typeof fig.animate>[0]) { fig.animate(f); sync(f.t, f.seed); },
+    animate(f: Parameters<typeof fig.animate>[0]) { fig.animate(f); sync(f.t, f.seed); censor.tick(f.t); },
     rig, bodyMesh, shellMesh, bones,
   };
 }

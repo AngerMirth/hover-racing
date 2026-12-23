@@ -78,7 +78,7 @@ export function createActivity(o: { fig: Mechanic; me: Me; parent: THREE.Object3
   const armsOf = (s: Spot): [ArmKind, ArmKind] => (s.desk ? ['type', 'type'] : ((s.arms ?? ACTS[s.act].arms) as [ArmKind, ArmKind]));
 
   const begin = (s: Spot) => { st.spot = s; st.phase = 'approach'; st.t = 0; st.swapped = false; b = 0; tvIndex = -1; sleeping = 0; };
-  const finish = () => { st.phase = 'free'; st.spot = null; b = 0; tvIndex = -1; sleeping = 0; fig.group.rotation.set(0, me.yaw, 0, 'YXZ'); fig.group.position.y = 0; };
+  const finish = () => { fig.undress?.(false); st.phase = 'free'; st.spot = null; b = 0; tvIndex = -1; sleeping = 0; fig.group.rotation.set(0, me.yaw, 0, 'YXZ'); fig.group.position.y = 0; };
   const rise = () => {
     const s = st.spot!, e = o.clearSpot(s.stand.x, s.stand.z); st.exit = e; st.from = { x: me.x, z: me.z, yaw: me.yaw }; st.phase = 'rise'; st.t = 0;
     if (ACTS[s.act].pose === 'stand' && Math.hypot(me.x - e.x, me.z - e.z) < 0.05) finish();
@@ -152,11 +152,14 @@ export function createActivity(o: { fig: Mechanic; me: Me; parent: THREE.Object3
         if (sp.act === 'drink') { if (t < 1.2) { aL = aR = 'reach'; } else if (t < 4.2) { aL = 'rest'; aR = 'drink'; prop = 'can'; } else { aL = aR = 'rest'; prop = 'can'; } }
         if (sp.act === 'outfit') { yawOff = ease(t / 2.4) * Math.PI * 2; if (!st.swapped && t > 1.2) { st.swapped = true; st.outfit = (st.outfit + 1 + Math.floor(Math.random() * 5)) % OUTFITS_PRESET.length; fig.dress(OUTFITS_PRESET[st.outfit].wear); const h = v3(me.x, 1.1, me.z); for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2; spawn('spark', h.clone(), v3(Math.sin(a) * 0.9, 0.2 + Math.random() * 0.6, Math.cos(a) * 0.9), 0.7, 0.09); } } }
       }
+      // ---- the shower: clothes off behind a burst of steam once inside, and back on the moment they step out (finish() covers every way of being interrupted)
+      const bare = doing && sp.act === 'shower';
+      if (bare !== !!fig.bare) { fig.undress?.(bare); for (let k = 0; k < 14; k++) spawn('steam', v3(me.x + rnd(0.25), 0.35 + (k / 14) * 1.2, me.z + rnd(0.2)), v3(rnd(0.15), 0.2, rnd(0.15)), 0.9, 0.22, 0.45); }
       // ---- effects
       if (doing) {
         const head = fig.head().getWorldPosition(v3());
         if (sp.act === 'wash' && sp.fx) every('w', 28, dt, () => spawn('drop', v3(sp.fx!.x + rnd(0.015), sp.fx!.y, sp.fx!.z + rnd(0.015)), v3(0, -0.9, 0), 0.16, 0.045));
-        if (sp.act === 'shower' && sp.fx) { every('s', 70, dt, () => spawn('drop', v3(sp.fx!.x + rnd(0.17), sp.fx!.y, sp.fx!.z + rnd(0.17)), v3(0, -2.6, 0), 0.72, 0.05)); every('st', 5, dt, () => spawn('steam', v3(sp.fx!.x + rnd(0.2), 1.5, sp.fx!.z + rnd(0.2)), v3(0, 0.3, 0), 1.6, 0.18, 0.5)); }
+        if (sp.act === 'shower' && sp.fx) { every('s', 70, dt, () => spawn('drop', v3(sp.fx!.x + rnd(0.17), sp.fx!.y, sp.fx!.z + rnd(0.17)), v3(0, -2.6, 0), 0.72, 0.05)); every('st', 9, dt, () => spawn('steam', v3(sp.fx!.x + rnd(0.3), 0.7 + Math.random() * 0.9, sp.fx!.z + rnd(0.2)), v3(0, 0.3, 0), 1.6, 0.18, 0.5)); }
         if (sp.act === 'cook' && sp.fx) every('c', 5, dt, () => spawn('steam', v3(sp.fx!.x + rnd(0.08), sp.fx!.y, sp.fx!.z + rnd(0.08)), v3(0, 0.35, 0), 1.4, 0.12, 0.35));
         if (sp.act === 'soak') every('b', 3, dt, () => spawn('steam', v3(me.x + rnd(0.3), 0.55, me.z + rnd(0.3)), v3(0, 0.25, 0), 1.6, 0.1, 0.3));
         if (sp.act === 'piano') every('n', 1.6, dt, () => spawn('note', v3(head.x + rnd(0.4), head.y + 0.3, head.z + rnd(0.4)), v3(rnd(0.1), 0.35, rnd(0.1)), 2.2, 0.2));

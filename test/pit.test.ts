@@ -5,7 +5,7 @@ import { PROVING, createTrack, sampleAt, type Layout } from '../src/race/track.t
 import { KESTREL } from '../src/race/kestrel.ts';
 import { FAST } from './circuits.ts';
 import { STEP, applyDamage, createRace, step, wrapAngle } from '../src/race/sim.ts';
-import { PIT, ahead, pitGeo, pitPilot, zoneD } from '../src/race/pit.ts';
+import { PIT, ahead, pitGeo, pitPilot, stopTime, zoneD } from '../src/race/pit.ts';
 import { createAi } from '../src/race/ai.ts';
 import { GRIND_FLOOR, HARD, damagedStats, grind, lostParts, newDamage, repairPlan, rollHit } from '../src/race/damage.ts';
 
@@ -34,6 +34,28 @@ test('a pit stop is ordinary driving: no teleporting, no wall hits, and it never
       assert.equal(h.walls, 0, `${name} hit the pit wall`); assert.ok(h.maxJump < 0.35, `${name}: the car moved ${h.maxJump.toFixed(2)} m more than its speed allows in one step`);
     }
   }
+});
+test('a damaged car running at high ride height still makes the first box: it is run at mid height for the stop, then goes back', () => {
+  for (const [name, l] of [['kestrel', KESTREL], ['proving', PROVING]] as const) for (const out of [700, 450, 150]) {
+    const track = createTrack(l), g = pitGeo(track), r = createRace({ format: { kind: 'sprint', laps: 5, trackId: track.id }, cars: [{ teamId: 't', driverId: 'p', build: build(), adjustableRide: true }], drivers: [drv], seed: 9 }, track), ai = createAi(drv), c = r.cars[0];
+    let pressed = false, stopped = false, mid = false, back = false;
+    while (r.time < 500 && !back) {
+      const to = ahead(track, c.s, g.sa);
+      if (!pressed && c.lap === 2 && to < out && to > out - 40) { pressed = true; for (let k = 0; k < c.dmg.em.length; k += 2) c.dmg.em[k] = 0; for (const k of Object.keys(c.dmg.aero)) (c.dmg.aero as Record<string, number>)[k] = 0; applyDamage(c); }
+      step(r, [{ ...ai(r, c, 'balanced', STEP), ride: 'high' }]);
+      if (c.pit) { stopped = true; assert.equal(c.bay, 0); mid = c.ride === 'medium'; }
+      if (stopped && !c.pit && zoneD(track, c.s) < 0 && c.ride === 'high') back = true;
+    }
+    assert.ok(stopped, `${name}: pressed ${out} m out, the car missed its box`); assert.ok(mid, `${name}: not at mid height in the box`); assert.ok(back, `${name}: ride height not restored`);
+  }
+});
+test('time in the box follows how much is broken, within about a second from the lightest job to a wreck', () => {
+  const light = newDamage(build()); light.aero.frontWing = 0.8;
+  const wing = newDamage(build()); wing.aero.frontWing = 0;
+  const big = newDamage(build()); big.aero.frontWing = 0; big.em[0] = 0; big.em[1] = 0.4;
+  const wreck = newDamage(build()); wreck.em.fill(0); for (const k of Object.keys(wreck.aero)) (wreck.aero as Record<string, number>)[k] = 0; wreck.ctl = 0.5;
+  const ts = [light, wing, big, wreck].map(stopTime);
+  assert.ok(ts.every((v, i) => !i || v > ts[i - 1]), ts.join(' ')); assert.ok(ts[3] - ts[0] <= 1 && ts[3] - ts[0] > 0.8); assert.ok(ts[3] <= 1.7);
 });
 test('the pit road is real road: you can drive it for no reason, the limiter holds you, and nothing is serviced', () => {
   const track = createTrack(KESTREL), g = pitGeo(track), r = createRace({ format: { kind: 'sprint', laps: 3, trackId: track.id }, cars: [{ teamId: 't', driverId: 'p', build: build() }], drivers: [drv], seed: 9 }, track), c = r.cars[0];

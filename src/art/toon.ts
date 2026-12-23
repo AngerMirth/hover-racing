@@ -84,7 +84,7 @@ export function attachFade(root: THREE.Object3D, state: FadeState) {
 export const arch = (o: ToonOptions = {}) => toon({ rim: 0, ...o });
 export function toon({ spec = 0.3, size = 0.955, rim = 0.22, scenery, ...p }: ToonOptions = {}) {
   const m = new THREE.MeshToonMaterial({ gradientMap: gradient(), ...p });
-  m.customProgramCacheKey = () => (scenery ? 'toon-v3-scn' : 'toon-v3'); m.defines = { ...m.defines, FAR_SHADOW: '', ...(scenery ? { SCENERY: '' } : {}) };
+  m.customProgramCacheKey = () => (scenery ? 'toon-v4-scn' : 'toon-v4'); m.defines = { ...m.defines, FAR_SHADOW: '', ...(scenery ? { SCENERY: '' } : {}) };
   m.onBeforeCompile = (s) => {
     for (const k of Object.keys(farShadow)) s.uniforms[k] = farShadow[k as keyof typeof farShadow];
     s.vertexShader = s.vertexShader
@@ -115,10 +115,13 @@ export function toon({ spec = 0.3, size = 0.955, rim = 0.22, scenery, ...p }: To
         }
         #endif
         vec3 vd = normalize(vViewPosition);
-        outgoingLight += vec3(0.62, 0.86, 1.0) * step(0.74, 1.0 - saturate(dot(normal, vd))) * uRim;
+        // The highlight and the rim are hard steps on the angle of view. On a rounded shape that draws a tidy shine; on a flat panel it draws a
+        // straight edge that sweeps across the whole face as the view turns. So both fade out as a surface flattens (curvature = 1 / radius in metres).
+        float bend = smoothstep(0.3, 0.9, length(fwidth(normal)) / max(length(fwidth(vViewPosition)), 1e-5));
+        outgoingLight += vec3(0.62, 0.86, 1.0) * step(0.74, 1.0 - saturate(dot(normal, vd))) * uRim * bend;
         #if NUM_DIR_LIGHTS > 0
         vec3 hv = normalize(directionalLights[0].direction + vd);
-        outgoingLight += directionalLights[0].color * step(uSize, dot(normal, hv)) * uSpec * 0.45;
+        outgoingLight += directionalLights[0].color * step(uSize, dot(normal, hv)) * uSpec * 0.45 * bend;
         #endif
       }
       #include <opaque_fragment>`);
