@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cornerCut, createRevs, engineVoice, firing, thrusterNote } from '../src/app/audio.ts';
+import { cornerCut, createRevs, engineVoice, firing, pulling, thrusterNote } from '../src/app/audio.ts';
 import { ENGINE_MODELS } from '../src/core/models.ts';
 
 test('engine stats decide the sound: heavy shove is muscle car, long legs are race V6', () => {
@@ -23,7 +23,10 @@ test('revs answer the throttle, and a corner eases them off a little, gradually'
 
 test('car pitches stay low: high notes hurt', () => {
   assert.ok(firing(false, 1) < 280, `${firing(false, 1)}`); // the race V6 flat out
-  assert.ok(firing(true, 1) < 230);
+  assert.ok(firing(true, 1) < 270);
   assert.ok(thrusterNote(1, 1) < 300, `${thrusterNote(1, 1)}`);
-  assert.ok(firing(false, 0.88) > firing(true, 0.88) * 1.15); // the two still sit apart
+  assert.ok(firing(false, 0.88) > firing(true, 0.88)); // the race engine still tops the big block
+  assert.ok(firing(true, 0.14) > 75 && firing(true, 0.88) > 220); // a big block at speed must not sound like it is idling
+  assert.equal(pulling(0.14), 0);
+  assert.equal(pulling(0.88), 1);
 });
