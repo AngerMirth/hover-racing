@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cornerCut, launchRevs, EARSHOT, ownPitch, rivalReach, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
+import { cornerCut, launchRevs, EARSHOT, giveWay, ownPitch, rivalReach, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
 import { ENGINE_MODELS } from '../src/core/models.ts';
 
 test('engine stats decide the sound: heavy shove is muscle car, long legs are race V6', () => {
@@ -55,4 +55,12 @@ test('other cars carry a long way, fade out smoothly, and are each pitched their
   assert.equal(rivalReach(EARSHOT), 0);
   for (let d = 1; d < EARSHOT; d++) assert.ok(rivalReach(d) <= rivalReach(d - 1));
   assert.ok(new Set(['d1', 'd2', 'd3', 'd4', 'd5'].map(ownPitch)).size > 2);
+});
+
+test('your engine gives way to a close car only while you are on the power, and never far', () => {
+  assert.equal(giveWay(5, 0), 0);
+  assert.equal(giveWay(EARSHOT, 1), 0);
+  assert.ok(giveWay(5, 1) > 0.35 && giveWay(5, 1) <= 0.45);
+  assert.ok(giveWay(60, 1) < giveWay(20, 1));
+  assert.ok(['d1', 'd2', 'd3', 'd4', 'd5'].every((id) => ownPitch(id) > 1.2 && ownPitch(id) < 1.55));
 });

@@ -64,8 +64,10 @@ export function launchRevs(free: number, road: number, speed: number) {
 export const EARSHOT = 140;
 /** How loud another car is at this distance, 1 right alongside: it falls away gently, so a car well up the road can still be heard. */
 export const rivalReach = (dist: number) => { const t = clamp01((EARSHOT - dist) / 40); return (t * t * (3 - 2 * t)) / (1 + (Math.max(0, dist) / 24) ** 1.6); };
-/** Each rival's engine is pitched a little its own way, so it does not hide inside the sound of yours. */
-export const ownPitch = (id: string) => { let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 9973; return 0.86 + (h % 9) * 0.038; };
+/** Each rival's engine is pitched above yours, each a little its own way, so it does not hide inside your own. */
+export const ownPitch = (id: string) => { let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 9973; return 1.22 + (h % 9) * 0.035; };
+/** How much of your own engine gives way (0..1 of its level) to a car this close while you are on the power. */
+export const giveWay = (dist: number, throttle: number) => 0.45 * clamp01(rivalReach(dist) / 0.7) * clamp01(throttle);
 /** The sharp end: above `SHELF` Hz the whole mix is held back by `SOFTEN` dB, with an extra dip where the ear is tenderest. */
 const SHELF = 2600, SOFTEN = -9;
 const REF = { muscle: 100, pull: 100, v6: 200 };
@@ -126,7 +128,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   const curve = new Float32Array(1024); for (let i = 0; i < 1024; i++) curve[i] = Math.tanh(2.4 * (i / 511.5 - 1)) / Math.tanh(2.4); // a gentle overdrive for growl
   const v12 = ctx.createPeriodicWave(new Float32Array(7), new Float32Array([0, 1, 0.6, 0.4, 0.22, 0.12, 0.06]));
   const bottom = ctx.createBiquadFilter(); bottom.type = 'lowshelf'; bottom.frequency.value = 170; bottom.gain.value = 5; bottom.connect(engine);
-  const mixdown = gain(1, bottom);
+  const mixdown = gain(1, bottom), jets = gain(1, engine);
   { // chest: the bottom of the engines is folded back on itself, so the weight is heard even from small speakers that cannot play the lowest notes
     const low = ctx.createBiquadFilter(), bend = ctx.createWaveShaper(), keep = ctx.createBiquadFilter(), round = ctx.createBiquadFilter(), shape = new Float32Array(1024);
     for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; shape[i] = Math.tanh(5 * x + 0.7) - Math.tanh(0.7); }
@@ -181,7 +183,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
     const chop = gain(0, roarOut), clank = loop('bandpass', i ? 340 : 275, 11, noise, chop, i * 0.8 + 0.5); clank.g.gain.value = 1;
     const buzz = osc('square', 30, ctx.createGain()), buzzDepth = ctx.createGain(); buzzDepth.gain.value = 0; buzz.disconnect(); buzz.connect(buzzDepth); buzzDepth.connect(chop.gain);
     // the nozzle behind it: two slightly parted voices (the V12 shimmer) with the sharp top taken off, plus a thread of rushing gas
-    const jet = gain(0, pan(car.engines.length > 1 ? (i ? 0.45 : -0.45) : 0)), soft = ctx.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 1400; soft.Q.value = 0.4; soft.connect(jet);
+    const jet = gain(0, pan(car.engines.length > 1 ? (i ? 0.45 : -0.45) : 0, jets)), soft = ctx.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 1400; soft.Q.value = 0.4; soft.connect(jet);
     const whine = [-6, 7].map((cents) => { const o = ctx.createOscillator(); o.setPeriodicWave(v12); o.detune.value = cents + (i ? 4 : -4); o.frequency.value = 110; o.connect(soft); o.start(); return o; });
     const shimmer = ctx.createOscillator(), depth = ctx.createGain(); shimmer.frequency.value = i ? 6.3 : 5.4; depth.gain.value = 5; shimmer.connect(depth); depth.connect(whine[0].detune); shimmer.start();
     const gas = loop('bandpass', 400, 2.2, noise, jet, i * 0.9 + 0.3);
@@ -215,7 +217,11 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   const voices = [0, 1, 2, 3, 4, 5, 6].map((i) => {
     // left and right by the speakers, ahead and behind by its tone: most of an engine is too deep for headphone tricks to place
     const place = pan(0), out2 = ctx.createBiquadFilter(); out2.type = 'lowshelf'; out2.frequency.value = 200; out2.gain.value = 0; out2.connect(place);
-    const level = gain(0, out2), far = ctx.createBiquadFilter(); far.type = 'lowpass'; far.frequency.value = 900; far.connect(level);
+    const level = gain(0, out2), far = ctx.createBiquadFilter(); far.type = 'lowpass'; far.frequency.value = 900;
+    // their own voice: a raspy edge where yours is quietest, and a fast flutter the ear picks out of your steady roar
+    const rasp = ctx.createBiquadFilter(); rasp.type = 'peaking'; rasp.frequency.value = 680 + (i % 3) * 70; rasp.Q.value = 1; rasp.gain.value = 10;
+    const flap = ctx.createGain(); flap.gain.value = 1; far.connect(rasp); rasp.connect(flap); flap.connect(level);
+    const beat = ctx.createOscillator(), depth = ctx.createGain(); beat.frequency.value = 9.5 + i * 0.9; depth.gain.value = 0.42; beat.connect(depth); depth.connect(flap.gain); beat.start();
     const kinds = (['pull', 'v6'] as const).map((kind) => { const src = ctx.createBufferSource(); src.buffer = buffers[kind] ??= pulseLoop(ctx, kind); src.loop = true; const g = gain(0, far); src.connect(g); src.start(0, 0.23 + i * 0.41); return { kind, src, g }; });
     out2.connect(roomSend);
     const nozzle = gain(0, out2), dull = ctx.createBiquadFilter(); dull.type = 'lowpass'; dull.frequency.value = 640; dull.connect(nozzle);
@@ -246,12 +252,12 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       const along = Math.max(-1, Math.min(1, r.ahead / Math.max(1, r.dist))), front = smooth(along, 0, 0.8), back = smooth(-along, 0, 0.8);
       for (const k of v.kinds) { k.src.playbackRate.setTargetAtTime((firing(big, v.rpm) / REF[k.kind]) * bend, now, 0.04); k.g.gain.setTargetAtTime((k.kind === 'pull') === big ? 1 : 0, now, 0.05); }
       const reach = rivalReach(r.dist), spin = clamp01((v.rpm - IDLE) / (FULL - IDLE));
-      v.level.gain.setTargetAtTime(reach * (grid ? 0.11 + 0.16 * spin : 0.13 * (0.7 + 0.3 * clamp01(r.throttle))), now, grid ? 0.05 : 0.08);
+      v.level.gain.setTargetAtTime(reach * (grid ? 0.1 + 0.14 * spin : 0.14 * (0.7 + 0.3 * clamp01(r.throttle))), now, grid ? 0.05 : 0.08);
       v.whistle.frequency.setTargetAtTime(spoolNote(grid ? spin : clamp01(r.throttle), r.fast, 0) * bend, now, 0.06);
       // ahead of you, you are looking into its nozzle: the whine is clear. Behind, you get its chest and little whine
       v.nozzle.gain.setTargetAtTime(0.035 * reach * (0.2 + 0.8 * (grid ? spin : clamp01(r.throttle))) * (1 + 1.3 * front - 0.85 * back), now, 0.07);
-      v.out.gain.setTargetAtTime(8 * back - 3 * front, now, 0.1);
-      v.far.frequency.setTargetAtTime((450 + 2100 / (1 + r.dist / 30)) * (1 - 0.5 * back), now, 0.1); // distance takes the edge off, and so does being behind
+      v.out.gain.setTargetAtTime(4 * back - 4 * front, now, 0.1);
+      v.far.frequency.setTargetAtTime((600 + 2200 / (1 + r.dist / 30)) * (1 - 0.45 * back), now, 0.1); // distance takes the edge off, and so does being behind
       const across = Math.max(-1, Math.min(1, r.pan));
       v.place.pan.setTargetAtTime(across * 0.95, now, 0.06);
     }
@@ -372,6 +378,9 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       hiss.g.gain.setTargetAtTime(Math.max(0, slide - 0.2) * 0.16, now, 0.06);     // rear stepping out
       rumble.g.gain.setTargetAtTime(rough * Math.min(1, speed / 30) * 0.32, now, 0.08); // bumps through the cushion
       others(now, dt, rivals, turbineLeads, grid);
+      // make room: only on the power, and less on the grid where your own revving should lead
+      const room2 = 1 - Math.max(0, ...rivals.map((r) => giveWay(r.dist, throttle))) * (grid ? 0.4 : 1);
+      mixdown.gain.setTargetAtTime(room2, now, room2 < 1 ? 0.12 : 0.35); jets.gain.setTargetAtTime(room2, now, 0.2);
       void traffic; void power;
     },
     /**
