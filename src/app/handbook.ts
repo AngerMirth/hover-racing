@@ -4,7 +4,6 @@
  */
 import type { SaveGame } from '../core/types.ts';
 import { knownTies, type How } from '../world/ties.ts';
-import { ANIM_H, ANIM_W, STILL, drawAnim, type AnimId } from './tutorialAnim.ts';
 import { topics } from './tutorials.ts';
 import { paintPrefs } from './prefs.ts';
 
@@ -16,14 +15,15 @@ export function createHandbook(d: HandbookDeps) {
   const wrap = $('handbook'), tabs = [...wrap.querySelectorAll<HTMLButtonElement>('[data-tab]')], panes = [...wrap.querySelectorAll<HTMLElement>('[data-pane]')];
   const mk = <K extends keyof HTMLElementTagNameMap>(t: K, c = '', x = '') => { const e = document.createElement(t); if (c) e.className = c; if (x) e.textContent = x; return e; };
   const still = matchMedia('(prefers-reduced-motion: reduce)');
-  let tab = 'tutorials', chosen = 'drive', frame = 0;
+  let tab = 'tutorials', chosen = 'drive';
 
-  const stop = () => { cancelAnimationFrame(frame); frame = 0; };
-  function play(canvas: HTMLCanvasElement, id: AnimId) {
-    const c = canvas.getContext('2d')!, from = performance.now();
-    if (still.matches) { drawAnim(c, id, STILL[id]); return; }
-    const step = (now: number) => { drawAnim(c, id, Math.max(0, now - from) / 1000); frame = requestAnimationFrame(step); };
-    step(from);
+  const stop = () => wrap.querySelector('video')?.pause();
+  /** a muted loop; for people who ask for less motion it waits on its first picture with controls */
+  function film(id: string, title: string) {
+    const v = mk('video');
+    v.muted = v.loop = v.playsInline = true; v.autoplay = !still.matches; v.controls = still.matches;
+    v.poster = `clips/${id}.jpg`; v.src = `clips/${id}.webm`; v.setAttribute('aria-label', `Example from the game: ${title}`);
+    return v;
   }
   function tutorials() {
     stop();
@@ -32,12 +32,12 @@ export function createHandbook(d: HandbookDeps) {
     let group = '';
     for (const x of all) {
       if (x.group !== group) list.append(mk('h3', '', (group = x.group)));
-      const b = mk('button', x.anim ? 'anim' : '', x.title); b.setAttribute('aria-pressed', String(x.id === t.id)); if (x.anim) b.title = 'Has an animated example';
+      const b = mk('button', x.clip ? 'clip' : '', x.title); b.setAttribute('aria-pressed', String(x.id === t.id)); if (x.clip) b.title = 'Has a short clip';
       b.onclick = () => { chosen = x.id; const top = list.scrollTop; tutorials(); list.scrollTop = top; };
       list.append(b);
     }
     art.append(mk('h3', '', t.title));
-    if (t.anim) { const cv = mk('canvas'); cv.width = ANIM_W * 2; cv.height = ANIM_H * 2; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', `Animated example: ${t.title}`); art.append(cv); play(cv, t.anim); }
+    if (t.clip) art.append(film(t.clip, t.title));
     for (const p of t.text) art.append(mk('p', '', p));
   }
   function relationships() {

@@ -3,6 +3,7 @@ import { leagueOf, type LeagueConfig } from './config.ts';
 import { BASES, LIVERY_IDS, makeRating } from './generate.ts';
 import { namer } from './names.ts';
 import { hash, rng, shuffle } from './rng.ts';
+import { rivalForm, rivalSeason } from './rival.ts';
 import { carScore, raceOrder } from './simulate.ts';
 import { leagueStandings } from './standings.ts';
 import type { DriverRec, PromotionOffer, TeamRec, Transition, World, WorldEvent } from './types.ts';
@@ -81,6 +82,7 @@ export function completeTransition(world: World, playerAccepts?: boolean): { wor
   if (!tr) throw new Error('promotion sprints have not been run'); if (tr.done) throw new Error('the transition is already complete');
   const me = playerTeam(w).id, offer = tr.offers.find((o) => o.teamId === me);
   if (offer && playerAccepts === undefined) throw new Error('the player must accept or decline the promotion offer');
+  const form = w.rivalId ? rivalForm(w) : null; // before anyone moves
   const L = tiers(w), movedUp = new Map<string, string>(), movedDown = new Map<string, string>();
   const rankOf = (leagueId: string) => { const m = new Map<string, number>(); leagueStandings(w, s, leagueId).forEach((row, i) => { if (!m.has(row.teamId)) m.set(row.teamId, i); }); return m; };
   const cap = (lg: LeagueConfig, t: TeamRec) => Math.min(carsOf(t), maxCars(lg));
@@ -123,6 +125,7 @@ export function completeTransition(world: World, playerAccepts?: boolean): { wor
     for (const x of all) seen.add(x.e.number);
     const used = new Set<number>(); for (const x of all) { if (used.has(x.e.number)) { x.e.number = free.find((n) => !seen.has(n))!; seen.add(x.e.number); } used.add(x.e.number); }
   }
+  if (form) rivalSeason(w, form);
   tr.done = true; startSeason(w).forEach((e) => out.push(e));
   return { world: w, events: out };
 }

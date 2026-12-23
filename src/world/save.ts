@@ -1,6 +1,7 @@
 import type { SaveGame } from '../core/types.ts';
 import { DEFAULT_CONFIG } from './config.ts';
 import { createWorld } from './generate.ts';
+import { ensureRival } from './rival.ts';
 import { hash } from './rng.ts';
 
 /**
@@ -13,6 +14,7 @@ export function ensureWorld(save: SaveGame, seed = hash(save.career.team.id, sav
     save.career.league = leagueId;
     save.world = createWorld(seed, config, { team: save.career.team, driver: save.career.driver, leagueId });
   }
+  ensureRival(save.world); // a world saved before rivals existed gets one
   save.version = 2;
   return save;
 }

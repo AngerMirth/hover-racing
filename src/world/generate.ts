@@ -5,6 +5,7 @@ import { namer } from './names.ts';
 import { clamp01, rng, shuffle } from './rng.ts';
 import type { DriverRec, EntryRec, Rating, TeamRec, World } from './types.ts';
 import { startSeason } from './advance.ts';
+import { ensureRival } from './rival.ts';
 
 /** Placeholder car designs rivals start from (indexes into PRESETS): a matched pool until the parts catalogue differentiates teams. */
 export const BASES = [0, 1, 4];
@@ -22,6 +23,7 @@ export function createWorld(seed: number, config: WorldConfig = DEFAULT_CONFIG, 
   const names = namer(seed);
   for (const lg of config.leagues) populate(w, lg, names, seed, lg.id === player.leagueId ? player : null);
   startSeason(w);
+  ensureRival(w);
   return w;
 }
 

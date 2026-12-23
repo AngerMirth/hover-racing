@@ -58,4 +58,8 @@ export interface World {
   day: number;
   teams: Record<string, TeamRec>; drivers: Record<string, DriverRec>;
   seasons: SeasonRec[]; log: WorldEvent[]; nextEventId: number;
+  /** the childhood rival's driver id, and how much extra they are pushing to keep up (see rival.ts) */
+  rivalId?: string; rivalDrive?: number;
+  /** grudges: driver id -> how hot it is between them and the player */
+  heat?: Record<string, number>;
 }

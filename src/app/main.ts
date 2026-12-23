@@ -50,6 +50,7 @@ const WHERE_ICON: Record<WhereKind, string> = {
 };
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
+import { noteClashes } from '../world/rival.ts';
 import { addRepairs, ensureAssets, ensureEcon, nextBill, settleTerms, syncMoney, accessOf, crewOf, payDay, raceFacts, reportLine, moneyWarnings, endingDeals } from '../world/finance.ts';
 import { createCompare, withPart } from './compare.ts';
 import { createFinance } from './financeWin.ts';
@@ -332,7 +333,7 @@ async function start() {
     const me = save.career.driver.id, grid = wk?.quali ? wk.quali.order.indexOf(me) + 1 : 0, mine = field.field.find((f) => f.name === 'You'); if (mine) mine.entry.crew = crewOf(save);
     return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, edge, field, season: { onRace: ({ order, dnf, repairs, dmg, sim }: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage; sim?: RaceState }) => {
       if (dmg) noteRepair(dmg);
-      const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; if (repairs && repairs.cost > 0) addRepairs(save, yr, nr.round.id, repairs.cost);
+      const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; if (sim) noteClashes(save.world, me, sim.events); if (repairs && repairs.cost > 0) addRepairs(save, yr, nr.round.id, repairs.cost);
       const pay = sim ? payDay(save, nr.round.id, raceFacts(sim, me, grid || sim.cars.length), yr) : null; markDirty();
       const rows = leagueStandings(r.world, currentSeason(r.world), lid), at = rows.findIndex((x) => x.driverId === me);
       return `${pay ? `${reportLine(pay)} ` : ''}${repairs && (repairs.pits || repairs.cost) ? `Pit stops: ${repairs.pits}. Repairs ${money(repairs.cost)}, billed with the quarterly costs. ` : ''}Championship: ${rows[at].points} points, ${ord(at + 1)} of ${rows.length}.${currentSeason(r.world).status === 'complete' ? ' That was the last round of the season.' : ''}`;

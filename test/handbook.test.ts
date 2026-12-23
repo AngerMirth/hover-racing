@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { topics } from '../src/app/tutorials.ts';
+import { CLIPS, topics } from '../src/app/tutorials.ts';
+import { existsSync } from 'node:fs';
 import { knownTies } from '../src/world/ties.ts';
 import { COMPANIES, RIVALRIES, newEcon } from '../src/world/sponsors.ts';
 import type { SaveGame } from '../src/core/types.ts';
@@ -12,6 +13,11 @@ test('every tutorial has its own id and something to read', () => {
   const all = topics();
   assert.equal(new Set(all.map((t) => t.id)).size, all.length);
   for (const t of all) assert.ok(t.title && t.text.length && t.text.every((p) => p && !/undefined|NaN/.test(p)), t.id);
+});
+
+test('each filmed lesson has its film and its picture', () => {
+  assert.deepEqual(topics().flatMap((t) => (t.clip ? [t.clip] : [])).sort(), [...CLIPS].sort());
+  for (const c of CLIPS) for (const ext of ['webm', 'jpg']) assert.ok(existsSync(new URL(`../assets/clips/${c}.${ext}`, import.meta.url)), `${c}.${ext}`);
 });
 
 test('company rivalries are public from the start, and nothing is invented about people', () => {
