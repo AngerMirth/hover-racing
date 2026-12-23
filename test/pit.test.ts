@@ -141,3 +141,19 @@ test('B hands the approach to the assist: from the middle of the track, 700 m ou
   const b = manual(true, true); assert.equal(b.c.pits, 1, `events ${b.events}`); assert.equal(lostParts(b.c.dmg), 0); assert.equal(b.walls, 0); assert.ok(b.events.includes('fixed'));
   const none = manual(false, true); assert.equal(none.c.pits, 0); assert.ok(none.events.includes('none'), 'nothing to fix: it just drives through');
 });
+
+test('rubbing never breaks anything; the harder a car-to-car hit the more it breaks, and a kamikaze hit wrecks parts', () => {
+  const tally = (power: number) => { let parts = 0, lost = 0; for (let i = 0; i < 600; i++) { const d = newDamage(build()); let s = i * 7 + 1; const u = () => ((s = (s * 1103515245 + 12345) >>> 0) / 4294967296); const out = rollHit(d, { kind: 'car', power, fwd: 1, lat: 0.3, lever: 1 }, 1, u); parts += out.length; lost += out.filter((w) => w.endsWith('lost')).length; } return { parts: parts / 600, lost: lost / 600 }; };
+  const rub = tally(12), firm = tally(24), ram = tally(38);
+  assert.equal(rub.parts, 0); assert.ok(firm.parts > 0 && firm.parts < 0.4, `a firm knock only sometimes breaks something (${firm.parts})`); assert.ok(ram.parts > 1.3 && ram.lost > 0.7, `a kamikaze takes several parts (${ram.parts}, ${ram.lost} lost)`);
+});
+
+test('qualifying is not damage-proof: a barrier hit on the flying lap can break parts', () => {
+  let broke = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const track = createTrack(KESTREL), r = createRace({ format: { kind: 'qualifying', laps: 1, trackId: track.id }, cars: [{ teamId: 't', driverId: 'p', build: build() }], drivers: [drv], seed }, track), c = r.cars[0];
+    while (r.time < 30 && !r.events.some((e) => e.kind === 'damage')) { if (c.lap > 0 || r.time > 1) { const p = sampleAt(track, c.s); if (!c.impactCooldown) { c.vx = p.tz * 34 + p.tx * 10; c.vz = -p.tx * 34 + p.tz * 10; } } step(r, [{ steer: 0, throttle: 0, ride: c.ride }]); }
+    if (r.events.some((e) => e.kind === 'damage')) broke++;
+  }
+  assert.ok(broke > 0);
+});

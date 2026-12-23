@@ -155,7 +155,7 @@ const CONTACT_SLIDE_CAP = 0.6, LOSS_KICK = 1.2;
 const upset = (l: number) => 0.2 + 1.0 * Math.max(0, -l / 1.75) + 0.55 * Math.max(0, l / 1.35);
 /** roll for damage from a hard hit and apply it; each break is reported as a 'damage' event */
 function hurt(r: RaceState, c: CarState, hit: Hit) {
-  if (r.flying || c.pit || c.finished) return;
+  if (c.pit || c.finished) return; // qualifying included: a wall or a bad landing on the flying lap breaks things too
   let k = 0; const base = 7000 + r.events.length * 31 + r.cars.indexOf(c) * 7, what = rollHit(c.dmg, hit, c.stats.mass, () => noise(r.seed, base + k++));
   if (!what.length) return; applyDamage(c);
   for (const w of what) r.events.push({ time: r.time, kind: 'damage', cars: [c.id], detail: w });
@@ -209,7 +209,7 @@ function collide(r: RaceState, dt: number) {
   }
   for (let n = 0; n < cs.length; n++) {
     const c = cs[n];
-    if (grindOn[n] && !r.flying && !c.pit) { grind(c.dmg, grindLat[n], grindLev[n], dt); applyDamage(c); }
+    if (grindOn[n] && !c.pit) { grind(c.dmg, grindLat[n], grindLev[n], dt); applyDamage(c); }
     if (!upsetYaw[n] && !upsetShake[n]) continue;
     const net = Math.abs(upsetYaw[n]), dir = Math.sign(upsetYaw[n]);
     c.shake = Math.min(1.2, c.shake + Math.min(0.6, upsetShake[n] * 0.5 + net * 0.4)); c.hit = 0;

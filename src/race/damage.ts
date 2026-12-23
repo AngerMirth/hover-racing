@@ -20,7 +20,8 @@ export const emitterPair = (i: number) => i >> 1;
 export const GRIND_RATE = 0.01;   // emitter health lost per second of grinding (1% a second)
 export const GRIND_FLOOR = 0.55;  // grinding can weaken an emitter but never destroy it
 /** hits below `t` never damage; the chance then rises to certain at t + w (before the toughness factor) */
-export const HARD = { car: { t: 16, w: 34 }, wall: { t: 18, w: 22 }, land: { t: 8, w: 10 } } as const;
+/** Car-to-car damage is scaled by how hard the hit was: nothing below `t` (rubbing is grinding only), certain at t + w, and the harder past `t` the more parts go and the deeper the harm. */
+export const HARD = { car: { t: 18, w: 18 }, wall: { t: 18, w: 22 }, land: { t: 8, w: 10 } } as const;
 export const PULL = 0.3;          // yaw rate (rad/s) a car with all of one side's emitters gone is pulled toward that side
 
 export const newDamage = (b: CarBuild): Damage => ({ em: Array(b.emitters).fill(1), aero: Object.fromEntries(Object.entries(b.aero).filter(([, on]) => on).map(([k]) => [k, 1])), ctl: 1 });
@@ -60,9 +61,11 @@ export function grind(d: Damage, lat: number, lever: number, dt: number) {
 
 /** roll for damage from a hard hit. `u` are fresh random numbers 0..1. Returns what broke (empty most of the time). Mutates `d`. */
 export function rollHit(d: Damage, h: Hit, mass: number, u: () => number): string[] {
-  const H = HARD[h.kind], tough = 1 / Math.pow(Math.max(0.6, mass), 1.5), chance = Math.pow(Math.max(0, Math.min(1, (h.power - H.t) / H.w)), 1.3) * tough;
+  const H = HARD[h.kind], tough = 1 / Math.pow(Math.max(0.6, mass), 1.5), car = h.kind === 'car', s = Math.max(0, Math.min(1.3, (h.power - H.t) / H.w));
+  const chance = Math.pow(Math.min(1, s), car ? 2 : 1.3) * tough;
   if (u() >= chance) return [];
-  const out: string[] = [], count = h.power > H.t + H.w * 0.85 && u() < 0.5 ? 2 : 1;
+  // a car hit hurts more the harder it is: a kamikaze (s near 1 and beyond) takes several parts at once
+  const out: string[] = [], count = car ? 1 + (s > 0.5 && u() < s ? 1 : 0) + (s > 0.85 && u() < s - 0.4 ? 1 : 0) : h.power > H.t + H.w * 0.85 && u() < 0.5 ? 2 : 1, deep = car ? 0.7 + 0.8 * s * s : 1, snap = H.t + H.w * 0.85;
   for (let n = 0; n < count; n++) {
     const present = (ks: string[]) => ks.filter((k) => (d.aero[k] ?? 0) > 0);
     const opts: string[] = [];
@@ -73,10 +76,10 @@ export function rollHit(d: Damage, h: Hit, mass: number, u: () => number): strin
     const what = pick(opts, u());
     if (what === 'emitter') {
       const i = h.kind === 'land' ? Math.floor(u() * d.em.length) : emitterAt(d, h.lat >= 0 ? 1 : -1, h.lever); if (d.em[i] <= 0) continue;
-      const left = d.em[i] - (0.3 + 0.5 * u()); d.em[i] = left < 0.15 ? 0 : left; out.push(d.em[i] === 0 ? `emitter ${i + 1} lost` : `emitter ${i + 1} damaged`);
+      const left = d.em[i] - (0.3 + 0.5 * u()) * deep; d.em[i] = left < 0.15 ? 0 : left; out.push(d.em[i] === 0 ? `emitter ${i + 1} lost` : `emitter ${i + 1} damaged`);
     } else if (what === 'control') { if (d.ctl > 0.4) { d.ctl = Math.max(0.4, d.ctl - 0.25); out.push('control surface bent'); } }
     else {
-      const left = (d.aero[what] ?? 1) - (0.3 + 0.5 * u()); d.aero[what] = left < 0.15 || h.power > H.t + H.w * 0.85 ? 0 : left;
+      const left = (d.aero[what] ?? 1) - (0.3 + 0.5 * u()) * deep; d.aero[what] = left < 0.15 || h.power > snap ? 0 : left;
       out.push(d.aero[what] === 0 ? `${what} lost` : `${what} damaged`);
     }
   }

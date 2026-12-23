@@ -49,7 +49,7 @@ dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-tran
 #vignette { position:absolute; inset:0; pointer-events:none; opacity:0; background:radial-gradient(ellipse at 50% 55%, transparent 52%, rgba(4,6,12,.62) 100%); }
 #ridebar span.pend { animation:blink .35s steps(2) infinite; } @keyframes blink { 50% { background:var(--accent); color:#17110a; } }
 #fpsline { font-size:13px; color:var(--dim); }
-#wkfpsline { position:absolute; left:1.2%; top:calc(2% + 3em); z-index:5; pointer-events:none; color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 12px var(--display); letter-spacing:.08em; }
+#wkfpsline { position:fixed; left:10px; bottom:6px; z-index:40; pointer-events:none; color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 12px var(--display); letter-spacing:.08em; }
 #tower { margin-top:8px; font:600 13px/1.5 ui-monospace,Menlo,Consolas,monospace; white-space:pre; background:rgba(16,20,27,.55); padding:4px 8px; border-left:3px solid var(--line); } #tower .me { color:var(--accent); }
 #banner { position:absolute; top:24%; left:0; right:0; text-align:center; font:italic 700 46px var(--display); text-shadow:0 3px 10px #000; pointer-events:none; }
 #s-table { width:100%; border-collapse:collapse; font-size:13px; } #s-table th, #s-table td { padding:3px 6px; text-align:left; border-bottom:1px solid rgba(255,255,255,.12); } #s-table th { font-weight:600; letter-spacing:.08em; text-transform:uppercase; font-size:11px; opacity:.7; } #s-table td:nth-child(n+4), #s-table th:nth-child(n+4) { text-align:right; } #s-table tr.me td { color:var(--accent); font-weight:700; }
@@ -214,6 +214,19 @@ body { background:#0c0f14; }
 #introkind { font:700 14px var(--display); letter-spacing:.22em; color:var(--k-accent,#e2a336); paint-order:stroke fill; -webkit-text-stroke:5px var(--ink); }
 #introname { font:italic 700 clamp(30px,5vw,54px) var(--display); letter-spacing:.06em; text-transform:uppercase; color:#fff3d6; paint-order:stroke fill; -webkit-text-stroke:9px var(--ink); }
 #introskip { position:absolute; right:5%; bottom:calc(9% + 22px); font:600 12px var(--display); letter-spacing:.14em; text-transform:uppercase; color:#cfd6e4; opacity:.75; paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); transition:opacity .3s; }
+#racecard { position:fixed; inset:0; z-index:60; background:#05070b; color:#e8ecf4; display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:14px; padding:24px 16px; overflow:auto; cursor:default; }
+#racecard.ready { cursor:pointer; }
+#rc-kind { margin:0; font:700 13px var(--display); letter-spacing:.22em; text-transform:uppercase; color:var(--k-accent,#e2a336); text-align:center; }
+#rc-name { margin:0; font:italic 800 clamp(34px,7.5vw,84px) var(--display); letter-spacing:.05em; text-transform:uppercase; line-height:1; color:#fff3d6; text-align:center; text-shadow:4px 4px 0 #7a4f0c; border-bottom:4px solid var(--k-accent,#e2a336); padding:0 28px 14px; }
+#rc-cols { display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:16px 56px; margin-top:8px; }
+#rc-cols h3 { margin:0 0 6px; font:700 12px var(--display); letter-spacing:.2em; text-transform:uppercase; color:#8c98ac; }
+#rc-cols ol { list-style:none; margin:0; padding:0; font:600 14px var(--display); letter-spacing:.04em; font-variant-numeric:tabular-nums; }
+#rc-cols li { display:grid; gap:10px; padding:2px 8px; } #rc-cols li.me { background:var(--k-accent,#e2a336); color:#10131a; }
+#rc-standings li { grid-template-columns:2ch 22ch 4ch; } #rc-points li { grid-template-columns:5ch 0 4ch; }
+#rc-cols li span:last-child { text-align:right; }
+#rc-note { margin:8px 0 0; font-size:12px; color:#8c98ac; max-width:22ch; }
+#rc-skip { font:600 12px var(--display); letter-spacing:.16em; text-transform:uppercase; color:#8c98ac; margin-top:6px; }
+#racecard.ready #rc-skip { color:#fff3d6; }
 @keyframes introfade { from { opacity:1; } to { opacity:0; } } @keyframes barT { from { transform:translateY(-100%); } } @keyframes barB { from { transform:translateY(100%); } } @keyframes capin { from { opacity:0; transform:translateX(-24px); } }
 .hud, #lights, #banner, #vignette { transition:opacity .5s; } #race.intro .hud, #race.intro #lights, #race.intro #banner, #race.intro #vignette { opacity:0 !important; }
 #s-note{white-space:pre-line}
@@ -274,7 +287,6 @@ body { background:#0c0f14; }
 <section id="workshop">
   <div id="shop">
     <div id="shopcar"></div>
-    <div id="wkfpsline" hidden></div>
     <div id="bubble" role="status" aria-live="polite"></div>
     <div id="ui">
       <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="wkfps" role="switch" aria-pressed="false" title="Show frame rate and draw calls for this screen">FPS</button><button id="cashnow" title="Open the finances">$0</button><button id="gohome" hidden title="Walk around your place">Go home</button><button id="wkcash" title="Testing only: add $100,000,000 to the team's cash">+ $100M (testing)</button></div>
@@ -323,7 +335,7 @@ body { background:#0c0f14; }
       <div class="keymap"><div><span class="k"><kbd>W</kbd></span>Thrust</div><div><span class="k"><kbd>S</kbd></span>Brake, then reverse</div><div><span class="k"><kbd>A</kbd><kbd>D</kbd></span>Steer</div><div><span class="k"><kbd>Space</kbd></span>Ride height</div><div><span class="k"><kbd>P</kbd></span>Pause</div></div>
       <p class="note">Use the mouse to hand over to the AI at any moment.</p>
       <h2>Camera</h2>
-      <p class="note"><b>Camera:</b> Hold C (or the Look back button) to look directly behind the car, same height and angle. Race Cam (about 40°, elevated, the primary view) or Follow Cam (low, closer to a traditional racing view); the button beside it switches. It looks a little around corners and relaxes back quickly. Mouse wheel zooms. Hold the left mouse button and drag to orbit the camera around the car; let go and it eases back.</p>
+      <p class="note"><b>Camera:</b> Hold C (or the Look back button) to look directly behind the car, same height and angle. Every session starts in Follow Cam (low, close in); the button beside it switches to Race Cam (about 40°, elevated). It looks a little around corners and relaxes back quickly. Mouse wheel zooms. Hold the left mouse button and drag to orbit the camera around the car; let go and it eases back.</p>
     </div>
   </div>
   <div class="panel flow wide">
@@ -362,13 +374,14 @@ body { background:#0c0f14; }
     <div class="sbody"><table id="s-table"></table></div>
   </div>
 </div>
+<div id="wkfpsline" hidden></div>
 <div id="race" hidden>
   <div id="racecanvas"></div>
   <div class="hud tl"><div id="lapline"></div><div id="assist" hidden></div><div id="dmgline" hidden></div><div id="times"></div><div id="fpsline" hidden></div><div id="tower"></div></div>
   <div class="hud tr">
     <div class="seg" role="group" aria-label="Who is driving"><button id="who-you">You</button><button id="who-ai">AI driver</button></div>
     <div class="seg" id="approaches" role="group" aria-label="AI approach"><button data-a="aggressive">Aggressive</button><button data-a="balanced">Balanced</button><button data-a="defensive">Defensive</button></div>
-    <div class="seg"><button id="view">Race Cam</button><button id="back" title="Hold to look directly behind (C)">Look back (C)</button><button id="blur" title="A light speed blur toward the edges of the screen">Blur</button><button id="anime" title="Anime style: adds radial speed lines around the edges of the screen, redrawn on twos. Everything else (wind beside the car, speed blur) stays as it is.">Anime</button><button id="fps">FPS</button></div>
+    <div class="seg"><button id="view">Follow Cam</button><button id="back" title="Hold to look directly behind (C)">Look back (C)</button><button id="blur" title="A light speed blur toward the edges of the screen">Blur</button><button id="anime" title="Anime style: adds radial speed lines around the edges of the screen, redrawn on twos. Everything else (wind beside the car, speed blur) stays as it is.">Anime</button><button id="fps">FPS</button></div>
     <div class="seg"><button id="pitbtn" title="Come into the pits at the next entry to repair damage (B)">Pit (B)</button></div>
     <div class="seg"><button id="mute">Sound on</button><button id="racepause">Pause (P)</button></div>
   </div>
@@ -376,6 +389,14 @@ body { background:#0c0f14; }
   <div class="hud br"><div id="doll" title="Car condition"></div><div><b id="speed">0</b> km/h</div><div id="ridebar">Ride <span data-r="low">Low</span><span data-r="medium">Mid</span><span data-r="high">High</span></div><div class="meter" title="Landing cushion left"><i id="cushion"></i></div><small>landing cushion</small><div class="meter" title="Rear grip being used"><i id="slide"></i></div><small>rear grip</small></div>
   <div id="vignette"></div>
   <div id="intro" hidden aria-hidden="true"><i class="bar t"></i><i class="bar b"></i><div id="introcap"><small id="introkind"></small><strong id="introname"></strong></div><small id="introskip">Space or click to skip</small></div>
+  <div id="racecard" hidden role="status">
+    <p id="rc-kind"></p><h2 id="rc-name"></h2>
+    <div id="rc-cols">
+      <section><h3>Championship</h3><ol id="rc-standings"></ol></section>
+      <section><h3>Points on offer</h3><ol id="rc-points"></ol><p id="rc-note"></p></section>
+    </div>
+    <small id="rc-skip"></small>
+  </div>
   <div id="lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
   <div id="banner" aria-live="polite"></div>
   <div id="finishbox" hidden><strong id="finishtitle"></strong><p>The race is still going. Leave now and the rest is run for you, or keep watching to the end.</p><div class="row"><button id="finish-continue" class="primary">Continue</button><button id="finish-leave">Leave</button></div></div>

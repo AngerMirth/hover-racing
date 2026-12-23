@@ -27,15 +27,18 @@ const quality = { near: 60, step: 0, slow: 0 }, inkRange = () => (quality.step =
 /** Speed blur on or off (kept for the session). */
 let blurOn = true;
 /** Anime effects (radial speed lines, comic impacts) on or off (kept for the session). */
-let animeOn = false;
+let animeOn = true;
 /** The comic impact graphics (starbursts, glint sparks, cartoon puffs) are built but switched off: the user found them too much (2026-12-11). Anime mode keeps the normal collision effects. */
 const ANIME_IMPACTS = false;
+/** The frame-rate readout is shown unless switched off (one preference for every screen). */
+export const fpsPref = () => { try { return localStorage.getItem('hover.fps') !== '0'; } catch { return true; } };
+export const setFpsPref = (v: boolean) => { try { localStorage.setItem('hover.fps', v ? '1' : '0'); } catch { /* optional */ } };
 export const renderScale = () => (quality.step === 0 ? Math.min(2, Math.max(devicePixelRatio, 1.5)) : Math.min(devicePixelRatio, 1.5));
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
-export interface RaceOptions { /** open with the short fly-by of the circuit before the lights (skippable) */ intro?: boolean; layout?: Layout; edge?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number } }): string }; /** a qualifying lap: the field is the player's car alone, one flying lap from a rolling start; `onLap` gets the time (seconds) and returns a line for the results panel */ qualifying?: { onLap(time: number): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
+export interface RaceOptions { /** open with the short fly-by of the circuit before the lights (skippable) */ intro?: boolean; /** a pre-race card is up (shown by the caller at time `at`): hold the race under it */ card?: { at: number }; layout?: Layout; edge?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number } }): string }; /** a qualifying lap: the field is the player's car alone, one flying lap from a rolling start; `onLap` gets the time (seconds) and returns a line for the results panel */ qualifying?: { onLap(time: number, repairs: number): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
 
 /** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
 const CAMS = {
@@ -63,7 +66,7 @@ export function startRace(o: RaceOptions) {
   const camera = new THREE.PerspectiveCamera(48, 1, 0.5, 1500), lance = o.build.engines.filter((e) => e === 'lance').length / 2, audio = createAudio(lance);
   let pitReq = false, ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z), shake = 0, banner = '', bannerFor = 0, count = -1, startTotal = race.countdown, done = false, t = 0;
   const wasAir = new Map<string, boolean>();
-  let warm = 0, mode: CamMode = o.ai ? 'follow' : 'race', zoom = 1, showFps = false, fpsAcc = 0, fpsN = 0, towerClock = 0, boardClock = 0, boardInfo: { lap: string; rows: string[] } | undefined, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
+  let warm = 0, mode: CamMode = 'follow', zoom = 1, showFps = fpsPref(), fpsAcc = 0, fpsN = 0, towerClock = 0, boardClock = 0, boardInfo: { lap: string; rows: string[] } | undefined, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
   let prev = race.cars.map(pose);
   function pose(c: CarState) { return { x: c.x, y: c.y, z: c.z, h: c.heading }; }
   const say = (text: string, secs = 1.1) => { banner = text; bannerFor = secs; };
@@ -98,7 +101,7 @@ export function startRace(o: RaceOptions) {
   }
   controls(); $('results').hidden = true; $('finishbox').hidden = true; $('finishing').hidden = true; $('mute').textContent = 'Sound on';
   const viewBtn = () => { $('view').textContent = CAMS[mode].label; $('fps').setAttribute('aria-pressed', String(showFps)); $('blur').setAttribute('aria-pressed', String(blurOn)); $('anime').setAttribute('aria-pressed', String(animeOn)); $('fpsline').hidden = !showFps; };
-  viewBtn();
+  viewBtn(); view.setAnime(animeOn);
   const wheel = (e: WheelEvent) => { e.preventDefault(); zoom = Math.max(0.7, Math.min(1.6, zoom * Math.exp(e.deltaY * 0.001))); };
   $('racecanvas').addEventListener('wheel', wheel, { passive: false });
   // Hold the left mouse button to orbit the camera around the car; let go and it eases back to the normal chase view.
@@ -169,7 +172,7 @@ export function startRace(o: RaceOptions) {
   }
   /** The flying lap is done: nothing else to watch, so the result goes straight up. */
   function qualified() {
-    done = true; phase = 'over'; say(''); const lap = car.lapTimes[0], line = o.qualifying!.onLap(lap), list = $('laps'); list.textContent = '';
+    done = true; phase = 'over'; say(''); const lap = car.lapTimes[0], line = o.qualifying!.onLap(lap, repairCost()), list = $('laps'); list.textContent = '';
     const li = document.createElement('li'); li.textContent = `Qualifying lap: ${clock(lap)}`; list.append(li);
     $('total').textContent = line; $('results').querySelector('strong')!.textContent = 'Qualifying complete'; $('again').hidden = true; $('results').hidden = false;
   }
@@ -227,12 +230,27 @@ export function startRace(o: RaceOptions) {
   // Looking behind swings the camera right round the car, to scenery that the chase view never shows, so the first time was a hitch (shaders, buffers and textures all uploaded at once).
   // Before the lights, the scene is drawn once from each of these swung views (under the picture that is actually shown, which is drawn last), so nothing is left to load.
   const warmCam = camera.clone(), warmQ: number[][] = []; for (const p of [0, -0.35, 0.5]) for (let k = 6; k < 18; k++) warmQ.push([(k % 12) * Math.PI / 6, p]);
+  /** Under the card only: draw the whole scene once with nothing hidden or culled, and both screen effects once, so every shader, shape and texture is already on the graphics card. */
+  function prime() {
+    const was: [THREE.Object3D, boolean, boolean][] = [];
+    view.scene.traverse((x) => { was.push([x, x.visible, x.frustumCulled]); if (!(x as THREE.Light).isLight) x.visible = true; x.frustumCulled = false; });
+    for (const m of models) m.full.setBody(true);
+    o.renderer.render(view.scene, camera);
+    for (const [x, v, f] of was) { x.visible = v; x.frustumCulled = f; }
+    for (const m of models) m.full.setBody(m.body);
+    blur.render(view.scene, camera, 0.02, 0.5, 0.5); anime.render(0.5, 0.5, 0.5);
+  }
   const INTRO = 2.5; let introT = o.intro ? 0 : INTRO;
+  // The pre-race card covers the screen while the scene is made ready. The race is held still under it; it goes after CARD_MS (or on a skip), never before everything is loaded.
+  const CARD_MS = 2000, card = $('racecard'); let held = !!o.card, deep = !!o.card, warmed = 0;
+  const loaded = () => !deep && !warmQ.length && warmed > 2;
+  function release() { if (!held || !loaded()) return; held = false; card.hidden = true; if (introT < INTRO) showIntro(); }
   const introEl = $('intro'), raceEl = $('race');
-  if (introT < INTRO) { introEl.hidden = false; introEl.classList.remove('out'); raceEl.classList.add('intro'); $('introname').textContent = TRACK.name; $('introkind').textContent = o.qualifying ? 'QUALIFYING  ·  ONE FLYING LAP' : o.season ? `RACE  ·  ${LAPS} LAPS  ·  ${N} CARS` : `TEST RUN  ·  ${LAPS} LAPS`; } else { introEl.hidden = true; raceEl.classList.remove('intro'); }
-  const skipIntro = () => { if (introT < INTRO * 0.8) introT = INTRO * 0.8; }; // the remaining fifth settles into the chase view; it never cuts
+  function showIntro() { introEl.hidden = false; introEl.classList.remove('out'); raceEl.classList.add('intro'); $('introname').textContent = TRACK.name; $('introkind').textContent = o.qualifying ? 'QUALIFYING  ·  ONE FLYING LAP' : o.season ? `RACE  ·  ${LAPS} LAPS  ·  ${N} CARS` : `TEST RUN  ·  ${LAPS} LAPS`; }
+  if (introT < INTRO && !held) showIntro(); else { introEl.hidden = true; raceEl.classList.remove('intro'); }
+  const skipIntro = () => { if (held) { release(); return; } if (introT < INTRO * 0.8) introT = INTRO * 0.8; }; // the remaining fifth settles into the chase view; it never cuts
   const skipKey = (e: KeyboardEvent) => { if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) skipIntro(); };
-  window.addEventListener('keydown', skipKey); $('racecanvas').addEventListener('pointerdown', skipIntro);
+  window.addEventListener('keydown', skipKey); $('racecanvas').addEventListener('pointerdown', skipIntro); card.addEventListener('pointerdown', skipIntro);
   /** a car's model shows damage in steps (see art/car.ts): when any part moves to another step the model is rebuilt to match (a rebuild is rare: a few per race) */
   function refit(i: number) {
     const m = models[i], c = race.cars[i], sig = damageSig(c.dmg); if (sig === m.sig) return;
@@ -267,7 +285,7 @@ export function startRace(o: RaceOptions) {
     /** test hook: seconds of the opening fly-by played (set it to jump), and its length */
     introAt(v?: number) { if (v !== undefined) introT = Math.max(0, Math.min(INTRO, v)); return introT; }, introLength: INTRO,
     cycleView() { mode = mode === 'race' ? 'follow' : 'race'; viewBtn(); },
-    toggleFps() { showFps = !showFps; viewBtn(); },
+    toggleFps() { showFps = !showFps; setFpsPref(showFps); viewBtn(); },
     /** True once the player has taken the flag but the race is not yet over (Pause then Leave should finish the race, not abandon it). */
     playerHome() { return phase === 'asked' || phase === 'waiting'; },
     /** Run the rest of the race and show the final results. */
@@ -276,13 +294,20 @@ export function startRace(o: RaceOptions) {
     toggleAnime() { animeOn = !animeOn; view.setAnime(animeOn); viewBtn(); },
     /** Draw the race (with the speed blur when it is on). */
     render() { if (settling) return;
-      const wq = warmQ.pop(); if (wq) { // one swung view a frame (drawn full size, shadow map left alone, then covered by the real picture)
+      for (let n = held ? 4 : 1, wq; n > 0 && (wq = warmQ.pop()); n--) { // one swung view a frame (drawn full size, shadow map left alone, then covered by the real picture)
         const r = o.renderer, sh = r.shadowMap.autoUpdate, g = swung(rig, wq[0], wq[1]); warmCam.fov = camera.fov; warmCam.aspect = camera.aspect; warmCam.updateProjectionMatrix(); warmCam.position.set(g[0], g[1], g[2]); warmCam.lookAt(g[3], g[4], g[5]); warmCam.updateMatrixWorld(true);
         const all = warmQ.length >= 24; // the first dozen views draw every car's full model too (far cars are normally the simple stand-in, and swing into full detail the first time the view turns toward them)
         if (all) for (const m of models) { m.full.group.visible = true; m.full.setBody(true); m.proxy.group.visible = true; }
         r.shadowMap.autoUpdate = false; r.render(view.scene, warmCam); r.shadowMap.autoUpdate = sh;
         if (all) for (const m of models) { m.full.group.visible = m.fvis; m.full.setBody(m.body); m.proxy.group.visible = m.pvis; } }
+      if (held) { warmed++;
+        if (deep) { deep = false; prime(); }
+        const age = performance.now() - (o.card?.at ?? 0), ready = loaded();
+        $('rc-skip').textContent = ready ? 'Space or click to continue' : 'Getting the circuit ready…'; card.classList.toggle('ready', ready);
+        if (age >= CARD_MS && !paused0) release(); }
       const f = (window as unknown as { __hover?: { forceBlur?: number } }).__hover?.forceBlur; blur.render(view.scene, camera, f ?? (paused0 ? 0 : blurAmt), blurX, blurY); if (animeOn && quality.step < 3) { const hk = (window as unknown as { __hover?: { forceAnime?: number; forceHit?: number[] | null } }).__hover; if (hk?.forceHit) { const fh = hk.forceHit as unknown as number[][]; for (const q of Array.isArray(fh[0]) ? fh : [hk.forceHit]) anime.hit(q[0], q[1], q[2], q[3] ?? 0, q[4]); hk.forceHit = null; } anime.render(hk?.forceAnime ?? (paused0 ? 0 : animeAmt), animeX, animeY, animeBack); } }, // forceAnime / forceHit: test hooks // forceBlur: test hook
+    /** what the player's car would cost to repair as it stands */
+    repairCost,
     mute() { if (audio) $('mute').textContent = audio.toggleMute() ? 'Sound off' : 'Sound on'; },
     frame(dt: number, paused: boolean) {
       paused0 = paused; if (!paused) anime.update(dt);
@@ -294,7 +319,7 @@ export function startRace(o: RaceOptions) {
         fpsAcc = fpsN = 0; }
       const w = $('racecanvas'); camera.aspect = w.clientWidth / Math.max(1, w.clientHeight);
       if (!paused) {
-        t += dt; if (introT < INTRO) { introT = Math.min(INTRO, introT + dt); introEl.classList.toggle('out', introT > INTRO - 0.4); if (introT >= INTRO) { introEl.hidden = true; raceEl.classList.remove('intro'); } } else acc += dt; while (acc >= STEP) { if (!settling) tick(); acc -= STEP; } checkEnd();
+        t += dt; if (held) acc = 0; else if (introT < INTRO) { introT = Math.min(INTRO, introT + dt); introEl.classList.toggle('out', introT > INTRO - 0.4); if (introT >= INTRO) { introEl.hidden = true; raceEl.classList.remove('intro'); } } else acc += dt; while (acc >= STEP) { if (!settling) tick(); acc -= STEP; } checkEnd();
         bannerFor -= dt; shake *= Math.exp(-7 * dt); view.tick(dt); view.update(t, boardInfo);
       }
       // draw between the last two simulation steps so motion stays smooth on any screen
@@ -392,6 +417,6 @@ export function startRace(o: RaceOptions) {
         drawMap();
       }
     },
-    dispose() { gone = true; window.removeEventListener('keydown', skipKey); $('racecanvas').removeEventListener('pointerdown', skipIntro); introEl.hidden = true; raceEl.classList.remove('intro'); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', bu); blur.dispose(); anime.dispose(); farBake.dispose(); $('finish-continue').removeEventListener('click', onContinue); $('finish-leave').removeEventListener('click', closeOut); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); doll.dispose(); audio?.close(); },
+    dispose() { gone = true; window.removeEventListener('keydown', skipKey); $('racecanvas').removeEventListener('pointerdown', skipIntro); card.removeEventListener('pointerdown', skipIntro); card.hidden = true; introEl.hidden = true; raceEl.classList.remove('intro'); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', bu); blur.dispose(); anime.dispose(); farBake.dispose(); $('finish-continue').removeEventListener('click', onContinue); $('finish-leave').removeEventListener('click', closeOut); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); doll.dispose(); audio?.close(); },
   };
 }
