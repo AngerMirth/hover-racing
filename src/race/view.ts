@@ -423,6 +423,8 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null, box
   let cnext = 0;
   return {
     scene, key, gantries, pits,
+    /** where the spectators are (none on a country road) */
+    crowds: venue?.crowds ?? [],
     /** Keep the sky centred on the camera. */
     follow(pos: THREE.Vector3) { dome.position.copy(pos); },
     /** Everything alive in the world, as a pure function of the race clock: light drift, flags, crowds, screens, traffic. */

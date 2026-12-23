@@ -103,6 +103,7 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
   /** A grandstand: stepped tiers with crowds, an optional suite band, a cantilevered roof on raked columns, a branded fascia, stair towers and flags. */
   function stand(g: THREE.Object3D, side: number, z0: number, z1: number, o: { tiers: number; rise: number; depth: number; suites?: boolean; roof?: boolean; brand: Brand; led?: number; /** where the stand starts counting from, when something (the pit lane) lies between it and the track */ from?: number }) {
     const len = z1 - z0, zc = (z0 + z1) / 2, inner = o.from ?? W, x0 = inner + 9, T = o.tiers, L = o.suites ? Math.floor(T / 2) : T, lift = o.suites ? 4.4 : 0;
+    for (let z = z0 + 12; z < z1; z += 25) { const lx = side * (x0 + (o.depth * T) / 2); crowds.push({ x: a0.x + lx * a0.tz + z * a0.tx, z: a0.z - lx * a0.tx + z * a0.tz }); }
     const top = (i: number) => o.rise * (i + 1) + (i >= L ? lift : 0), xc = (i: number) => side * (x0 + o.depth * (i + 0.5));
     plinth(g, side * (x0 - 1), side * (x0 + o.depth * T + 3), z0 - 3, z1 + 3);
     // catch fencing between the verge and the first row: posts, a top rail and a diamond mesh
@@ -135,6 +136,7 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
     for (const z of [z0 - 4, z1 + 4]) { box(g, M.concrete, 6, roofY + 1.5, 7, side * (x0 + o.depth * T * 0.7), (roofY + 1.5) / 2, z); box(g, glassDark, 0.2, roofY * 0.6, 5, side * (x0 + o.depth * T * 0.7) - side * 3.1, roofY * 0.5, z); box(g, M.warm, 6.4, 0.6, 7.4, side * (x0 + o.depth * T * 0.7), roofY + 1.7, z); }
   }
 
+  const crowds: { x: number; z: number }[] = []; // points along every stand, for the noise the people make
   const standGroups: THREE.Group[] = [], mk = () => { const g = new THREE.Group(); root.add(g); standGroups.push(g); return g; };
   if (full) {
     // spectator side: three different stands (a big suited main stand, a club stand, an open terrace)
@@ -271,7 +273,7 @@ export function buildVenue({ scene, t, bounds, full, landY }: VenueOptions) {
 
   const crewDm = new THREE.Object3D();
   return {
-    gantries,
+    gantries, crowds,
     /** Everything that moves here is a pure function of the race clock `time`. */
     update(time: number, info?: BoardInfo) {
       U.uTime.value = time;

@@ -14,7 +14,9 @@
  */
 import type { EmitterModel, EngineModel } from '../core/models.ts';
 
-export interface DriveSound { speed: number; throttle: number; power: number; load: number; slide: number; rough: number; traffic?: number; airborne?: boolean; /** cushion squashed, 0..1 */ compression?: number; /** close to the edge of the road, where there are things to echo off, 0..1 */ edge?: number; rivals?: RivalSound[]; /** which layer answers the throttle: the turbine (the engines then follow road speed) or, the other way about, the engines */ turbineLeads?: boolean; /** waiting for the lights: everyone is revving */ grid?: boolean }
+import { createAmbience, type Surroundings } from './ambience.ts';
+
+export interface DriveSound { /** what is round the car: stands, pit lane, countryside */ world?: Surroundings; speed: number; throttle: number; power: number; load: number; slide: number; rough: number; traffic?: number; airborne?: boolean; /** cushion squashed, 0..1 */ compression?: number; /** close to the edge of the road, where there are things to echo off, 0..1 */ edge?: number; rivals?: RivalSound[]; /** which layer answers the throttle: the turbine (the engines then follow road speed) or, the other way about, the engines */ turbineLeads?: boolean; /** waiting for the lights: everyone is revving */ grid?: boolean }
 /** Another car, as heard from this one. */
 export interface RivalSound { id: string; muscle: number; dist: number; /** -1 left, 1 right */ pan: number; /** m/s, positive while the gap is shrinking */ closing: number; /** metres in front, negative behind */ ahead: number; throttle: number; /** road speed as a share of the player's flat out */ fast: number }
 /** Pitch bend of a passing car: well past what real air does, because the real amount hardly reads. */
@@ -74,8 +76,10 @@ const REF = { muscle: 100, pull: 100, v6: 200 };
 /** How far a big block has gone from its lumpy idle to pulling, 0..1. Left in at full power, the lope reads as idling. */
 export const pulling = (rpm: number) => { const t = clamp01((rpm - 0.2) / 0.4); return t * t * (3 - 2 * t); };
 
-/** A looped run of exhaust pulses at a reference firing rate; playing it faster or slower is the revs. */
+/** A looped run of exhaust pulses at a reference firing rate; playing it faster or slower is the revs. Built once and kept. */
+const loops = new Map<string, AudioBuffer>();
 function pulseLoop(ctx: BaseAudioContext, kind: keyof typeof REF) {
+  const made = `${kind}@${ctx.sampleRate}`, have = loops.get(made); if (have) return have;
   const big = kind !== 'v6', sr = ctx.sampleRate, f = REF[kind], per = big ? 8 : 6, cycles = big ? 80 : 180; // several seconds long: a short loop is heard as a machine repeating itself
   const step = sr / f, n = Math.round(step * per * cycles), buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
   let seed = kind === 'v6' ? 23 : 11; const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -83,20 +87,24 @@ function pulseLoop(ctx: BaseAudioContext, kind: keyof typeof REF) {
   const weight = kind === 'muscle' ? [1, 0.5, 0.92, 0.42, 0.7, 1, 0.38, 0.62] : kind === 'pull' ? [1, 0.84, 0.96, 0.8, 0.9, 1, 0.78, 0.88] : [1, 0.72, 0.92, 0.76, 0.96, 0.68];
   const late = kind === 'muscle' ? [0, 0.1, -0.04, 0.12, 0, 0.06, -0.08, 0.09] : kind === 'pull' ? [0, 0.025, -0.01, 0.03, 0, 0.015, -0.02, 0.022] : [0, 0, 0, 0, 0, 0];
   const tones = kind === 'muscle' ? [[68, 1, 0.015], [132, 0.6, 0.01], [255, 0.3, 0.005], [540, 0.14, 0.0025]] : kind === 'pull' ? [[92, 1.1, 0.01], [178, 0.9, 0.0065], [350, 0.5, 0.004], [720, 0.22, 0.002]] : [[205, 1, 0.0075], [410, 0.55, 0.0045], [620, 0.3, 0.003], [1040, 0.14, 0.0016]];
+  // the ringing part of a bang is the same every time, so it is worked out once
+  const ring = new Float32Array(Math.round(sr * (kind === 'muscle' ? 0.05 : kind === 'pull' ? 0.038 : 0.022)));
+  for (let i = 0; i < ring.length; i++) for (const [hz, amp, decay] of tones) ring[i] += amp * Math.sin((6.2832 * hz * i) / sr) * Math.exp(-i / sr / decay);
+  const crack = Float32Array.from(ring, (_v, i) => Math.exp(-i / sr / 0.003)), tail = Float32Array.from(ring, (_v, i) => Math.exp(-i / sr / (kind === 'muscle' ? 0.013 : kind === 'pull' ? 0.009 : 0.0055)));
   for (let k = 0; k < per * cycles; k++) {
     const turn = (6.2832 * k) / (per * cycles), drift = 1 + 0.09 * Math.sin(turn * 5) + 0.06 * Math.sin(turn * 13 + 1.7) + 0.04 * Math.sin(turn * 31 + 0.6); // swells and fades that join up end to start
     const at = Math.round((k + late[k % per] + (r() - 0.5) * (big ? 0.025 : 0.016)) * step), a = weight[k % per] * (0.91 + 0.18 * r()) * drift, grit = big ? 0.85 : 0.6;
-    const len = Math.round(sr * (kind === 'muscle' ? 0.05 : kind === 'pull' ? 0.038 : 0.022)), blast = kind === 'muscle' ? 0.013 : kind === 'pull' ? 0.009 : 0.0055; let soft = 0, roar = 0;
+    const len = ring.length; let soft = 0, roar = 0;
     for (let i = 0; i < len; i++) {
-      const t = i / sr; let v = 0;
-      for (const [hz, amp, decay] of tones) v += amp * Math.sin(6.2832 * hz * t) * Math.exp(-t / decay);
-      const w = r() * 2 - 1; soft += (w - soft) * 0.55; v += soft * grit * Math.exp(-t / 0.003);
-      roar += (w - roar) * 0.09; v += roar * 2.1 * Math.exp(-t / blast); // the gas tearing out behind the bang: what stops it sounding like a tone
+      const t = i / sr, w = r() * 2 - 1; let v = ring[i];
+      soft += (w - soft) * 0.55; v += soft * grit * crack[i];
+      roar += (w - roar) * 0.09; v += roar * 2.1 * tail[i]; // the gas tearing out behind the bang: what stops it sounding like a tone
       d[(((at + i) % n) + n) % n] += v * a * Math.min(1, i / (sr * 0.0006)); // wraps round, so the loop has no seam
     }
   }
   let peak = 0; for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
   for (let i = 0; i < n; i++) d[i] *= 0.9 / peak;
+  loops.set(made, buf);
   return buf;
 }
 
@@ -269,6 +277,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   }
 
   const hiss = loop('bandpass', 950, 0.6), rumble = loop('lowpass', 140, 0.7);
+  const world = createAmbience(ctx, engine, air);
   let muted = false, held = false, then = ctx.currentTime, lifted = 0, popAt = 0, was = 0;
   let before = 0, strain = 0, kick = 0, flare = 0, offFor = 9, onFor = 0, airtime = 0, landed = 0, waiting = false;
   /** a short shaped breath of noise (the intake gulping, the exhaust letting go) */
@@ -284,7 +293,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   }
 
   return {
-    drive({ speed, throttle, power, load, slide, rough, traffic = 0, airborne = false, compression = 0, edge = 0, rivals = [], turbineLeads = true, grid = false }: DriveSound) {
+    drive({ speed, throttle, power, load, slide, rough, traffic = 0, airborne = false, compression = 0, edge = 0, rivals = [], turbineLeads = true, grid = false, world: round }: DriveSound) {
       const now = ctx.currentTime, dt = Math.min(0.1, Math.max(0, now - then));
       then = now;
       const cut = cornerCut(load, slide);
@@ -378,6 +387,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       hiss.g.gain.setTargetAtTime(Math.max(0, slide - 0.2) * 0.16, now, 0.06);     // rear stepping out
       rumble.g.gain.setTargetAtTime(rough * Math.min(1, speed / 30) * 0.32, now, 0.08); // bumps through the cushion
       others(now, dt, rivals, turbineLeads, grid);
+      if (round) world.update(round, speed, grid, now, dt);
       // make room: only on the power, and less on the grid where your own revving should lead
       const room2 = 1 - Math.max(0, ...rivals.map((r) => giveWay(r.dist, throttle))) * (grid ? 0.4 : 1);
       mixdown.gain.setTargetAtTime(room2, now, room2 < 1 ? 0.12 : 0.35); jets.gain.setTargetAtTime(room2, now, 0.2);
@@ -406,6 +416,8 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
     /** quiet the cars and the wind (a moment held still), or bring them back */
     hush(on: boolean) { engine.gain.setTargetAtTime(on ? 0 : 1, ctx.currentTime, on ? 0.02 : 0.25); },
     /** two soft thumps: a heart going */
+    cheer(strength: number) { world.cheer(strength); },
+    gasp(level: number) { world.gasp(level); },
     heartbeat() {
       for (const [delay, peak] of [[0, 0.55], [0.17, 0.36]]) {
         const t = ctx.currentTime + delay, o = ctx.createOscillator(), g = gain(0); o.type = 'sine'; o.frequency.setValueAtTime(92, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.14);

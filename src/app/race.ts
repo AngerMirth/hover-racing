@@ -15,6 +15,7 @@ import { bakeFarShadow } from '../race/farshadow.ts';
 import { createSpeedBlur } from '../art/speedblur.ts';
 import { createAnimeFx } from '../art/anime.ts';
 import { SUN, SHADOW_DIST, SHADOW_HALF, SHADOW_MAP, buildTrackScene } from '../race/view.ts';
+import { standsNear } from './ambience.ts';
 import { carSound, createAudio, EARSHOT, engineVoice, type RivalSound } from './audio.ts';
 import { EMITTER_MODELS, ENGINE_MODELS } from '../core/models.ts';
 import { type Damage, describe, rebuildCost, repairPlan } from '../race/damage.ts';
@@ -101,7 +102,7 @@ export function startRace(o: RaceOptions) {
     });
     return list;
   }
-  let pitReq = false, ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z, car.vx, car.vz), shake = 0, banner = '', bannerFor = 0, count = -1, startTotal = race.countdown, done = false, t = 0;
+  let pitReq = false, ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z, car.vx, car.vz), shake = 0, banner = '', bannerFor = 0, count = -1, lastPos = 0, startTotal = race.countdown, done = false, t = 0;
   const wasAir = new Map<string, boolean>();
   let warm = 0, mode: CamMode = 'follow', zoom = 1, showFps = fpsPref(), fpsAcc = 0, fpsN = 0, towerClock = 0, boardClock = 0, boardInfo: { lap: string; rows: string[] } | undefined, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
   let prev = race.cars.map(pose);
@@ -183,7 +184,7 @@ export function startRace(o: RaceOptions) {
     prev = race.cars.map(pose); step(race, cmds);
     // start lights: five come on one by one, then all go out after a hold that varies from race to race
     const lit = race.countdown <= 0 ? 0 : Math.min(5, Math.floor((startTotal - race.countdown) / 0.5) + 1);
-    if (lit !== count) { if (lit > count && lit > 0) audio?.beep(440); if (lit === 0 && count > 0) { say('GO', 0.8); audio?.beep(880); } count = lit; document.querySelectorAll<HTMLElement>('#lights i').forEach((e, k) => e.classList.toggle('on', k < lit)); }
+    if (lit !== count) { if (lit > count && lit > 0) audio?.beep(440); if (lit === 0 && count > 0) { say('GO', 0.8); audio?.beep(880); audio?.cheer(1); } count = lit; document.querySelectorAll<HTMLElement>('#lights i').forEach((e, k) => e.classList.toggle('on', k < lit)); }
     $('lights').classList.toggle('gone', lit === 0 && race.countdown <= 0 && race.time > 1.5); // checked every step: the lights change only once, but the box must still go once the race is under way
     for (; seen < race.events.length; seen++) {
       const e = race.events[seen], power = Number(e.detail) || 6, mine = e.cars.includes(car.id);
@@ -195,11 +196,13 @@ export function startRace(o: RaceOptions) {
         if ((mine || near) && power >= 3) animeHit(mx, my + 0.6, mz, Math.min(1, power / 10) * (mine ? 1 : 0.8));
         if (mine) shake = Math.max(shake, Math.min(0.5, power * 0.03));
         if (mine || near) audio?.impact(e.kind === 'contact' ? 'car' : 'wall', power, mine ? 1 : 0.3 * (1 - Math.hypot(mx - car.x, mz - car.z) / 45));
+        if ((mine || near) && power >= 5) audio?.gasp(Math.min(1, power / 12) * standsNear(view.crowds, mx, mz, 1, 0).crowd);
       }
       if (e.kind === 'bottomed' && mine) { view.burst(car.x, car.ground + 0.1, car.z, car.vx * 0.5, car.vz * 0.5, 36); shake = Math.min(0.5, power * 0.035); animeHit(car.x, car.ground + 0.5, car.z, Math.min(1, power / 12)); audio?.impact('land', power); say('BOTTOMED OUT'); }
       if (e.kind === 'damage' && mine) { say(`DAMAGE  ·  ${(e.detail ?? '').toUpperCase()}`, 2.6); shake = Math.max(shake, 0.3); }
       if (e.kind === 'engine' && mine) { say((e.detail ?? '').toUpperCase(), 3); shake = Math.max(shake, 0.25); }
       if (e.kind === 'pit' && mine) { const w = (e.detail ?? '').split(':'); if (w[0] === 'in') { pitReq = false; say(`IN THE BOX  ·  ${w[1]} PART${w[1] === '1' ? '' : 'S'} TO FIT`, 2.2); } else if (w[0] === 'fixed') say('REPAIRS DONE  ·  GO', 1.4); else if (w[0] === 'none') { pitReq = false; say('NOTHING TO FIX', 1.4); } else if (w[0] === 'lane') say('PIT LANE  ·  LIMITER', 1.4); else if (w[0] === 'out') say('BACK ON TRACK', 1.2); }
+      if (e.kind === 'spin') audio?.gasp(standsNear(view.crowds, car.x, car.z, 1, 0).crowd * (mine ? 1 : 0.4));
       if (e.kind === 'spin' && mine) { say('CONTROL LOST  ·  CATCHING IT'); audio?.spin(); shake = Math.max(shake, 0.15); }
       if (e.kind === 'ride' && mine) { const rank = { low: 0, medium: 1, high: 2 } as const, now = rank[e.detail as keyof typeof rank]; audio?.servo(now > heardRide); heardRide = now; }
       if (e.kind === 'dive' && !story && e.cars[1] === car.id) say(`${(names.get(e.cars[0]) ?? '').split(' ').pop()?.toUpperCase()} DIVES`, 1.2);
@@ -211,7 +214,7 @@ export function startRace(o: RaceOptions) {
   let phase: 'racing' | 'asked' | 'waiting' | 'closing' | 'over' = 'racing', finishedAt = 0, settling = false;
   const everyoneHome = () => race.cars.every((c) => c.finished);
   function finish() {
-    done = true; say(''); finishedAt = race.time;
+    done = true; say(''); finishedAt = race.time; audio?.cheer(1);
     if (everyoneHome()) { phase = 'over'; report(); return; }
     phase = 'asked'; $('finishtitle').textContent = `Race finished: ${ordinal(race.finishOrder.indexOf(car.id) + 1)}!`; $('finishbox').hidden = false;
   }
@@ -456,8 +459,11 @@ export function startRace(o: RaceOptions) {
       if (!paused) {
         const load = Math.abs(car.steer) * Math.min(1, Math.max(0, (speed - 9) / 17));
         const grid = race.countdown > 0; // held on the line: the pedal revs the car though it cannot move it
-        audio?.drive({ speed: wdt > 0 ? speed : 0, grid: grid && wdt > 0, throttle: wdt > 0 ? (grid ? Math.max(0, o.read().throttle) : car.throttle) : 0, power: car.power, load, slide: car.slide, rough: roughness(TRACK, car.s, car.lat) * (car.airborne ? 0 : 1), airborne: car.airborne, compression: car.compression, edge: Math.max(0, Math.min(1, (Math.abs(car.lat) - halfAt(TRACK, car.s) + 5) / 4)), rivals: wdt > 0 ? around() : [], turbineLeads: prefs.turbine });
+        audio?.drive({ speed: wdt > 0 ? speed : 0, grid: grid && wdt > 0, throttle: wdt > 0 ? (grid ? Math.max(0, o.read().throttle) : car.throttle) : 0, power: car.power, load, slide: car.slide, rough: roughness(TRACK, car.s, car.lat) * (car.airborne ? 0 : 1), airborne: car.airborne, compression: car.compression, edge: Math.max(0, Math.min(1, (Math.abs(car.lat) - halfAt(TRACK, car.s) + 5) / 4)), rivals: wdt > 0 ? around() : [], turbineLeads: prefs.turbine, world: { ...standsNear(view.crowds, car.x, car.z, -Math.cos(car.heading), Math.sin(car.heading)), pit: car.road ? 1 : grid ? 0.35 : 0, country: TRACK.id === 'bush' } });
         const order = standings(), pos = order.indexOf(car) + 1;
+        // a place gained in front of the stands brings them to their feet
+        if (lastPos && pos < lastPos && race.time > 6) { const near = standsNear(view.crowds, car.x, car.z, 1, 0).crowd; if (near > 0.2) audio?.cheer(0.45 + 0.4 * near); }
+        lastPos = pos;
         $('speed').textContent = String(Math.round(speed * 3.6)); doll.update(car.dmg);
         boardClock -= dt; if (boardClock <= 0) { boardClock = 0.5; boardInfo = { lap: `LAP ${Math.max(1, order[0].lap)}/${LAPS}`, rows: order.slice(0, 6).map((c, i) => `${String(i + 1).padStart(2)}  ${c === car ? 'YOU' : (names.get(c.id) ?? '').toUpperCase().slice(0, 13)}`) }; }
         $('lapline').textContent = story ? story.lapline() : o.qualifying ? (car.lap > 0 ? 'FLYING LAP' : 'QUALIFYING  ·  RUN-UP') : `P${pos}/${N}  ·  LAP ${Math.max(1, car.lap)}/${LAPS}`;
