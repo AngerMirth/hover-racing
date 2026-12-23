@@ -49,7 +49,7 @@ dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-tran
 #vignette { position:absolute; inset:0; pointer-events:none; opacity:0; background:radial-gradient(ellipse at 50% 55%, transparent 52%, rgba(4,6,12,.62) 100%); }
 #ridebar span.pend { animation:blink .35s steps(2) infinite; } @keyframes blink { 50% { background:var(--accent); color:#17110a; } }
 #fpsline { font-size:13px; color:var(--dim); }
-#wkfpsline { position:absolute; left:1.2%; top:calc(2% + 3em); z-index:5; pointer-events:none; color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 12px var(--display); letter-spacing:.08em; }
+#wkfpsline { position:fixed; left:10px; bottom:6px; z-index:40; pointer-events:none; color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 12px var(--display); letter-spacing:.08em; }
 #tower { margin-top:8px; font:600 13px/1.5 ui-monospace,Menlo,Consolas,monospace; white-space:pre; background:rgba(16,20,27,.55); padding:4px 8px; border-left:3px solid var(--line); } #tower .me { color:var(--accent); }
 #banner { position:absolute; top:24%; left:0; right:0; text-align:center; font:italic 700 46px var(--display); text-shadow:0 3px 10px #000; pointer-events:none; }
 #s-table { width:100%; border-collapse:collapse; font-size:13px; } #s-table th, #s-table td { padding:3px 6px; text-align:left; border-bottom:1px solid rgba(255,255,255,.12); } #s-table th { font-weight:600; letter-spacing:.08em; text-transform:uppercase; font-size:11px; opacity:.7; } #s-table td:nth-child(n+4), #s-table th:nth-child(n+4) { text-align:right; } #s-table tr.me td { color:var(--accent); font-weight:700; }
@@ -146,9 +146,9 @@ body { background:#0c0f14; }
 #drawer.open { transform:none; visibility:visible; transition:transform .32s cubic-bezier(.2,.8,.2,1); }
 #drawer .dh { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:.9em; padding-bottom:.7em; border-bottom:1px solid var(--k-line); } #drawer .dh h2 { margin:0; font-size:1.05em; }
 #reportbody dt { margin-top:.9em; }
-#shop > #bubble { position:absolute; inset:auto; top:15%; right:26%; width:max-content; height:auto; max-width:28%; z-index:4; pointer-events:none; background:rgba(240,235,223,.97); color:#14121f; border:2px solid var(--ink); border-radius:4px; padding:.5em .85em; font:600 clamp(11px,1.15cqw,18px)/1.3 var(--body); text-wrap:pretty; box-shadow:0 5px 16px rgba(0,0,0,.38); opacity:0; transform:translateY(8px) scale(.97); transition:opacity .25s,transform .25s; }
-#shop > #bubble.show { opacity:1; transform:none; }
-#bubble::after { content:''; position:absolute; right:-.95em; bottom:.9em; border:.55em solid transparent; border-left:.75em solid var(--ink); border-right:0; }
+#shop > #bubble { position:absolute; inset:auto; left:50%; top:30%; width:max-content; height:auto; max-width:min(17em,30%); translate:-50% -100%; margin-top:-.55em; z-index:4; pointer-events:none; background:rgba(240,235,223,.97); color:#14121f; border:2px solid var(--ink); border-radius:6px; padding:.35em .6em; font:600 clamp(10.5px,.92cqw,15px)/1.28 var(--body); text-align:center; opacity:0; transition:opacity .2s; }
+#shop > #bubble.show { opacity:1; }
+#bubble::after { content:''; position:absolute; left:50%; top:100%; margin-left:-.45em; border:.45em solid transparent; border-top:.6em solid var(--ink); border-bottom:0; }
 @container (max-width:760px) { #drawer { width:min(92%,360px); } #dock { max-width:96%; } }
 @media (prefers-reduced-motion:reduce) { .hot, .hot::before { animation:none; } }
 
@@ -205,7 +205,62 @@ body { background:#0c0f14; }
 #pause strong { font:italic 700 56px var(--display); letter-spacing:.14em; color:#fff3d6; -webkit-text-stroke:10px var(--ink); }
 #race button[aria-pressed=true] { background:#3b2f19; }
 @media (max-width:700px) { #tower { font-size:11px; } .tr { top:238px; } #lights { top:auto; bottom:34%; } #speed { font-size:50px; } #banner { font-size:34px; } }
+
+/* ---- the opening fly-by: letterbox bars slide in, the circuit is named, everything else waits ---- */
+#intro { position:absolute; inset:0; pointer-events:none; overflow:hidden; } #intro::before { content:''; position:absolute; inset:0; background:#05070b; animation:introfade .6s ease-out forwards; }
+#intro .bar { position:absolute; left:0; right:0; height:9%; background:#05070b; transition:transform .4s ease-in; } #intro .bar.t { top:0; animation:barT .45s ease-out both; } #intro .bar.b { bottom:0; animation:barB .45s ease-out both; }
+#intro.out .bar.t { transform:translateY(-100%); } #intro.out .bar.b { transform:translateY(100%); } #intro.out #introcap, #intro.out #introskip { opacity:0; }
+#introcap { position:absolute; left:5%; bottom:calc(9% + 22px); display:grid; gap:2px; animation:capin .55s .3s ease-out both; transition:opacity .3s; }
+#introkind { font:700 14px var(--display); letter-spacing:.22em; color:var(--k-accent,#e2a336); paint-order:stroke fill; -webkit-text-stroke:5px var(--ink); }
+#introname { font:italic 700 clamp(30px,5vw,54px) var(--display); letter-spacing:.06em; text-transform:uppercase; color:#fff3d6; paint-order:stroke fill; -webkit-text-stroke:9px var(--ink); }
+#introskip { position:absolute; right:5%; bottom:calc(9% + 22px); font:600 12px var(--display); letter-spacing:.14em; text-transform:uppercase; color:#cfd6e4; opacity:.75; paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); transition:opacity .3s; }
+#racecard { position:fixed; inset:0; z-index:60; background:#05070b; color:#e8ecf4; display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:14px; padding:24px 16px; overflow:auto; cursor:default; }
+#racecard.ready { cursor:pointer; }
+#rc-kind { margin:0; font:700 13px var(--display); letter-spacing:.22em; text-transform:uppercase; color:var(--k-accent,#e2a336); text-align:center; }
+#rc-name { margin:0; font:italic 800 clamp(34px,7.5vw,84px) var(--display); letter-spacing:.05em; text-transform:uppercase; line-height:1; color:#fff3d6; text-align:center; text-shadow:4px 4px 0 #7a4f0c; border-bottom:4px solid var(--k-accent,#e2a336); padding:0 28px 14px; }
+#rc-cols { display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:16px 56px; margin-top:8px; }
+#rc-cols h3 { margin:0 0 6px; font:700 12px var(--display); letter-spacing:.2em; text-transform:uppercase; color:#8c98ac; }
+#rc-cols ol { list-style:none; margin:0; padding:0; font:600 14px var(--display); letter-spacing:.04em; font-variant-numeric:tabular-nums; }
+#rc-cols li { display:grid; gap:10px; padding:2px 8px; } #rc-cols li.me { background:var(--k-accent,#e2a336); color:#10131a; }
+#rc-standings li { grid-template-columns:2ch 22ch 4ch; } #rc-points li { grid-template-columns:5ch 0 4ch; }
+#rc-cols li span:last-child { text-align:right; }
+#rc-note { margin:8px 0 0; font-size:12px; color:#8c98ac; max-width:22ch; }
+#rc-skip { font:600 12px var(--display); letter-spacing:.16em; text-transform:uppercase; color:#8c98ac; margin-top:6px; }
+#racecard.ready #rc-skip { color:#fff3d6; }
+#dbg-tab { position:fixed; right:0; top:50%; translate:0 -50%; z-index:81; writing-mode:vertical-rl; padding:12px 5px; font:700 11px var(--display); letter-spacing:.2em; text-transform:uppercase; color:#e2a336; background:rgba(14,18,26,.88); border:1px solid #4a5468; border-right:0; border-radius:5px 0 0 5px; cursor:pointer; opacity:.75; }
+#dbg-tab:hover, #dbg-tab[aria-expanded=true] { opacity:1; }
+#debug { position:fixed; top:0; bottom:0; right:0; width:min(300px,86vw); box-sizing:border-box; z-index:82; overflow:auto; padding:12px 14px 24px; background:rgba(14,18,26,.97); border-left:2px solid #e2a336; box-shadow:-14px 0 34px rgba(0,0,0,.5); color:#e8ecf4; font:13px var(--body); transform:translateX(105%); visibility:hidden; transition:transform .25s ease, visibility 0s .25s; }
+#debug.open { transform:none; visibility:visible; transition:transform .25s ease; }
+#debug .dbg-head { display:flex; justify-content:space-between; align-items:center; } #debug h3 { margin:0; font:700 15px var(--display); letter-spacing:.16em; text-transform:uppercase; }
+#debug h4 { margin:14px 0 6px; font:700 11px var(--display); letter-spacing:.16em; text-transform:uppercase; color:#8c98ac; }
+#debug .dbg-grid { display:grid; grid-template-columns:1fr 1fr; gap:5px; } #debug .dbg-grid.one { grid-template-columns:1fr; }
+#debug button { font:600 11px var(--display); letter-spacing:.07em; text-transform:uppercase; color:#e8ecf4; background:#1c2330; border:1px solid #3a4456; border-radius:2px; padding:7px 6px; cursor:pointer; }
+#debug button:hover { background:#273041; border-color:#8795ad; } #debug button[aria-pressed=true] { background:#3b2f19; border-color:#e2a336; } #debug button.armed { background:#7a2a22; border-color:#e0604f; }
+#debug .dbg-hint, #dbg-note { font-size:11.5px; color:#8c98ac; margin:10px 0 0; } #dbg-note:empty { display:none; } #dbg-note { color:#ffd27a; }
+#dock[hidden] { display:none; }
+#shop.inspect #roombar > :not(#cashnow), #shop.inspect #roomchips, #shop.inspect #bubble { display:none; }
+.hot.hov, #ui .hot:hover { background:rgba(226,163,54,.92) !important; color:#14161c !important; } .hot.hov::before, #ui .hot:hover::before { background:#14161c; }
+#standwin.fly, #standwin.closing { background:transparent; } #standwin.closing { pointer-events:none; }
+#standwin.fly .sw, #standwin.plain .sw { position:fixed; }
+#standwin.plain .sw { position:static; }
+#standwin .sw { background:#10141c !important; border:7px solid #232838 !important; border-radius:6px; padding:0 !important; box-shadow:0 24px 70px rgba(0,0,0,.6); color:#eef0f4; font-family:var(--display); opacity:0; transition:opacity .16s; }
+#standwin.arrived .sw { opacity:1; }
+#standwin .sh { background:#f2a900; color:#14121f; padding:8px 14px; } #standwin .sh h2 { color:#14121f; -webkit-text-stroke:0; font:700 clamp(14px,2.4vh,22px) var(--display); }
+#standwin p, #standwin .row { padding:0 14px; } #standwin .sbody { padding:0 8px 8px; margin-top:4px; flex:1; }
+#standwin table { width:100%; border-collapse:collapse; font:600 clamp(12px,1.85vh,19px) var(--display); font-variant-numeric:tabular-nums; }
+#standwin th, #standwin td { padding:.12em .5em; text-align:left; border:0; line-height:1.3; } #standwin th { color:#8c98ac; font-size:.75em; letter-spacing:.14em; text-transform:uppercase; }
+#standwin th:nth-child(n+4), #standwin td:nth-child(n+4) { text-align:right; } #standwin tr.me td { background:#14c4b8; color:#10141c; }
+body:has(#standwin:not([hidden])) #shop .hot, body:has(#standwin:not([hidden])) #roombar, body:has(#standwin:not([hidden])) #roomchips { visibility:hidden; }
+@keyframes introfade { from { opacity:1; } to { opacity:0; } } @keyframes barT { from { transform:translateY(-100%); } } @keyframes barB { from { transform:translateY(100%); } } @keyframes capin { from { opacity:0; transform:translateX(-24px); } }
+.hud, #lights, #banner, #vignette { transition:opacity .5s; } #race.intro .hud, #race.intro #lights, #race.intro #banner, #race.intro #vignette { opacity:0 !important; }
 #s-note{white-space:pre-line}
+#wkgrp button:not(#approve){font-size:.84em;padding:.3em .7em} #wkgrp{justify-content:center;gap:8px}
+#standwin{position:fixed;inset:0;z-index:70;display:grid;place-items:center;background:rgba(6,8,12,.62)} #standwin[hidden]{display:none}
+#standwin .sw{width:min(680px,92vw);max-height:84vh;box-sizing:border-box;display:flex;flex-direction:column;padding:14px 18px}
+#standwin .sh{display:flex;justify-content:space-between;align-items:center;gap:12px} #standwin .sh h2{margin:0;font-size:18px} #standwin p{margin:6px 0} #standwin p:empty,#standwin .row:empty{display:none}
+#standwin .sbody{min-height:0;overflow:auto;margin-top:8px}
+#shop[data-event="1"] #hot-track{display:none}
+#shop.inspect #hot-standings{display:none}
 #shop.d3{background:radial-gradient(120% 90% at 50% 42%,#343c4d 0%,#1a1e29 68%,#0f1117 100%)} #shop.d3 > .layer{display:none} #shop.d3 #talk{display:none}
 #wkgrp[hidden]{display:none}
 #homeui{position:absolute;left:1.2%;top:2%;z-index:6;display:flex;gap:.9em;align-items:center} #homeui[hidden]{display:none}
@@ -219,11 +274,21 @@ body { background:#0c0f14; }
 .dc-fp{display:inline-grid;gap:2px;min-width:38px;justify-content:center;align-items:center;flex:none} .dc-fp i{width:9px;height:9px;background:transparent;border:1px dashed #4d586c;display:block} .dc-fp i.on{background:var(--k-accent);border:1px solid var(--k-accent)} .dc-fp i.wall{background:#8fb8ff;border:1px solid #8fb8ff;height:4px}
 .dc-row{display:flex;flex-wrap:wrap;gap:5px} .dc-sw{width:26px;height:26px;padding:0;border-radius:3px;border:2px solid #14121f} .dc-sw.on{outline:2px solid var(--k-accent);outline-offset:1px}
 #dc-sel{border-top:1px solid var(--k-line);padding:4px 10px 8px} #dc-sel:empty{display:none} #dc-sel .dc-row + .dc-row{margin-top:7px} #dc-sel button{padding:5px 9px;font:700 11px var(--display);letter-spacing:.08em;text-transform:uppercase} .dc-del{border-color:#a04030 !important;color:#ffb4a8}
+.dc-card .dc-name{flex:1} .dc-q{flex:none;font:700 9px var(--display);letter-spacing:.1em;text-transform:uppercase;padding:2px 5px;border-radius:3px;background:#262c3a;color:#9aa6bd} .dc-q.q2{background:#2a3f4c;color:#a8d4e8} .dc-q.q3{background:#3d2f55;color:#cfb4f2} .dc-q.q4{background:#51401a;color:#ffd98a}
+.dc-kind{margin:8px 0 2px;font:700 10px var(--display);letter-spacing:.14em;text-transform:uppercase;color:var(--k-dim)}
+.dc-home{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:7px 9px;width:100%} .dc-home b{font:700 12px var(--display);letter-spacing:.06em;text-transform:uppercase} .dc-home span{font:500 11px var(--body);color:var(--k-dim);line-height:1.3} .dc-home.on{background:#3b2f19;border-color:var(--k-accent)}
 .dc-wide{width:100%;padding:7px;font:700 11px var(--display);letter-spacing:.08em;text-transform:uppercase}
 #dc-foot{border-top:1px solid var(--k-line);padding:8px 10px;color:var(--k-dim);font:500 12px var(--body)}
-#shop.home #ui > :not(#homeui):not(#decor){display:none !important}
-#shop.deco #homehint{display:none}
-@media (max-width:700px){#decor{width:200px}} #shop.home #bubble{display:none}
+#creator{position:absolute;right:0;top:0;bottom:0;width:272px;z-index:7;display:flex;flex-direction:column;background:rgba(17,21,28,.95);border-left:2px solid var(--ink);box-shadow:-10px 0 30px rgba(0,0,0,.4);color:var(--k-text);font-size:13px;box-sizing:border-box} #creator[hidden]{display:none}
+#cr-head{padding:12px 12px 6px;display:flex;flex-direction:column;gap:2px} #cr-head b{font:700 14px var(--display);letter-spacing:.14em;text-transform:uppercase} #cr-head span{font:500 11px var(--body);color:var(--k-dim)}
+#cr-list{flex:1;overflow:auto;padding:2px 12px 8px;display:flex;flex-direction:column;gap:5px;min-height:0} #creator h4{margin:8px 0 4px;font:700 11px var(--display);letter-spacing:.14em;text-transform:uppercase;color:var(--k-dim)}
+.cr-step{display:flex;align-items:center;gap:6px} .cr-step span{flex:1;text-align:center;font:600 12px var(--body)} .cr-step .cr-chip{width:34px;padding:6px 0;flex:none} .cr-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px} .cr-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))} .cr-chip{min-width:0;overflow-wrap:anywhere} .cr-chip{padding:6px 2px;font:700 10px var(--display);letter-spacing:.06em;text-transform:uppercase} .cr-chip.on{background:#3b2f19;border-color:var(--k-accent);color:#fff3d6}
+#cr-foot{border-top:1px solid var(--k-line);padding:8px 10px;display:flex;flex-wrap:wrap;gap:5px} #cr-foot button{flex:1;padding:6px 8px;font:700 11px var(--display);letter-spacing:.08em;text-transform:uppercase} #cr-foot .cr-done{flex-basis:100%;background:#3b2f19;border-color:var(--k-accent);color:#fff3d6}
+#shop.char #homehint,#shop.char #homeprompt,#shop.char #homedeco{display:none} #shop.deco #homechar{display:none}
+#shop.home #ui > :not(#homeui):not(#decor):not(#creator):not(#homeprompt){display:none !important}
+#shop.deco #homehint,#shop.deco #homeprompt{display:none}
+#homeprompt{position:absolute;left:50%;bottom:7%;transform:translateX(-50%);z-index:6;cursor:pointer;color:var(--k-text);background:rgba(14,16,26,.78);border:2px solid var(--k-text);border-radius:999px;padding:.55em 1.3em;font:700 14px var(--display);letter-spacing:.08em;text-transform:uppercase;box-shadow:0 3px 0 var(--ink);white-space:nowrap} #homeprompt[hidden]{display:none} #homeprompt kbd{margin-right:.5em} #homeprompt:hover{background:rgba(40,46,70,.92)} #homeprompt.leave{border-style:dashed}
+@media (max-width:700px){#decor,#creator{width:200px}} #shop.home #bubble{display:none}
 #wkgrp{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 #wkleave.armed{background:#7a2a22;border-color:#e0604f;color:#fff}
 </style>
@@ -232,7 +297,6 @@ body { background:#0c0f14; }
   <h1>Hover <em>Racing</em></h1>
   <nav role="tablist">
     <button id="tab-workshop" role="tab">Workshop</button>
-    <button id="tab-season" role="tab">Season</button>
     <button id="tab-track" role="tab">Test track</button>
     <button id="tab-saves" role="tab">Saves and controls</button>
   </nav>
@@ -247,26 +311,24 @@ body { background:#0c0f14; }
 <section id="workshop">
   <div id="shop">
     <div id="shopcar"></div>
-    <div id="wkfpsline" hidden></div>
     <div id="bubble" role="status" aria-live="polite"></div>
     <div id="ui">
-      <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="wkfps" role="switch" aria-pressed="false" title="Show frame rate and draw calls for this screen">FPS</button><button id="cashnow" title="Open the finances">$0</button><button id="gohome" hidden title="Walk around your place">Go home</button><button id="wkcash" title="Testing only: add $100,000,000 to the team's cash">+ $100M (testing)</button></div>
+      <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="cashnow" title="Open the finances">$0</button><button id="gohome" hidden title="Walk around your place">Go home</button></div>
       <div id="roomchips"></div>
-      <div id="homeui" hidden><button id="homeback">&#9666; Back to HQ</button><button id="homedeco">Decorate</button><span id="hometitle"></span><span id="homehint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span></div>
+      <div id="homeui" hidden><button id="homeback">&#9666; Back to HQ</button><button id="homedeco">Decorate</button><button id="homechar">Character</button><span id="hometitle"></span><span id="homehint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <kbd>Shift</kbd> brisk <kbd>E</kbd> use</span></div><button id="homeprompt" hidden></button>
+      <div id="creator" hidden></div>
       <div id="decor" hidden><div id="dc-tabs"></div><div id="dc-list"></div><div id="dc-sel"></div><div id="dc-foot"></div></div>
-      <button class="hot" id="hot-track" style="--x:14.5;--y:33;--d:0s">To the season</button>
+      <button class="hot" id="hot-track" style="--x:14.5;--y:33;--d:0s">Race weekend</button>
+      <button class="hot" id="hot-standings" style="--x:46;--y:22;--d:1s">Standings</button>
       <button class="hot" id="hot-configure" style="--x:27;--y:73;--d:.6s">Configure car</button>
-      <button class="hot" id="hot-inspect" style="--x:34;--y:37;--d:1.2s">Inspect</button>
       <button class="hot" id="hot-fin" style="--x:30;--y:50;--d:.8s">Finances</button>
       <button class="hot" id="hot-store" style="--x:60;--y:40;--d:.4s">Parts store</button>
       <button class="hot" id="hot-report" style="--x:16.5;--y:67;--d:1.8s">Build report</button>
       <button id="talk" aria-label="Talk to the mechanic" title="Have a word with the mechanic"></button>
       <div id="dock" class="panel">
-        <div class="grp" id="wkgrp" hidden><button id="approve" class="primary"></button><button id="wkleave">Abandon the weekend</button><span id="wk-note" class="hint"></span></div>
-        <div class="grp"><span class="lab">View</span><div id="angles" class="chips"></div></div>
-        <div class="grp" id="ridegrp" hidden><span class="lab">Ride height <b id="ride"></b></span><div id="rides" class="chips"></div></div>
-        <button id="damage" role="switch" aria-pressed="false">Show damage</button>
-        <div class="grp" id="inspgrp" hidden><button id="dk-exit">Back to workshop</button><button id="dk-configure">Configure</button><button id="dk-report">Build report</button></div>
+        <div class="grp" id="wkgrp" hidden><button id="approve" class="primary"></button><button id="wk-ai">AI drives (watch)</button><button id="wkleave">Abandon the weekend</button><span id="wk-note" class="hint"></span></div>
+                <div class="grp" id="ridegrp" hidden><span class="lab">Ride height <b id="ride"></b></span><div id="rides" class="chips"></div></div>
+                <div class="grp" id="inspgrp" hidden><button id="dk-exit">Back to garage</button><button id="dk-report">Build report</button></div>
         <p id="hint" class="hint" hidden></p>
       </div>
       <aside id="drawer" class="panel" inert aria-label="Workshop panel">
@@ -278,22 +340,6 @@ body { background:#0c0f14; }
     </div>
   </div>
 </section>
-  </div>
-</section>
-<section id="season" hidden>
-  <div class="cols">
-    <div class="panel flow">
-      <h2>Season</h2>
-      <p id="s-head" class="carline"></p>
-      <p id="s-next" class="note"></p>
-      <div class="row" id="s-actions"></div>
-      <p id="s-note" class="note"></p>
-    </div>
-    <div class="panel flow">
-      <h2>Championship</h2>
-      <div class="row" id="s-leagues"></div>
-      <table id="s-table"></table>
-    </div>
   </div>
 </section>
 <section id="track" hidden>
@@ -310,7 +356,7 @@ body { background:#0c0f14; }
       <div class="keymap"><div><span class="k"><kbd>W</kbd></span>Thrust</div><div><span class="k"><kbd>S</kbd></span>Brake, then reverse</div><div><span class="k"><kbd>A</kbd><kbd>D</kbd></span>Steer</div><div><span class="k"><kbd>Space</kbd></span>Ride height</div><div><span class="k"><kbd>P</kbd></span>Pause</div></div>
       <p class="note">Use the mouse to hand over to the AI at any moment.</p>
       <h2>Camera</h2>
-      <p class="note"><b>Camera:</b> Hold C (or the Look back button) to look directly behind the car, same height and angle. Race Cam (about 40°, elevated, the primary view) or Follow Cam (low, closer to a traditional racing view); the button beside it switches. It looks a little around corners and relaxes back quickly. Mouse wheel zooms. Hold the left mouse button and drag to orbit the camera around the car; let go and it eases back.</p>
+      <p class="note"><b>Camera:</b> Hold C (or the Look back button) to look directly behind the car, same height and angle. Every session starts in Follow Cam (low, close in); the button beside it switches to Race Cam (about 40°, elevated). It looks a little around corners and relaxes back quickly. Mouse wheel zooms. Hold the left mouse button and drag to orbit the camera around the car; let go and it eases back.</p>
     </div>
   </div>
   <div class="panel flow wide">
@@ -332,26 +378,56 @@ body { background:#0c0f14; }
       <textarea id="backup" aria-label="Save backup text" spellcheck="false"></textarea>
       <div class="row"><button id="copy">Copy backup</button><button id="restore">Load pasted backup</button></div>
       <p id="savemsg" aria-live="polite"></p>
-      <div class="row"><button id="scene3d" role="switch" aria-pressed="true">Workshop scene</button></div>
-      <div class="row"><button id="facility" role="switch" aria-pressed="false">Facility (testing)</button></div>
+      
+      
       <p id="buildinfo" class="muted" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.6"></p>
     </div>
   </div>
 </section>
 </div>
+<div id="standwin" hidden role="dialog" aria-modal="true" aria-label="Championship standings">
+  <div class="panel sw">
+    <div class="sh"><h2>Championship</h2><button id="stand-x">Close</button></div>
+    <p id="s-head" class="carline"></p>
+    <p id="s-next" class="note"></p>
+    <div class="row" id="s-actions"></div>
+    <p id="s-note" class="note" aria-live="polite"></p>
+    <div class="sbody"><table id="s-table"></table></div>
+  </div>
+</div>
+<div id="wkfpsline" hidden></div>
+<button id="dbg-tab" aria-expanded="false" aria-controls="debug" title="Testing tools (\` key)">Debug</button>
+<aside id="debug" inert aria-label="Debug panel">
+  <div class="dbg-head"><h3>Debug</h3><button id="dbg-x">Close</button></div>
+  <h4>Simulate</h4><div class="dbg-grid"><button id="wk-sim">Next session</button><button id="wk-all">Whole weekend</button></div>
+  <div id="dbg-go"></div>
+  <p class="dbg-hint">Practice sessions and test runs record nothing. Jumping away from a session records nothing either. Trackside garage and Simulate move the season on.</p>
+  <h4>Tools</h4><div class="dbg-grid one"><button id="fps" role="switch" aria-pressed="true">FPS readout</button><button id="wkcash">+ $100M cash</button><button id="facility" role="switch" aria-pressed="false">Facility</button><button id="scene3d" role="switch" aria-pressed="true">Workshop scene</button></div>
+  <h4>Game</h4><div class="dbg-grid one"><button id="dbg-reset">Reset game session</button></div>
+  <p id="dbg-note" aria-live="polite"></p>
+</aside>
 <div id="race" hidden>
   <div id="racecanvas"></div>
   <div class="hud tl"><div id="lapline"></div><div id="assist" hidden></div><div id="dmgline" hidden></div><div id="times"></div><div id="fpsline" hidden></div><div id="tower"></div></div>
   <div class="hud tr">
     <div class="seg" role="group" aria-label="Who is driving"><button id="who-you">You</button><button id="who-ai">AI driver</button></div>
     <div class="seg" id="approaches" role="group" aria-label="AI approach"><button data-a="aggressive">Aggressive</button><button data-a="balanced">Balanced</button><button data-a="defensive">Defensive</button></div>
-    <div class="seg"><button id="view">Race Cam</button><button id="back" title="Hold to look directly behind (C)">Look back (C)</button><button id="blur" title="A light speed blur toward the edges of the screen">Blur</button><button id="anime" title="Anime style: adds radial speed lines around the edges of the screen, redrawn on twos. Everything else (wind beside the car, speed blur) stays as it is.">Anime</button><button id="fps">FPS</button></div>
+    <div class="seg"><button id="view">Follow Cam</button><button id="back" title="Hold to look directly behind (C)">Look back (C)</button><button id="blur" title="A light speed blur toward the edges of the screen">Blur</button><button id="anime" title="Anime style: adds radial speed lines around the edges of the screen, redrawn on twos. Everything else (wind beside the car, speed blur) stays as it is.">Anime</button></div>
     <div class="seg"><button id="pitbtn" title="Come into the pits at the next entry to repair damage (B)">Pit (B)</button></div>
     <div class="seg"><button id="mute">Sound on</button><button id="racepause">Pause (P)</button></div>
   </div>
   <div class="hud bl"><canvas id="minimap" width="180" height="180" aria-label="Track map"></canvas></div>
   <div class="hud br"><div id="doll" title="Car condition"></div><div><b id="speed">0</b> km/h</div><div id="ridebar">Ride <span data-r="low">Low</span><span data-r="medium">Mid</span><span data-r="high">High</span></div><div class="meter" title="Landing cushion left"><i id="cushion"></i></div><small>landing cushion</small><div class="meter" title="Rear grip being used"><i id="slide"></i></div><small>rear grip</small></div>
   <div id="vignette"></div>
+  <div id="intro" hidden aria-hidden="true"><i class="bar t"></i><i class="bar b"></i><div id="introcap"><small id="introkind"></small><strong id="introname"></strong></div><small id="introskip">Space or click to skip</small></div>
+  <div id="racecard" hidden role="status">
+    <p id="rc-kind"></p><h2 id="rc-name"></h2>
+    <div id="rc-cols">
+      <section><h3>Championship</h3><ol id="rc-standings"></ol></section>
+      <section><h3>Points on offer</h3><ol id="rc-points"></ol><p id="rc-note"></p></section>
+    </div>
+    <small id="rc-skip"></small>
+  </div>
   <div id="lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
   <div id="banner" aria-live="polite"></div>
   <div id="finishbox" hidden><strong id="finishtitle"></strong><p>The race is still going. Leave now and the rest is run for you, or keep watching to the end.</p><div class="row"><button id="finish-continue" class="primary">Continue</button><button id="finish-leave">Leave</button></div></div>

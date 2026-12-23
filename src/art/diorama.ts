@@ -9,7 +9,10 @@ import { buildLab } from './lab.ts';
 import { buildSite, buildYard } from './site.ts';
 import { buildPits } from './pits.ts';
 import { INK, PALETTE } from './tokens.ts';
-import { createMechanic, type ArmGoal } from './figure.ts';
+import { type ArmGoal } from './figure.ts';
+import { createPerson } from './person.ts';
+import { advancePhase } from './gait.ts';
+import type { HairStyle } from './people.ts';
 import { GESTURES, blink, flyby, glance, hash, idleGesture, gesturePose, lampSway, sun, type Gesture } from './life.ts';
 import type { Look, Mood } from './mechanic.ts';
 
@@ -87,7 +90,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     cylM(0.012, 0.012, 1.0, M.dark, 0, -0.5, 0, g, 5); const shade = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.3, 18, 1, true), arch({ color: '#f2a900', spec: 0.5, side: THREE.DoubleSide })); shade.position.y = -1.1; shade.castShadow = false; g.add(shade);
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff2c4', toneMapped: false })); bulb.position.y = -1.14; g.add(bulb); lampG.push({ g, ph: x + z });
   };
-  for (const [x, z] of [[-3.6, -2.9], [0.2, -2.9], [3.8, -2.9]] as const) makeLamp(x, z);
+  for (const [x, z] of [[-3.6, -2.9], [1.75, -2.9], [3.8, -2.9]] as const) makeLamp(x, z);
   // ---------- back wall furniture: pegboard, banner, shelf, workbench
   // painted clutter (art/clutter.ts): the tool wall above the bench, the bench top, and two flat standing cut-outs. Textures are lit by the same toon ramp as the room; `gain` lifts the paint to match.
   const lit = (map: THREE.Texture, gain = 1.35, alpha = false) => { const m = arch({ map, color: '#ffffff', spec: 0 }); m.color.setScalar(gain); if (alpha) m.alphaTest = 0.5; return m; };
@@ -149,12 +152,43 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     bake(g, new Set()); return g;
   };
   const liftL = mkLift(-14.15, -1.6), liftR = mkLift(14.15, -1.6);
+  // ---------- the championship monitor on the back wall, between the roller door and the tool wall. The garage bay is the same at the facility and trackside, so it is in both scenes. Click it for the standings.
+  const MON = v3(-0.1, 2.5, -HD + 0.17), monW = 3.0, monH = 1.7;
+  const monCan = document.createElement('canvas'); monCan.width = 640; monCan.height = 363; const monTex = new THREE.CanvasTexture(monCan); monTex.colorSpace = THREE.SRGBColorSpace;
+  // its own materials: while it is off the wall it is drawn over everything (and the room behind it dims)
+  const monitor = new THREE.Group(); monitor.position.copy(MON); root.add(monitor);
+  const monDark = (M.dark as THREE.Material).clone(); monDark.transparent = true;
+  const monBody = new THREE.Mesh(new THREE.BoxGeometry(monW + 0.14, monH + 0.14, 0.1), monDark); monBody.castShadow = true;
+  const monFace = new THREE.Mesh(new THREE.PlaneGeometry(monW, monH), new THREE.MeshBasicMaterial({ map: monTex, toneMapped: false, transparent: true })); monFace.position.z = 0.056;
+  monitor.add(monBody, monFace);
+  const veil = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: '#06080c', transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false })); veil.visible = false; veil.renderOrder = 998; root.add(veil);
+  /** `k` 0 = on the wall, 1 = right up to the camera, covering `rect` (fractions of the canvas, top left origin). */
+  const flyMonitor = (camera: THREE.PerspectiveCamera, k: number, rect: { x: number; y: number; w: number; h: number }) => {
+    const off = k > 0.001; veil.visible = off; monBody.castShadow = !off;
+    for (const [o, order] of [[monBody, 999], [monFace, 1000]] as const) { o.renderOrder = off ? order : 0; const m = o.material as THREE.Material; m.depthTest = !off; }
+    if (!off) { monitor.position.copy(MON); monitor.quaternion.identity(); monitor.scale.set(1, 1, 1); return; }
+    camera.updateMatrixWorld(); const fwd = camera.getWorldDirection(v3()), D = camera.near * 1.6 + 1;
+    // the point at depth D seen at (u, v), fractions of the canvas
+    const at = (u: number, v: number, depth: number) => { const d = v3(u * 2 - 1, 1 - v * 2, 0.5).unproject(camera).sub(camera.position); return camera.position.clone().addScaledVector(d, depth / d.dot(fwd)); };
+    const mid = at(rect.x + rect.w / 2, rect.y + rect.h / 2, D), wide = at(rect.x, rect.y + rect.h / 2, D).distanceTo(at(rect.x + rect.w, rect.y + rect.h / 2, D)), tall = at(rect.x + rect.w / 2, rect.y, D).distanceTo(at(rect.x + rect.w / 2, rect.y + rect.h, D));
+    const e = k * k * (3 - 2 * k);
+    monitor.position.lerpVectors(MON, mid, e); monitor.position.y += Math.sin(e * Math.PI) * 0.6; monitor.quaternion.identity().slerp(camera.quaternion, e);
+    monitor.scale.set(1 + (wide / (monW + 0.14) - 1) * e, 1 + (tall / (monH + 0.14) - 1) * e, 1);
+    veil.position.copy(at(0.5, 0.5, D * 1.05)); veil.quaternion.copy(camera.quaternion); const vh = 2 * D * 1.05 * Math.tan((camera.fov * Math.PI) / 360); veil.scale.set(vh * camera.aspect * 2.2, vh * 2.2, 1); (veil.material as THREE.MeshBasicMaterial).opacity = 0.62 * e;
+  };
+  const drawMonitor = (title: string, rows: { pos: number; name: string; points: number; me: boolean }[]) => {
+    const c = monCan.getContext('2d')!, w = 640, h = 363; c.fillStyle = '#10141c'; c.fillRect(0, 0, w, h); c.fillStyle = '#f2a900'; c.fillRect(0, 0, w, 58); c.fillStyle = '#14121f'; c.font = "700 30px 'Chakra Petch', sans-serif"; c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillText(title.toUpperCase(), 20, 31, w - 40);
+    c.font = "700 33px 'Chakra Petch', sans-serif";
+    rows.forEach((r, i) => { const y = 66 + i * 49; if (r.me) { c.fillStyle = '#14c4b8'; c.fillRect(10, y, w - 20, 45); } c.fillStyle = r.me ? '#10141c' : '#eef0f4'; c.textAlign = 'left'; c.fillText(String(r.pos), 22, y + 24); c.fillText(r.name, 90, y + 24, 420); c.textAlign = 'right'; c.fillText(String(r.points), w - 24, y + 24); });
+    monTex.needsUpdate = true;
+  };
+  drawMonitor('Championship', []);
   // ---------- the animated parts left unbaked: lamps, the screen's backdrop plane, the flying craft, dust
   const craft = new THREE.Group(); { const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.35, 4, 8), arch({ color: '#c8402f' })); b.rotation.z = Math.PI / 2; craft.add(b); const gl = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), new THREE.MeshBasicMaterial({ color: '#7be0ff', toneMapped: false })); gl.position.x = -0.22; craft.add(gl); } craft.visible = false; room.add(craft);
   const N = 36, dp = new Float32Array(N * 3), dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(dp, 3)), new THREE.PointsMaterial({ color: '#fff2c4', size: 0.06, transparent: true, opacity: 0.55, depthWrite: false })); dust.frustumCulled = false; room.add(dust);
 
   // ---------- the mechanic
-  const mech = createMechanic(); root.add(mech.group); const figH = 1.12; mech.group.scale.setScalar(figH);
+  const mech = createPerson(); root.add(mech.group); const figH = 1.12; mech.group.scale.setScalar(figH);
   const clickable = mech.hit;
   let carObj: THREE.Object3D | null = null;
   const C = () => carObj ? carObj.position : DIO.car;
@@ -202,8 +236,8 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   let lvlT = 0, lvlV = 0; const tv = v3();
   type Station = { x: number; z: number; yaw: number; look: THREE.Vector3; y?: number };
   const place = (st: Station, dx: number, dy: number): Station => ({ ...st, x: st.x + dx, y: dy, look: st.look.clone().add(v3(dx, dy, 0)) });
-  const mkStaff = (lvl: number, look: Look, short: boolean, st: Station, sd: number, kind: 'table' | 'counter') => {
-    const fig = createMechanic({ look, short }); fig.group.scale.setScalar(figH); fig.group.position.set(st.x, st.y ?? 0, st.z); fig.group.rotation.y = st.yaw; fig.group.visible = false; root.add(fig.group); fig.group.traverse((o) => { o.castShadow = false; }); // staff in the wings cast no shadow: it halves their cost (the mechanic keeps hers)
+  const mkStaff = (lvl: number, look: Look, short: boolean | HairStyle, st: Station, sd: number, kind: 'table' | 'counter') => {
+    const fig = createPerson({ look, short: short === true, hair: typeof short === 'string' ? short : undefined }); fig.group.scale.setScalar(figH); fig.group.position.set(st.x, st.y ?? 0, st.z); fig.group.rotation.y = st.yaw; fig.group.visible = false; root.add(fig.group); fig.group.traverse((o) => { o.castShadow = false; }); fig.setDetail('low'); // staff in the wings cast no shadow: it halves their cost (the mechanic keeps hers)
     return {
       fig, lvl,
       update(t: number, dt: number) {
@@ -216,17 +250,17 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     };
   };
   const staff = [
-    mkStaff(1, { skin: '#e2b48f', shade: '#c4946f', suit: '#46506a', suitD: '#343c52', hi: '#6fd3ff', hair: '#3a2a1c', hairD: '#5a4634', hairHi: '#c9ced8', iris: '#2f4f7a' }, true, wingInfo.engineer, 71, 'table'),
-    mkStaff(1, { skin: '#8a5a3c', shade: '#6e432b', suit: '#7a3f4a', suitD: '#5c2f38', hi: '#f2a900', hair: '#161420', hairD: '#2e2a3a', hairHi: '#c9ced8', iris: '#3a2a1c' }, false, wingInfo.barista, 113, 'counter'),
+    mkStaff(1, { skin: '#e2b48f', shade: '#c4946f', suit: '#46506a', suitD: '#343c52', hi: '#6fd3ff', hair: '#3a2a1c', hairD: '#5a4634', hairHi: '#c9ced8', iris: '#2f4f7a' }, 'quiff', wingInfo.engineer, 71, 'table'),
+    mkStaff(1, { skin: '#8a5a3c', shade: '#6e432b', suit: '#7a3f4a', suitD: '#5c2f38', hi: '#f2a900', hair: '#161420', hairD: '#2e2a3a', hairHi: '#c9ced8', iris: '#3a2a1c' }, 'pony', wingInfo.barista, 113, 'counter'),
     // inventory (ground floor, right of the garage): a clerk behind the counter facing the camera, a loader at the pallets with his back to it
-    mkStaff(2, { skin: '#7a5236', shade: '#5f3e28', suit: '#5a6a3a', suitD: '#445129', hi: '#f2a900', hair: '#14101a', hairD: '#2a2432', hairHi: '#c9ced8', iris: '#3a2a1c' }, false, place(stores.info.clerk, 34, 0), 211, 'table'),
-    mkStaff(2, { skin: '#e8b890', shade: '#c9966c', suit: '#8a5a2a', suitD: '#6c4420', hi: '#6fd3ff', hair: '#5a4634', hairD: '#7a6248', hairHi: '#c9ced8', iris: '#2f4f7a' }, true, place(stores.info.loader, 34, 0), 241, 'table'),
+    mkStaff(2, { skin: '#7a5236', shade: '#5f3e28', suit: '#5a6a3a', suitD: '#445129', hi: '#f2a900', hair: '#14101a', hairD: '#2a2432', hairHi: '#c9ced8', iris: '#3a2a1c' }, 'curly', place(stores.info.clerk, 34, 0), 211, 'table'),
+    mkStaff(2, { skin: '#e8b890', shade: '#c9966c', suit: '#8a5a2a', suitD: '#6c4420', hi: '#6fd3ff', hair: '#5a4634', hairD: '#7a6248', hairHi: '#c9ced8', iris: '#2f4f7a' }, 'crop', place(stores.info.loader, 34, 0), 241, 'table'),
     // office (upper floor above the staff wing): a manager behind the standing desk, a planner at the strategy wall
-    mkStaff(3, { skin: '#c68a62', shade: '#a86f4b', suit: '#2f5a66', suitD: '#234550', hi: '#f2a900', hair: '#2a2018', hairD: '#43362a', hairHi: '#c9ced8', iris: '#3a2a1c' }, true, place(officeW.info.manager, 7, UP), 151, 'table'),
-    mkStaff(3, { skin: '#f0c9a8', shade: '#d4a984', suit: '#5a3f7a', suitD: '#432e5c', hi: '#6fd3ff', hair: '#7a3a22', hairD: '#9a5236', hairHi: '#c9ced8', iris: '#2f6a4a' }, false, place(officeW.info.planner, 7, UP), 187, 'table'),
+    mkStaff(3, { skin: '#c68a62', shade: '#a86f4b', suit: '#2f5a66', suitD: '#234550', hi: '#f2a900', hair: '#2a2018', hairD: '#43362a', hairHi: '#c9ced8', iris: '#3a2a1c' }, 'side', place(officeW.info.manager, 7, UP), 151, 'table'),
+    mkStaff(3, { skin: '#f0c9a8', shade: '#d4a984', suit: '#5a3f7a', suitD: '#432e5c', hi: '#6fd3ff', hair: '#7a3a22', hairD: '#9a5236', hairHi: '#c9ced8', iris: '#2f6a4a' }, 'bun', place(officeW.info.planner, 7, UP), 187, 'table'),
     // R&D lab (upper floor above the inventory): the lead at the blueprint wall, a technician at the test rig
-    mkStaff(4, { skin: '#9a6a48', shade: '#7d5236', suit: '#e8e4da', suitD: '#c2bdb0', hi: '#14c4b8', hair: '#1a1620', hairD: '#322a3a', hairHi: '#c9ced8', iris: '#3a2a1c' }, false, place(labW.info.lead, 0, UP), 263, 'table'),
-    mkStaff(4, { skin: '#f0c9a8', shade: '#d4a984', suit: '#dcd6c8', suitD: '#b8b2a2', hi: '#f2a900', hair: '#3a2a1c', hairD: '#5a4634', hairHi: '#c9ced8', iris: '#2f4f7a' }, true, place(labW.info.tech, 0, UP), 281, 'table'),
+    mkStaff(4, { skin: '#9a6a48', shade: '#7d5236', suit: '#e8e4da', suitD: '#c2bdb0', hi: '#14c4b8', hair: '#1a1620', hairD: '#322a3a', hairHi: '#c9ced8', iris: '#3a2a1c' }, 'bob', place(labW.info.lead, 0, UP), 263, 'table'),
+    mkStaff(4, { skin: '#f0c9a8', shade: '#d4a984', suit: '#dcd6c8', suitD: '#b8b2a2', hi: '#f2a900', hair: '#3a2a1c', hairD: '#5a4634', hairHi: '#c9ced8', iris: '#2f4f7a' }, 'bald', place(labW.info.tech, 0, UP), 281, 'table'),
   ];
   // ---------- rooms: click a room to give it focus (camera frames it; its hotspots appear). Boxes are for picking only.
   type RoomId = 'garage' | 'staff' | 'inventory' | 'office' | 'lab';
@@ -261,7 +295,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
         const tgt = route[0]; if (!tgt) mode = 'doing'; else {
           const dx = tgt.x - pos.x, dz = tgt.z - pos.z, d = Math.hypot(dx, dz), step = Math.min(d, 1.25 * dt);
           if (d < 0.05) { route.shift(); if (!route.length) { mode = 'doing'; until = Math.max(until, t + 4); } } else {
-            pos.x += (dx / d) * step; pos.z += (dz / d) * step; let dy = Math.atan2(dx, dz) - pos.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); pos.yaw += dy * Math.min(1, dt * 7); speed = step / Math.max(dt, 1e-3); phase += step * 5.2;
+            pos.x += (dx / d) * step; pos.z += (dz / d) * step; let dy = Math.atan2(dx, dz) - pos.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); pos.yaw += dy * Math.min(1, dt * 7); speed = step / Math.max(dt, 1e-3); phase = advancePhase(phase, step, speed);
           }
         }
       } else { speed = 0; const s = SPOT[task](); let dy = s.yaw - pos.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); if (greetUntil > t) dy = Math.atan2(viewerPt.x - pos.x, viewerPt.z - pos.z) - pos.yaw, dy = Math.atan2(Math.sin(dy), Math.cos(dy)); pos.yaw += dy * Math.min(1, dt * 5); phase += (Math.abs(dy) > 0.2 ? dt * 3 : 0);
@@ -302,9 +336,31 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     /** screen position (percent of the scene) of a world point, for hotspots and the speech bubble */
     project(camera: THREE.Camera, p: THREE.Vector3) { const q = p.clone().project(camera as THREE.PerspectiveCamera); return { x: (q.x * 0.5 + 0.5) * 100, y: (-q.y * 0.5 + 0.5) * 100 }; },
     headWorld() { return mech.head().getWorldPosition(new THREE.Vector3()).add(v3(0, 0.3, 0)); },
-    anchors() { const c = C(); return { fin: v3(-10, UP + 2.2, -1.2), store: v3(12.0, 2.0, 0.7), track: v3(-3.3, 2.0, -HD + 0.1), inspect: v3(c.x, 1.9, c.z), configure: v3(-5.4, 1.5, 2.5), report: v3(HW - 0.3, 2.4, -2.4) }; },
+    anchors() { const c = C(); return { standings: v3(MON.x, MON.y - monH / 2 - 0.3, MON.z), fin: v3(-10, UP + 2.2, -1.2), store: v3(12.0, 2.0, 0.7), track: v3(-3.3, 2.0, -HD + 0.1), configure: v3(c.x, 1.9, c.z), report: v3(HW - 0.3, 2.4, -2.4) }; },
     /** is a world ray over the mechanic? */
     pick(ray: THREE.Raycaster) { return ray.intersectObjects(clickable, false).length > 0; },
+    /** Which of the buttons' own objects is under a world ray (nearest wins): the door for the race weekend, the monitor for standings, the car, the telemetry
+     *  screen for the build report, the stores counter and the office desk. `mech`: how far along the ray the mechanic is, if she is in the way. */
+    pickHot(ray: THREE.Raycaster, ids: string[]): string | null {
+      let best: string | null = null, bd = ray.intersectObjects(clickable, false)[0]?.distance ?? Infinity;
+      const take = (id: string, d: number) => { if (d < bd) { bd = d; best = id; } };
+      const boxAt = (id: string, b: THREE.Box3) => { const h = ray.ray.intersectBox(b, hitP); if (h) take(id, h.distanceTo(ray.ray.origin)); };
+      for (const id of ids) {
+        if (id === 'track') boxAt(id, B3(DX0, 0, -HD - 0.2, DX1, DH, -HD + 0.35));
+        else if (id === 'standings') { const h = ray.intersectObjects([monFace, monBody], false)[0]; if (h) take(id, h.distance); }
+        else if (id === 'report') { const h = ray.intersectObject(scrM, false)[0]; if (h) take(id, h.distance); }
+        else if (id === 'store') boxAt(id, B3(10.8, 0, 0.25, 13.2, 1.6, 1.15));
+        else if (id === 'fin') boxAt(id, B3(-11.9, UP, -2.4, -9.5, UP + 2.1, -0.4));
+        else if (id === 'configure' && carObj) { // the car's own box, turned with the car
+          carObj.updateMatrixWorld(); const local = ray.ray.clone().applyMatrix4(carObj.matrixWorld.clone().invert()), h = local.intersectBox(B3(-1.8, 0, -2.8, 1.8, 1.9, 2.8), hitP);
+          if (h) take(id, h.applyMatrix4(carObj.matrixWorld).distanceTo(ray.ray.origin));
+        }
+      }
+      return best;
+    },
+    flyMonitor,
+    /** what the monitor shows: up to six rows of the player's league table */
+    setStandings: drawMonitor,
     setViewer(p: THREE.Vector3) { viewerPt.copy(p); },
     /** the fixed camera: near-isometric, from the front left; wider framing on narrow screens; `shift` pixels moves the picture left to make room for a panel */
     frame(camera: THREE.PerspectiveCamera, w: number, h: number, shift = 0) {
@@ -312,9 +368,9 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
       const asp = w / h, d = DIO.dist * Math.max(1, 1.62 / asp) * lerpL(2.25, 2.35, 2.45, 2.6, 2.85) * (venue === 'circuit' ? 1.23 : 1), tx = DIO.target.x - lerpL(0, 3.7, 2.4, 2.4, 2.4), tz = DIO.target.z + lerpL(6.6, 6.4, 6.4, 6.4, 6.6) + (venue === 'circuit' ? 4.2 : 0), ty = DIO.target.y + lerpL(0, 0.3, 1.2, 2.6, 4.0);
       let f = 1, ftx = tx, fty = ty, ftz = tz; void f;
       const fr = focusLast ? ROOMS.find((q) => q.id === focusLast) : undefined;
-      if (fr) { const k = fz * fz * (3 - 2 * fz), o = d / 1; ftx = tx + (fr.cam.tx - tx) * k; fty = ty + (fr.cam.ty - ty) * k; ftz = tz + (fr.cam.tz - tz) * k; const dd = o + (DIO.dist * Math.max(1, 1.62 / asp) * fr.cam.f - o) * k; camera.fov = DIO.fov; camera.aspect = asp; camera.near = Math.max(1, dd * 0.3); camera.far = Math.max(160, dd * 3.5); camera.position.set(ftx + Math.sin(DIO.az) * Math.cos(DIO.elev) * dd, fty + Math.sin(DIO.elev) * dd, ftz + Math.cos(DIO.az) * Math.cos(DIO.elev) * dd); camera.lookAt(ftx, fty, ftz); if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); return; }
+      if (fr) { const k = fz * fz * (3 - 2 * fz), o = d / 1; ftx = tx + (fr.cam.tx - tx) * k; fty = ty + (fr.cam.ty - ty) * k; ftz = tz + (fr.cam.tz - tz) * k; const dd = o + (DIO.dist * Math.max(1, 1.62 / asp) * fr.cam.f - o) * k; camera.fov = DIO.fov; camera.aspect = asp; camera.near = Math.max(1, dd * 0.3); camera.far = Math.max(160, dd * 3.5); mech.setDetail(dd < 40 ? 'high' : 'low'); camera.position.set(ftx + Math.sin(DIO.az) * Math.cos(DIO.elev) * dd, fty + Math.sin(DIO.elev) * dd, ftz + Math.cos(DIO.az) * Math.cos(DIO.elev) * dd); camera.lookAt(ftx, fty, ftz); if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); return; }
       camera.fov = DIO.fov; camera.aspect = asp; camera.near = Math.max(1, d * 0.3); camera.far = Math.max(160, d * 3.5);
-      camera.position.set(tx + Math.sin(DIO.az) * Math.cos(DIO.elev) * d, ty + Math.sin(DIO.elev) * d, tz + Math.cos(DIO.az) * Math.cos(DIO.elev) * d); camera.lookAt(tx, ty, tz);
+      mech.setDetail(d < 40 ? 'high' : 'low'); camera.position.set(tx + Math.sin(DIO.az) * Math.cos(DIO.elev) * d, ty + Math.sin(DIO.elev) * d, tz + Math.cos(DIO.az) * Math.cos(DIO.elev) * d); camera.lookAt(tx, ty, tz);
       if (shift) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
     },
     asideF: () => asideV,

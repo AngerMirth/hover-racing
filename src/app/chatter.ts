@@ -1,6 +1,7 @@
 import type { Mood } from '../art/mechanic.ts';
 import type { Gesture } from '../art/life.ts';
 import type { ChangeKind } from './garage.ts';
+import type { Broken } from '../race/damage.ts';
 
 /**
  * What the head mechanic says. PLACEHOLDER FLAVOUR written by the implementer, not authored character writing: the point of this module is variety.
@@ -98,12 +99,19 @@ const MUTTER = ['...where did I put that torque wrench?', 'Hm. That is not right
   'Rain tomorrow, I reckon. Knees never lie.', 'Somebody is using my good spanner again.', 'Tiny fix, big headache. Standard.', 'Hold on... no. False alarm.', 'That bot is cleaner than I am.', 'Never trust a bolt that has been painted over.',
   'Hmm. Smells like hot metal. Good sign.', 'One day I will finish this list.', 'Quiet enough to hear the lamps hum.'];
 const MUTTER_CAT = ['Cat has been on that box since breakfast. Do not wake her.', 'Do not mind the cat, she is the foreman.'];
-const DAMAGE_ON = ['Ouch. A lost emitter and a torn panel. I can fix that, but not by staring at it.', 'That is a proper mess. Bring tea, this takes a while.', '-Who did that? Do not answer. I can see who.', 'Oof. That is going to need a new panel. And an apology.',
-  '-Show damage, you say. Right. Welcome to my nightmare.', '-Torn panels, bent arms. It looked better in the brochure.', 'Yeah, that is a wall. Walls win.', 'I can fix that. I can fix most things. Not your driving, mind.'];
-const DAMAGE_OFF = ['Good as new. Try not to put it in a wall.', '+Right, back to pristine. Pretend it never happened.', '+That is better. Looks like it just left the factory.', 'Mended. Do not make me do it twice.', '+Lovely. Clean as a whistle.', 'Nice and whole again. Keep it that way.'];
-const NUM = ['', '', '', '', 'four', 'five', 'six', 'seven', 'eight'];
+/** What she says when the garage has just put race damage right. {part}: one aero piece; {num}: how many emitters; {what}: a list, when several kinds of thing were fixed. */
+const REPAIR = {
+  emitter: ['We have changed that emitter, you are good to go.', 'New emitter is in. Try to keep this one.', '+Swapped the tired emitter. She sits level again.'],
+  emitters: ['We have changed those {num} emitters. She is level again.', '{Num} new emitters, all matched. You are good to go.', '-{Num} emitters. They do not grow on trees, you know.'],
+  lost: ['You left your {part} out on the track, so we found you a new one.', 'New {part} is on. The old one belongs to the circuit now.', '-One {part}, gone. I have bolted another one on. You are welcome.'],
+  losts: ['Well, you left some aero pieces on the track, but we got you some new ones.', '-Half your aero is still out there. Fresh pieces are bolted on.', 'New aero all round. Somebody at the circuit has a nice set of souvenirs.'],
+  hurt: ['That {part} was looking sorry for itself. All sorted now.', '{Part} was bent. It is not any more.', '+Patched up the {part}. Looks like it never happened.'],
+  control: ['Control surfaces were bent. I have straightened you out.', 'Sorted that bent control surface. She will turn properly again.'],
+  mixed: ['Rough one out there. We have put {what} right, and you are good to go.', 'We have sorted {what}. Try to bring it all home next time.', '-{What}, all needing work. It is done. Go easier, would you?'],
+};
+const NUM = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
 
-export const POOLS = { GENERIC, SPECIFIC, ASIDES, RAPID, REVERT, GREET, POKE, MUTTER, MUTTER_CAT, DAMAGE_ON, DAMAGE_OFF };
+export const POOLS = { GENERIC, SPECIFIC, ASIDES, RAPID, REVERT, GREET, POKE, MUTTER, MUTTER_CAT, REPAIR };
 const short = (s: string) => s.replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+(fitted|removed)$/, '').trim();
 const parse = (raw: string): { text: string; mood: Mood } => (raw[0] === '+' ? { text: raw.slice(1), mood: 'pleased' } : raw[0] === '-' ? { text: raw.slice(1), mood: 'unimpressed' } : { text: raw, mood: 'focused' });
 const GESTURE_FOR: Record<Mood, Gesture[]> = { pleased: ['nod', 'nod', 'tilt'], unimpressed: ['shrug', 'shake', 'sigh'], focused: ['lean', 'tilt', 'nod', 'lookUp'] };
@@ -140,6 +148,14 @@ export function createChatter(rand: () => number = Math.random, now: () => numbe
     greet: () => finish(pick('greet', GREET)),
     poke: () => finish(pick('poke', POKE)),
     mutter: (cat = false) => finish(pick('mutter', cat && rand() < 0.3 ? MUTTER_CAT : MUTTER)),
-    damage: (on: boolean) => finish(on ? pick('dmgOn', DAMAGE_ON) : pick('dmgOff', DAMAGE_OFF)),
+    /** After a session: what the garage has just repaired. */
+    repaired(b: Broken): Line {
+      const list = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+      const things = [b.emitters ? (b.emitters === 1 ? 'the emitter' : 'the emitters') : '', ...[...b.lost, ...b.hurt].map((x) => `the ${x}`), b.control ? 'the control surfaces' : ''].filter(Boolean);
+      const kind: keyof typeof REPAIR = things.length === 1 ? (b.emitters ? (b.emitters === 1 ? 'emitter' : 'emitters') : b.control ? 'control' : b.lost.length ? 'lost' : 'hurt') : b.lost.length > 1 && !b.emitters && !b.control && !b.hurt.length ? 'losts' : 'mixed';
+      const vars: Record<string, string> = { part: b.lost[0] ?? b.hurt[0] ?? '', num: NUM[b.emitters] ?? String(b.emitters), what: things.length > 3 ? 'the whole lot' : list(things) };
+      for (const k of Object.keys(vars)) vars[k[0].toUpperCase() + k.slice(1)] = vars[k].charAt(0).toUpperCase() + vars[k].slice(1);
+      return finish(pick(`repair:${kind}`, REPAIR[kind]), vars);
+    },
   };
 }

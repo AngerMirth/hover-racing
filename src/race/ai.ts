@@ -105,10 +105,18 @@ export function challengeScore(r: RaceState, me: CarState, target: CarState, app
   const confidence = (p.pace - q.pace) * 0.45 + (me.stats.mass < target.stats.mass ? 0.04 : -0.02) + (me.stats.shield > target.stats.shield ? 0.05 : 0);
   const grudge = (0.5 - rel.regard) * 0.34 + (0.5 - rel.respect) * 0.34;
   const lateLap = me.lap >= r.laps ? 0.08 : 0;
-  const selfPreservation = squeeze * 0.3 + (me.slide > 0.25 ? 0.3 : 0) + (p.persona.discipline - 0.5) * 0.3;
+  // a car already hurt, or a hit that would break things, is a reason not to go for it
+  const hurtCar = damaged(me) ? 0.25 : 0, closing = Math.hypot(me.vx, me.vz) - Math.hypot(target.vx, target.vz), tooFast = closing > safeClosing(p, approach, me) ? 0.3 : 0;
+  const selfPreservation = hurtCar + tooFast + squeeze * 0.3 + (me.slide > 0.25 ? 0.3 : 0) + (p.persona.discipline - 0.5) * 0.3;
   return base + (p.persona.aggression - 0.5) * 0.5 + grudge + confidence + ownTeam + lateLap - selfPreservation;
 }
 
+const damaged = (c: CarState) => c.dmg.ctl < 0.95 || c.dmg.em.some((h) => h < 0.8) || Object.values(c.dmg.aero).some((h) => h < 0.8);
+/** How fast (m/s) this driver is prepared to be closing on the car in front when they could touch it. Hits start to break things a little above 17 m/s:
+ *  careful drivers keep well under it, a hot-head will go right up to it (and, misjudging, past it), and nobody with a hurt car pushes their luck. */
+export function safeClosing(p: DriverProfile, a: Approach, c: CarState) {
+  return { aggressive: 14, balanced: 10, defensive: 7 }[a] + (p.persona.aggression - 0.5) * 8 - (damaged(c) ? 4 : 0);
+}
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 export function createAi(profile: DriverProfile) {
   let lastRide: RideHeight | '' = '', planned: RideHeight = 'medium', planAt = -9, lastChange = -9, stuck = 0, backing = 0, diving = '', diveUntil = 0, guard = 0;
@@ -194,6 +202,11 @@ export function createAi(profile: DriverProfile) {
     if (followGap > 0 && target && targetGap < followGap) { // hold a gap: match the car ahead, never stopping dead
       const vT = Math.hypot(target.vx, target.vz), des = Math.max(3, Math.min(vT + (targetGap - followGap * 0.6) * 0.9, diveNow ? 99 : vT + Math.sqrt(2 * 0.55 * c.eff.brake * Math.max(0, targetGap - 1.5)))); // never closer than the car can stop in
       throttle = Math.min(throttle, speed > des + 1 ? (speed > 5 ? -0.7 : 0) : speed < des - 1 ? 0.7 : 0.25);
+    }
+    // closing fast on something in the way (a slow, spun or stopped car above all): brake in time, so that any touch is below what this driver will risk. Dive or not.
+    if (target && live && Math.abs(targetSide) < 2.4 && targetGap < 40) {
+      const closing = (c.vx - target.vx) * at.tx + (c.vz - target.vz) * at.tz, most = Math.sqrt(safeClosing(profile, a, c) ** 2 + 2 * 0.55 * c.eff.brake * Math.max(0, targetGap));
+      if (closing > most) throttle = Math.min(throttle, speed > 5 ? -1 : 0);
     }
     // wall guard: heading for a barrier faster than the car can turn away from it? Brake and aim back toward the middle.
     {
