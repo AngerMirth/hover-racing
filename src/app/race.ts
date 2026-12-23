@@ -405,7 +405,7 @@ export function startRace(o: RaceOptions) {
         $('slide').style.width = `${car.slide * 100}%`; $('slide').classList.toggle('low', car.slide >= 0.7);
         const travelLeft = Math.max(0, Math.min(1, (y - ground - MIN_CLEARANCE) / 0.85));
         $('cushion').style.width = `${travelLeft * 100}%`; $('cushion').classList.toggle('low', travelLeft < 0.18);
-        $('banner').textContent = car.wrongWay > 0.8 ? 'WRONG WAY' : bannerFor > 0 && !done ? banner : '';
+        { const words = car.wrongWay > 0.8 ? 'WRONG WAY' : bannerFor > 0 && !done ? banner : '', el = $('banner'); if (el.textContent !== words) el.textContent = words; }
         towerClock -= dt;
         if (towerClock <= 0) { // timing tower: the cars around you, with gaps
           towerClock = 0.25; const from = Math.max(0, Math.min(N - 7, pos - 4)), rows = order.slice(from, from + 7), tower = $('tower'); tower.textContent = '';
