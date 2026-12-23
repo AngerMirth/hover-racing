@@ -275,6 +275,15 @@ body { background:#0c0f14; }
 .st-go { pointer-events:auto; font:800 18px var(--display); letter-spacing:.14em; text-transform:uppercase; padding:14px 38px; border:3px solid #14121f !important; border-radius:6px; box-shadow:0 6px 0 #14121f; }
 .st-go.ready { animation:stpulse .75s ease-in-out infinite alternate; }
 .st-talk { position:absolute; left:50%; bottom:calc(9% + 16px); transform:translateX(-50%); width:min(720px,92%); box-sizing:border-box; pointer-events:auto; display:grid; grid-template-columns:1fr auto; gap:6px 18px; align-items:end; padding:16px 20px; background:rgba(14,18,28,.94); border:3px solid #14121f; border-top:3px solid var(--k-accent,#e2a336); border-radius:6px; color:#f4f5f8; box-shadow:0 8px 24px rgba(0,0,0,.4); }
+/* lines that come and go by themselves: the driver's thoughts (no box), and the rival yelling across */
+.st-cap { position:absolute; left:50%; bottom:calc(9% + 18px); transform:translateX(-50%); width:max-content; max-width:min(760px,92%); box-sizing:border-box; text-align:center; }
+.st-cap.in { animation:stcap .3s cubic-bezier(.2,1.5,.4,1) both; } @keyframes stcap { from { opacity:0; transform:translate(-50%, 14px) scale(.94); } to { opacity:1; transform:translate(-50%, 0) scale(1); } }
+.st-cap b { display:block; font:800 12px var(--display); letter-spacing:.24em; text-transform:uppercase; margin-bottom:4px; }
+.st-cap p { margin:0; }
+.st-cap.think b { color:#ffd27a; paint-order:stroke fill; -webkit-text-stroke:4px #14121f; }
+.st-cap.think p { font:italic 800 clamp(20px,3.1vw,34px)/1.25 var(--display); color:#fff3d6; paint-order:stroke fill; -webkit-text-stroke:7px #14121f; }
+.st-cap.shout { padding:12px 22px 14px; background:#fff6e2; color:#14121f; border:4px solid #14121f; border-radius:6px; box-shadow:6px 6px 0 rgba(20,18,31,.55); }
+.st-cap.shout b { color:#c4352f; } .st-cap.shout p { font:italic 800 clamp(19px,2.8vw,30px)/1.2 var(--display); text-transform:uppercase; }
 .st-talk b { grid-column:1/-1; font:700 12px var(--display); letter-spacing:.2em; text-transform:uppercase; color:var(--k-accent,#e2a336); }
 .st-talk p { margin:0; font:500 clamp(16px,2.2vw,20px)/1.4 var(--body); }
 .st-talk button { font:700 12px var(--display); letter-spacing:.14em; text-transform:uppercase; padding:9px 18px; white-space:nowrap; }

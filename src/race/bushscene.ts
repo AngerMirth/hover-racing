@@ -135,6 +135,9 @@ export function dressBush({ scene, t, tn, landY, ribbon }: BushDeps) {
     return g;
   };
   const crashTank = tank(crash.tank.x, crash.tank.z);
+  // the one that gets hit has a finely divided wall, so that it can be stove in
+  const wall = crashTank.children[0] as THREE.Mesh, lid = crashTank.children[1] as THREE.Mesh;
+  { const fine = new THREE.CylinderGeometry(3, 3, 3.4, 120, 30); wall.geometry.dispose(); wall.geometry = fine; for (const h of [...wall.children]) wall.remove(h); inked(wall); }
   const shed = (s: number, lat: number) => {
     const p = at(s, lat), g = new THREE.Group(); g.position.set(p.x, landY(p.x, p.z), p.z); g.rotation.y = p.ry + 0.4; scene.add(g);
     mesh(new THREE.BoxGeometry(7, 3.2, 11), tn('#b9573e'), g, 0, 1.6, 0);
@@ -190,8 +193,39 @@ export function dressBush({ scene, t, tn, landY, ribbon }: BushDeps) {
   // ---- the crash: the fence flies apart and the tank is knocked and leaks
   const flying: { o: THREE.Mesh; vx: number; vy: number; vz: number; wx: number; wz: number }[] = [];
   let broken = -1;
+  let holed = false;
   return {
     update(time: number) { for (const f of animate) f(time, 0); },
+    /** the wall is stove in and torn open at height `y` (world), on the side facing (nx, nz). Returns where the hole is. */
+    pierce(y: number, nx: number, nz: number) {
+      const R = 3, a0 = Math.atan2(nx, nz), hy = y - crashTank.position.y - 1.7; // height in the wall's own frame
+      const depth = (ang: number, h: number) => { const d = Math.hypot(wrap(ang - a0) * R, (h - hy) * 1.15); return d < 1.9 ? 0.55 * Math.pow(1 - d / 1.9, 1.4) * (1 + 0.28 * Math.sin(ang * 31 + h * 9) * Math.sin(h * 17 - ang * 13)) : 0; };
+      const wrap = (v: number) => Math.atan2(Math.sin(v), Math.cos(v));
+      if (!holed) for (const o of [wall, ...wall.children] as THREE.Mesh[]) {
+        const g = o.geometry, pos = g.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i), h = pos.getY(i), z = pos.getZ(i), rad = Math.hypot(x, z); if (rad < 2.5) continue; // the lid and floor caps stay
+          const k = (rad - depth(Math.atan2(x, z), h)) / rad; pos.setXYZ(i, x * k, h, z * k);
+        }
+        pos.needsUpdate = true; if (o === wall) g.computeVertexNormals(); g.computeBoundingSphere();
+      }
+      // the torn hole: a dark ragged patch that lies on the dented wall, with the torn metal curled back round it
+      const at = (rho: number, a: number, lift: number) => { const ang = a0 + (rho * Math.cos(a)) / R, h = hy + rho * Math.sin(a), k = R - depth(ang, h) + lift; return [Math.sin(ang) * k, h + 1.7, Math.cos(ang) * k]; };
+      if (!holed) {
+        const dark: number[] = [], torn: number[] = [], K = 17, rim = Array.from({ length: K }, (_, i) => 0.5 + 0.28 * ((i * 7) % 5) / 4);
+        for (let i = 0; i < K; i++) {
+          const a = (i / K) * 6.283, b = ((i + 1) / K) * 6.283, ra = rim[i], rb = rim[(i + 1) % K];
+          for (let j = 0; j < 4; j++) { const u = j / 4, v = (j + 1) / 4; dark.push(...at(ra * u, a, 0.03), ...at(ra * v, a, 0.03), ...at(rb * v, b, 0.03), ...at(ra * u, a, 0.03), ...at(rb * v, b, 0.03), ...at(rb * u, b, 0.03)); }
+          torn.push(...at(ra * 0.92, a, 0.05), ...at(ra * (1.45 + 0.25 * (i % 3)), (a + b) / 2, 0.16 + 0.12 * (i % 2)), ...at(rb * 0.92, b, 0.05));
+        }
+        for (const [list, mat] of [[dark, new THREE.MeshBasicMaterial({ color: '#1c2630', side: THREE.DoubleSide })], [torn, tn('#e4e9ee', { side: THREE.DoubleSide })]] as const) {
+          const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(list as number[], 3)); g.computeVertexNormals(); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((list as number[]).length / 3 * 2), 2)); const m = new THREE.Mesh(g, mat); crashTank.add(m);
+        }
+        lid.rotation.set(0.035 * Math.cos(a0), 0, -0.035 * Math.sin(a0)); lid.position.y += 0.03;
+      }
+      holed = true;
+      const h = at(0, 0, 0); return { x: crashTank.position.x + h[0], y: crashTank.position.y + h[1], z: crashTank.position.z + h[2] };
+    },
     /** the rival arrives: pieces of fence go flying along their line */
     smash() {
       if (broken >= 0) return; broken = 0; for (const w of gapWires) w.visible = false;

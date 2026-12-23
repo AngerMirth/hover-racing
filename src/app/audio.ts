@@ -13,24 +13,25 @@ export function createAudio(voice: Voice = 0) {
   try { ctx = new AudioContext(); } catch { return null; }
   const out = ctx.createGain(); out.gain.value = 0.5;
   const limiter = ctx.createDynamicsCompressor(); limiter.threshold.value = -14; limiter.knee.value = 12; limiter.ratio.value = 6; limiter.attack.value = 0.004; limiter.release.value = 0.25; out.connect(limiter); limiter.connect(ctx.destination); // heavy impacts hit hard without clipping
-  const gain = (v = 0) => { const g = ctx.createGain(); g.gain.value = v; g.connect(out); return g; };
+  const gain = (v = 0, to: AudioNode = out) => { const g = ctx.createGain(); g.gain.value = v; g.connect(to); return g; };
+  const engine = ctx.createGain(); engine.connect(out); // everything that runs all the time goes through here, so it can be hushed while one-off sounds carry on
   const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = noise.getChannelData(0);
   let last = 0; for (let i = 0; i < d.length; i++) { last = last * 0.6 + (Math.random() * 2 - 1) * 0.4; d[i] = last * 1.6; } // slightly soft noise: no harsh hiss
   const loop = (type: BiquadFilterType, freq: number, q: number) => {
     const src = ctx.createBufferSource(); src.buffer = noise; src.loop = true; const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
-    const g = gain(0); src.connect(f); f.connect(g); src.start(); return { f, g };
+    const g = gain(0, engine); src.connect(f); f.connect(g); src.start(); return { f, g };
   };
   const v = Math.max(0, Math.min(1, voice)), mix = (a: number, b: number) => a + (b - a) * v;
 
   // F1 rasp: two slightly detuned saws through a soft low-pass, with a slow vibrato so the note is never perfectly steady
-  const raspGain = gain(), rasp = ctx.createBiquadFilter(); rasp.type = 'lowpass'; rasp.frequency.value = 420; rasp.Q.value = 0.5; rasp.connect(raspGain);
+  const raspGain = gain(0, engine), rasp = ctx.createBiquadFilter(); rasp.type = 'lowpass'; rasp.frequency.value = 420; rasp.Q.value = 0.5; rasp.connect(raspGain);
   const lfo = ctx.createOscillator(), lfoDepth = ctx.createGain(); lfo.frequency.value = 4.6; lfoDepth.gain.value = 11; lfo.connect(lfoDepth); lfo.start();
   const saws = [1, 1.009, 0.5].map((m, i) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = i === 2 ? 'triangle' : 'sawtooth'; g.gain.value = i === 2 ? 0.8 : 0.5; o.connect(g); g.connect(rasp); lfoDepth.connect(o.detune); o.start(); return { o, m }; });
   // hover whine: two smooth sines, a wobble on the upper one
-  const whineGain = gain(), whines = [2, 3.01].map((m, i) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; g.gain.value = i ? 0.35 : 1; o.connect(g); g.connect(whineGain); o.start(); return { o, m }; });
+  const whineGain = gain(0, engine), whines = [2, 3.01].map((m, i) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; g.gain.value = i ? 0.35 : 1; o.connect(g); g.connect(whineGain); o.start(); return { o, m }; });
   const wob = ctx.createOscillator(), wobDepth = ctx.createGain(); wob.frequency.value = 0.37; wobDepth.gain.value = 22; wob.connect(wobDepth); wobDepth.connect(whines[1].o.detune); wob.start();
   // jet: a soft turbine tone plus a band of rushing air (the "roar")
-  const turbGain = gain(), turb = ctx.createOscillator(); turb.type = 'triangle'; turb.connect(turbGain); turb.start();
+  const turbGain = gain(0, engine), turb = ctx.createOscillator(); turb.type = 'triangle'; turb.connect(turbGain); turb.start();
   const roar = loop('bandpass', 700, 0.7);
   // environment
   const wind = loop('lowpass', 260, 0.3), hiss = loop('highpass', 2400, 0.5), rumble = loop('lowpass', 140, 0.7);
@@ -77,6 +78,20 @@ export function createAudio(voice: Voice = 0) {
       if (p > 0.3) for (let i = 0; i < 2 + Math.round(p * 4); i++) burst('highpass', 2400, 1400, 0.6, (0.2 + 0.15 * Math.random()) * sc, 0.03 + 0.04 * Math.random(), i * (0.012 + 0.02 * Math.random())); // crunch and crackle
       if (p > 0.5 && kind !== 'land') for (const m of [1, 1.51, 2.13]) { const o = ctx.createOscillator(), g = gain(0); o.type = 'triangle'; o.frequency.value = (kind === 'wall' ? 380 : 300) * m * (0.94 + 0.12 * Math.random()); env(g, 0.05 * sc, 0.35 + 0.25 * p); o.connect(g); o.start(t); o.stop(t + 0.7); } // metallic ring
       if (kind === 'wall') burst('bandpass', 2600, 800, 1.4, 0.16 * sc, 0.3 + 0.3 * p, 0.03);                      // scrape along the barrier
+    },
+    /** quiet the cars and the wind (a moment held still), or bring them back */
+    hush(on: boolean) { engine.gain.setTargetAtTime(on ? 0 : 1, ctx.currentTime, on ? 0.02 : 0.25); },
+    /** two soft thumps: a heart going */
+    heartbeat() {
+      for (const [delay, peak] of [[0, 0.55], [0.17, 0.36]]) {
+        const t = ctx.currentTime + delay, o = ctx.createOscillator(), g = gain(0); o.type = 'sine'; o.frequency.setValueAtTime(92, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.012); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2); o.connect(g); o.start(t); o.stop(t + 0.22);
+      }
+    },
+    /** water bursting out under pressure */
+    gush() {
+      const t = ctx.currentTime, s = ctx.createBufferSource(); s.buffer = noise; s.loop = true; const f = ctx.createBiquadFilter(), g = gain(0); f.type = 'bandpass'; f.Q.value = 0.6; f.frequency.setValueAtTime(2600, t); f.frequency.exponentialRampToValueAtTime(900, t + 3);
+      g.gain.setValueAtTime(0.001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.08); g.gain.exponentialRampToValueAtTime(0.001, t + 4); s.connect(f); f.connect(g); s.start(t); s.stop(t + 4.1);
     },
     beep(freq: number) { const o = ctx.createOscillator(), g = gain(0.16); o.frequency.value = freq; o.connect(g); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35); o.start(); o.stop(ctx.currentTime + 0.36); },
     /** Emitters moving to a new height. */

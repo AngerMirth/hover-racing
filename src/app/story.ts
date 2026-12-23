@@ -6,7 +6,7 @@
  * race.ts runs the race and draws it; this file says where the cars start, how fast time runs, what the rival may do, and takes the camera when it wants it.
  */
 import * as THREE from 'three';
-import { PRESETS, clone } from '../core/build.ts';
+import { LIVERIES, PRESETS, clone } from '../core/build.ts';
 import type { CarBuild, DriverProfile } from '../core/types.ts';
 import type { FieldCar, makeField } from '../core/field.ts';
 import { bushCrash, bushMarks } from '../race/bush.ts';
@@ -17,6 +17,8 @@ import { frameOf, type AvatarLook } from '../art/people.ts';
 import { advancePhase } from '../art/gait.ts';
 import { ANKLE_Y, ANKLE_Z, STAND_HIP } from '../art/pose.ts';
 import type { RaceScript, Stage } from './race.ts';
+import { createStoryFx, type StoryFx } from '../race/storyfx.ts';
+import { crumple } from '../art/crumple.ts';
 import { prefs } from './prefs.ts';
 
 export interface Cast { name: string; look: AvatarLook }
@@ -63,14 +65,18 @@ type V = THREE.Vector3;
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
 const KEYS: [string, string, string][] = [['KeyW', 'W', 'Hold to go'], ['KeyS', 'S', 'Brake. Hold it to reverse'], ['KeyA', 'A', 'Steer left'], ['KeyD', 'D', 'Steer right']];
-const SWEEP = 6, RAMP = 2.6;
+const RAMP = 2.6;
+/** the held-still opening, shot by shot (seconds each): the line, the rival, your car, then round into the driving view */
+const SHOTS = [3.6, 3.4, 3.4, 4.2];
+/** the crash: how fast each car goes, how far before the turn-in the scene opens (`X0`), and where the wreck ends up sitting */
+const PACE = 44, LUNGE = 54, X0 = -78, TURN = -5, WRECK_Y = 0.64, BITE = 4.55 /* wreck's middle to the tank's */;
 
 type Phase = 'load' | 'sweep' | 'keys' | 'drive' | 'cut' | 'aftermath' | 'owner' | 'end';
 
 export function createStory(o: StoryDeps): RaceScript & { skip(): void; jump(toBend: number): void } {
   let stage: Stage, phase: Phase = 'load', pt = 0 /* real seconds in this phase */, ran = 0 /* race seconds since the world moved again */, over = false;
   let m: ReturnType<typeof bushMarks>, crash: ReturnType<typeof bushCrash>, L = 0, ri = 1, pi = 0;
-  let car: CarState, rival: CarState;
+  let car: CarState, rival: CarState, fx: StoryFx;
   const first = (n: string) => n.trim().split(/\s+/)[0] || n;
 
   // ---- what is laid over the picture
@@ -83,8 +89,16 @@ export function createStory(o: StoryDeps): RaceScript & { skip(): void; jump(toB
   keys.append(board, say, go);
   const talk = mk('div', 'st-talk'), who = mk('b'), line = mk('p'), more = mk('button', 'primary', 'Next');
   talk.append(who, line, more);
-  layer.append(bars, fade, keys, talk, skip);
-  keys.hidden = talk.hidden = true;
+  // lines that come and go by themselves: what the driver is thinking, and what the rival yells across
+  const cap = mk('div', 'st-cap'), capWho = mk('b'), capLine = mk('p');
+  cap.append(capWho, capLine);
+  layer.append(bars, fade, keys, cap, talk, skip);
+  keys.hidden = talk.hidden = cap.hidden = true;
+  let capNow = '';
+  function caption(kind: 'think' | 'shout' | '', from = '', text = '') {
+    const key = kind + text; if (key === capNow) return; capNow = key; cap.hidden = !kind; if (!kind) return;
+    cap.className = `st-cap ${kind}`; capWho.textContent = from; capLine.textContent = text; void cap.offsetWidth; cap.classList.add('in'); // the reflow lets it pop in afresh
+  }
   o.root.append(layer); o.root.classList.add('story', 'cine');
   const cine = (on: boolean) => { o.root.classList.toggle('cine', on); };
   const bar = (on: boolean) => bars.classList.toggle('on', on);
@@ -102,15 +116,18 @@ export function createStory(o: StoryDeps): RaceScript & { skip(): void; jump(toB
   let taught = 0;
   const startDriving = () => {
     if (phase !== 'keys') return;
-    phase = 'drive'; pt = 0; keys.hidden = true; cine(false); bar(false); (document.activeElement as HTMLElement | null)?.blur(); stage.audio?.setMuted(!prefs.sound); stage.say('GO!', 1.6);
+    phase = 'drive'; pt = 0; keys.hidden = true; caption(''); cine(false); bar(false); (document.activeElement as HTMLElement | null)?.blur(); stage.audio?.hush(false); stage.say('GO!', 1.6);
   };
   go.onclick = startDriving;
   const down = (e: KeyboardEvent) => {
     if (e.repeat) return;
+    if (phase === 'sweep' && (e.code === 'Enter' || e.code === 'Space')) { e.preventDefault(); nextShot(); return; }
     if (phase === 'keys') { caps.get(e.code)?.classList.add('held'); if (e.code === 'Enter') { e.preventDefault(); startDriving(); } }
   };
   const up = (e: KeyboardEvent) => caps.get(e.code)?.classList.remove('held');
-  addEventListener('keydown', down); addEventListener('keyup', up);
+  const tap = (e: Event) => { if (phase === 'sweep' && !(e.target as HTMLElement).closest?.('button, #dbg')) nextShot(); };
+  function nextShot() { if (pt < 0.4) return; pt = 0; if (++shot >= SHOTS.length) { shot = SHOTS.length - 1; phase = 'keys'; keys.hidden = false; go.focus({ preventScroll: true }); } }
+  addEventListener('keydown', down); addEventListener('keyup', up); addEventListener('pointerdown', tap);
   const finishUp = () => { if (over) return; over = true; o.done(); };
   skip.onclick = finishUp;
 
@@ -155,80 +172,114 @@ export function createStory(o: StoryDeps): RaceScript & { skip(): void; jump(toB
 
   // ---- the crash, played out by hand
   // Everything here is worked out for the exact moment being drawn (never in fixed steps), so nothing shudders in slow motion.
-  let cut = { t: 0, v0: 40, d: 0, lat0: 0, turn0: 0, rd: 0, rlat0: 0, rv: 55, rtoGo: 0, from: null as null | { x: number; z: number; h: number; s: number }, flown: 0, len: 1, end: 0 };
-  let toBendAtCut = 0, shake = 0, hitAt = 0, slow = 1, wreckYaw = 0;
+  // `x` is how far the player's car is past the turn-in (negative before it); both cars run to it, so the near miss is the same every time.
+  let cut = { x: X0, rx: 0, flown: 0, flying: false, path: [] as { x: number; z: number; d: number }[], fence: false };
+  let shake = 0, hitAt = 0, slow = 1, wreckYaw = 0, swapped = false, built = false, hole = v3(), splashed = false;
   const bendFromFinish = () => L - m.bendIn, bendLen = () => m.bendOut - m.bendIn;
-  /** the wreck comes to rest side-on to the camera that will watch it (which looks back toward the finish) */
+  /** the wreck comes to rest side-on to the camera that will watch it (which looks back toward the finish), nose buried in the tank */
   function view() {
     const fin = sampleAt(stage.track, 0), back = v3(crash.rest.x - fin.x, 0, crash.rest.z - fin.z).normalize();
     return { fin, back, side: v3(back.z, 0, -back.x) };
   }
+  const dirOf = (h: number) => v3(Math.sin(h), 0, Math.cos(h));
+  const restAt = () => v3(crash.tank.x, 0, crash.tank.z).addScaledVector(dirOf(wreckYaw), -BITE);
   function startCut() {
-    phase = 'cut'; pt = 0; cine(true); bar(true);
-    const v0 = clamp(Math.hypot(car.vx, car.vz), 28, 52);
-    toBendAtCut = -car.progress - bendFromFinish();
-    const lat0 = clamp(car.lat, -5, 5), a = road(-car.progress, lat0);
-    cut = { t: 0, v0, d: 0, lat0, turn0: clamp(wrapAngle(car.heading - a.heading), -0.4, 0.4), rd: 0, rlat0: clamp(lat0 + 1.2 * crash.outside, -6, 6), rv: Math.max(54, v0 + 14), rtoGo: -car.progress + 22, from: null, flown: 0, len: 1, end: 0 };
+    phase = 'cut'; pt = 0; cine(true); bar(true); caption('');
     const { back } = view(), along = Math.atan2(crash.tx, crash.tz), a1 = Math.atan2(back.x, back.z) + Math.PI / 2, a2 = a1 - Math.PI;
     wreckYaw = Math.abs(wrapAngle(a1 - along)) < Math.abs(wrapAngle(a2 - along)) ? a1 : a2;
-    // the rival is put just behind: this is a cut, so nothing is seen to jump
+    // this is a change of shot, so both cars are simply put where the scene needs them: yours on its line, the rival a way behind
+    cut = { x: X0, rx: 14 - 5.3 - (LUNGE * (14 - X0)) / PACE, flown: 0, flying: false, path: [], fence: false };
+    for (let i = 0; i < stage.race.cars.length; i++) if (i !== pi && i !== ri) place(stage.race.cars[i], bendFromFinish() - 330 - i * 25, i % 2 ? 2 : -2, 30);
     moveCars(0);
-    for (let i = 0; i < stage.race.cars.length; i++) if (i !== pi && i !== ri) place(stage.race.cars[i], -car.progress + 160 + i * 25, i % 2 ? 2 : -2, 30);
   }
-  /** where the player's car is, left of the middle, for a distance `x` past the turn-in (negative before it) */
-  const playerLat = (x: number) => through([[-toBendAtCut, cut.lat0], [-32, 3 * crash.outside], [-8, 2.7 * crash.outside], [bendLen() * 0.55, -4.6 * crash.outside], [bendLen() + 50, -0.5 * crash.outside], [bendLen() + 120, -3.5]], x);
+  /** your line: out wide, then turning in late and hard */
+  const playerLat = (x: number) => through([[X0, 2.6 * crash.outside], [TURN, 2.6 * crash.outside], [bendLen() * 0.5, -4.8 * crash.outside], [bendLen() + 50, -0.5 * crash.outside], [bendLen() + 120, -3.5]], x);
+  const rivalLat = (x: number) => through([[-110, 4.6 * crash.outside], [-55, 2.7 * crash.outside], [0, 2.7 * crash.outside]], x);
   /** the angle a car's nose makes with the road when it follows `lat(x)` */
   const lean = (lat: (x: number) => number, x: number) => Math.atan((lat(x + 1.5) - lat(x - 1.5)) / 3);
   function drivePlayer(dt: number) {
-    const toGo0 = toBendAtCut + bendFromFinish(), toGo = toGo0 - cut.d;
-    let v = cut.v0 + (44 - cut.v0) * ease(cut.t / 1.2);
-    if (toGo < 0) v = Math.min(v, Math.sqrt(2 * 16 * Math.max(0, 74 + toGo))); // over the line, ease off and pull up
-    cut.d += v * dt;
-    const x = cut.d - toBendAtCut, turn = v > 1 ? lean(playerLat, x) + cut.turn0 * Math.exp(-6 * cut.t) : lean(playerLat, x);
-    place(car, toGo0 - cut.d, playerLat(x), v, turn);
-    car.steer = clamp((lean(playerLat, x + 5) - turn) * 5 + (x > -8 && x < bendLen() ? -crash.outside * 0.4 : 0), -1, 1); car.throttle = toGo < 0 ? -0.2 : 1;
+    const toGo0 = bendFromFinish() - cut.x;
+    const v = toGo0 < 0 ? Math.min(PACE, Math.sqrt(2 * 16 * Math.max(0, 74 + toGo0))) : PACE; // over the line, ease off and pull up
+    cut.x += v * dt;
+    const x = cut.x, toGo = bendFromFinish() - x, turn = lean(playerLat, x);
+    place(car, toGo, playerLat(x), v, turn);
+    car.steer = clamp((lean(playerLat, x + 5) - turn) * 5 + (x > TURN && x < bendLen() ? -crash.outside * 0.4 : 0), -1, 1); car.throttle = toGo < 0 ? -0.2 : 1; car.power = 0.9;
   }
+  /** the rival's way off the road: a smooth curve from where they miss to the wall of the tank, arriving nose first */
+  function flight() {
+    const p0 = v3(rival.x, 0, rival.z), p3 = restAt(), len = p0.distanceTo(p3), p1 = p0.clone().addScaledVector(dirOf(rival.heading), len * 0.42), p2 = p3.clone().addScaledVector(dirOf(wreckYaw), -len * 0.34);
+    let d = 0, last = p0;
+    cut.path = Array.from({ length: 81 }, (_, i) => {
+      const u = i / 80, w = 1 - u, p = p0.clone().multiplyScalar(w * w * w).addScaledVector(p1, 3 * w * w * u).addScaledVector(p2, 3 * w * u * u).addScaledVector(p3, u * u * u);
+      d += p.distanceTo(last); last = p; return { x: p.x, z: p.z, d };
+    });
+  }
+  const pathAt = (d: number) => {
+    const P = cut.path; let i = 1; while (i < P.length - 1 && P[i].d < d) i++;
+    const a = P[i - 1], b = P[i], u = clamp((d - a.d) / (b.d - a.d || 1), 0, 1);
+    return { x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u, heading: Math.atan2(b.x - a.x, b.z - a.z) };
+  };
+  const flownPart = () => (cut.flying ? cut.flown / cut.path[cut.path.length - 1].d : 0);
   function driveRival(dt: number) {
     if (phase !== 'cut') { wreckPose(); return; }
-    const lat = (u: number) => through([[-90, cut.rlat0], [-8, playerLat(-8) + 0.8 * crash.outside]], u);
-    if (!cut.from) {
-      cut.rtoGo -= cut.rv * dt;
-      const u = bendFromFinish() - cut.rtoGo; // past the turn-in when positive
-      place(rival, cut.rtoGo, lat(u), cut.rv, lean(lat, u));
-      rival.steer = 0; rival.throttle = 1;
-      if (u >= -9) { cut.from = { x: rival.x, z: rival.z, h: rival.heading, s: rival.progress }; cut.len = Math.hypot(crash.rest.x - rival.x, crash.rest.z - rival.z); }
+    if (!cut.flying) {
+      cut.rx += LUNGE * dt;
+      place(rival, bendFromFinish() - cut.rx, rivalLat(cut.rx), LUNGE, lean(rivalLat, cut.rx));
+      rival.steer = 0; rival.throttle = 1; rival.power = 1;
+      if (cut.rx >= -2) { cut.flying = true; flight(); }
       return;
     }
-    cut.flown = Math.min(cut.len, cut.flown + cut.rv * dt);
-    const u = cut.flown / cut.len, f = cut.from, cx = f.x + Math.sin(f.h) * cut.len * 0.45, cz = f.z + Math.cos(f.h) * cut.len * 0.45;
-    const q = (a: number, b: number, d: number) => (1 - u) * (1 - u) * a + 2 * (1 - u) * u * b + u * u * d;
-    const way = (w: number) => Math.atan2((1 - w) * (cx - f.x) + w * (crash.rest.x - cx), (1 - w) * (cz - f.z) + w * (crash.rest.z - cz));
-    // still trying to turn in as it goes: the nose stays pointed into the bend while the car carries straight on, and swings round to where it ends up
-    cut.end = wrapAngle(wreckYaw - way(1));
-    set(rival, q(f.x, cx, crash.rest.x), q(f.z, cz, crash.rest.z), way(u) + cut.end * ease((u - 0.25) / 0.75), cut.rv);
-    rival.steer = -crash.outside; rival.throttle = -1; rival.slide = 0.9; rival.progress = f.s + cut.flown;
-    if (Math.random() < dt * 40) stage.view.dust(rival.x, 0.2, rival.z, rival.vx * 0.3, rival.vz * 0.3, 2, u > 0.3 ? 0 : 1);
+    const total = cut.path[cut.path.length - 1].d;
+    cut.flown = Math.min(total, cut.flown + LUNGE * dt);
+    const u = cut.flown / total, at = pathAt(cut.flown), hop = clamp((u - 0.34) / 0.66, 0, 1);
+    // still trying to turn in as it goes: the nose hunts toward the bend while the car carries straight on, then comes round true
+    const drift = -crash.outside * 0.26 * Math.sin(Math.PI * clamp((cut.flown - 16) / (total * 0.55), 0, 1));
+    set(rival, at.x, at.z, at.heading + drift, LUNGE);
+    rival.y = rival.ground + 0.88 + 1.05 * Math.sin(Math.PI * hop) - (0.88 - WRECK_Y) * hop; // thrown off the lip of the road
+    stage.tilt(ri, -0.2 * Math.sin(2 * Math.PI * hop) - 0.07 * hop, crash.outside * 0.3 * Math.sin(Math.PI * hop));
+    rival.steer = -crash.outside; rival.throttle = -1; rival.slide = 0.9;
+    const v = stage.view;
+    if (!cut.fence && (rival.x - crash.off(0, 0).x) * crash.tx + (rival.z - crash.off(0, 0).z) * crash.tz > 24) { // through the fence
+      cut.fence = true; v.country?.smash(); shake = Math.max(shake, 0.3); v.burst(rival.x, 0.8, rival.z, rival.vx * 0.3, rival.vz * 0.3, 60);
+      fx.debris(v3(rival.x, 0.7, rival.z), v3(rival.vx * 0.22, 0, rival.vz * 0.22), 16, ['#8a6446', '#a57c58', '#6e4d36'], 0.7);
+      fx.cloud(v3(rival.x, 0.5, rival.z), v3(rival.vx * 0.05, 0, rival.vz * 0.05), 8, 1.6, 1.5, 1.1);
+      stage.audio?.impact('wall', 12, 0.8);
+    }
+    if (Math.random() < dt * 70) v.dust(at.x, 0.2, at.z, rival.vx * 0.3, rival.vz * 0.3, 3, u > 0.3 ? 0 : 1);
     if (u >= 1) impact();
   }
   function wreckPose() {
-    // it drops off its cushion and rocks to a stop
-    const k = hitAt, rock = Math.exp(-6 * k) * Math.sin(17 * k);
-    set(rival, crash.rest.x, crash.rest.z, wreckYaw + 0.12 * rock, 0); rival.y = rival.ground + 0.42 + 0.46 * (1 - ease(k / 0.3)) + 0.12 * rock; rival.throttle = 0; rival.power = 0; rival.steer = -crash.outside;
+    // hung by the nose from the tank, the tail drops and rocks to a stop
+    const k = hitAt, rock = Math.exp(-5 * k) * Math.sin(15 * k), r = restAt();
+    set(rival, r.x, r.z, wreckYaw + 0.05 * rock, 0); rival.y = rival.ground + WRECK_Y + 0.12 * rock; rival.throttle = 0; rival.power = 0; rival.steer = -crash.outside;
+    stage.tilt(ri, -0.07 * ease(k / 0.35) + 0.04 * rock, 0.05 * rock);
   }
   function moveCars(dt: number) {
-    cut.t += dt; if (phase === 'aftermath') hitAt += dt;
+    if (phase === 'aftermath') hitAt += dt;
     drivePlayer(dt); driveRival(dt);
     for (let i = 0; i < stage.race.cars.length; i++) if (i !== pi && i !== ri) { const c = stage.race.cars[i]; place(c, -c.progress - 30 * dt, c.lat, 30); }
-    stage.race.time += dt;
+    if (phase === 'aftermath' && !swapped && hitAt > 0.09) { swapped = true; stage.swap(ri); } // changed over under the cloud
+    fx.tick(dt); stage.race.time += dt;
   }
+  /** the moment of the hit: everything that is seen */
   function impact() {
-    shake = 0.45; phase = 'aftermath'; pt = 0; hitAt = 0; wreckPose();
-    const v = stage.view; v.country?.smash();
-    for (let i = 0; i < 4; i++) v.burst(crash.rest.x + (Math.random() - 0.5) * 3, 0.6 + Math.random(), crash.rest.z + (Math.random() - 0.5) * 3, crash.tx * 14, crash.tz * 14, 40);
-    v.dust(crash.rest.x, 0.3, crash.rest.z, crash.tx * 6, crash.tz * 6, 40, 0);
-    const d = rival.dmg; for (const k of Object.keys(d.aero) as (keyof typeof d.aero)[]) d.aero[k] = 0; d.em = d.em.map((h, i) => (i % 2 ? 0 : Math.min(h, 0.3))); d.ctl = 0;
-    stage.refit(ri);
-    stage.audio?.impact('wall', 26, 1); setTimeout(() => stage.audio?.impact('car', 14, 0.7), 140);
+    shake = 0.95; phase = 'aftermath'; pt = 0; hitAt = 0; caption(''); wreckPose();
+    const v = stage.view, dir = dirOf(wreckYaw), out = dir.clone().negate(), r = restAt(), mid = r.clone().addScaledVector(dir, 1.3).setY(1.1);
+    const entry = v.country!.pierce(rival.ground + WRECK_Y + 0.1, out.x, out.z); hole.set(entry.x, entry.y, entry.z);
+    stage.hit(hole.x, hole.y + 0.3, hole.z, 1);
+    for (let i = 0; i < 12; i++) v.burst(hole.x + (Math.random() - 0.5) * 1.8, 0.5 + Math.random() * 1.4, hole.z + (Math.random() - 0.5) * 1.8, out.x * 16, out.z * 16, 12);
+    // the cloud that hides the folding of the metal, and a second, low one rolling out along the ground
+    fx.cloud(mid, out.clone().multiplyScalar(2), 48, 3.3, 3.1, 1.3);
+    fx.cloud(r.clone().setY(0.4), out.clone().multiplyScalar(4), 20, 4.5, 2.2, 1.7);
+    const lv = LIVERIES[stage.cars(ri).livery], scuffed = (c: string) => '#' + new THREE.Color(c).lerp(new THREE.Color('#6a6258'), 0.4).getHexString();
+    fx.debris(hole.clone().addScaledVector(out, 0.6), out.clone().multiplyScalar(6), 60, [scuffed(lv.base), scuffed(lv.second), '#565b6b', '#565b6b', '#aab4c4']);
+    fx.gush(hole.clone().addScaledVector(out, 0.12), out, hole.clone().addScaledVector(out, 2.6));
+    stage.audio?.impact('wall', 30, 1); stage.audio?.gush(); setTimeout(() => stage.audio?.impact('car', 16, 0.8), 110); setTimeout(() => stage.audio?.impact('land', 10, 0.7), 420);
+  }
+  /** built while the race loads (so there is no stutter at the hit): the car that comes out of the cloud, broken, folded and empty */
+  function buildWreck() {
+    const d = structuredClone(rival.dmg); for (const k of Object.keys(d.aero) as (keyof typeof d.aero)[]) d.aero[k] = 0; d.em = d.em.map((h, i) => (i % 2 ? 0 : Math.min(h, 0.3))); d.ctl = 0;
+    crumple(stage.spare(ri, d).shell, 2.8); built = true;
   }
 
   // ---- the rival gets out, over the side of the cockpit
@@ -254,13 +305,15 @@ export function createStory(o: StoryDeps): RaceScript & { skip(): void; jump(toB
       const h = rival.heading, fwd = v3(Math.sin(h), 0, Math.cos(h)), left = v3(Math.cos(h), 0, -Math.sin(h)), r = v3(rival.x, 0, rival.z), sgn = left.dot(eye.clone().sub(r)) >= 0 ? 1 : -1;
       const seat = r.clone().addScaledVector(fwd, SEAT_Z), out = left.multiplyScalar(sgn);
       exit = { seat, out, stand: seat.clone().addScaledVector(out, 2.2).addScaledVector(fwd, 0.4) };
-      stage.unseat(ri); a.p.group.visible = true; a.face = h; a.x = seat.x; a.z = seat.z;
+      a.p.group.visible = true; a.face = h; a.x = seat.x; a.z = seat.z;
     }
     const { seat, out, stand } = exit, outward = Math.atan2(out.x, out.z);
     const end = CLIMB[CLIMB.length - 1][0];
     a.v = 0;
     if (u < end) {
-      const key = (i: number) => through(CLIMB.map((k) => [k[0], k[i]] as [number, number]), u);
+      // (the wreck sits higher than the keys were measured for, so everything above the ground is lifted with it)
+      const lift = (k: number[], i: number) => (i !== 2 && i !== 4 && i !== 6 ? k[i] : k[0] < 2.7 ? k[i] + WRECK_Y - 0.42 : k[i]);
+      const key = (i: number) => through(CLIMB.map((k) => [k[0], lift(k, i)] as [number, number]), u);
       const size = a.p.size, d = key(1), foot = (side: number, at: number, h: number) => v3(side * 0.105, h / size + ANKLE_Y, (at - d) / size + ANKLE_Z);
       a.x = seat.x + out.x * d; a.z = seat.z + out.z * d;
       a.face = rival.heading + wrapAngle(outward - rival.heading) * ease((u - 0.35) / 0.7); // turns in the seat to face the side
@@ -270,6 +323,7 @@ export function createStory(o: StoryDeps): RaceScript & { skip(): void; jump(toB
       pose(a, clockT, dt, 0, { armL: arm, armR: arm, mood: 'unimpressed', hip: key(2) / size, feet: lead < 0 ? [A, B] : [B, A] });
       return;
     }
+    if (!splashed) { splashed = true; fx.splash(a.x, a.z); }
     walk(a, stand.x, stand.z, 1.3, dt);
     const { fin } = view(), at = u < 5.5 ? v3(fin.x, 0, fin.z) : eye;
     if (u >= 3.9) { a.v = 0; a.face += wrapAngle(Math.atan2(at.x - a.x, at.z - a.z) - a.face) * Math.min(1, 4 * dt); }
@@ -326,11 +380,96 @@ export function createStory(o: StoryDeps): RaceScript & { skip(): void; jump(toB
     shoot(eye, aim, 40 + (fov - 40) * e);
   }
 
-  let clockT = 0;
+  /** a point beside a car: `ahead` metres in front of it and `left` metres to its left */
+  const beside = (c: CarState, ahead: number, left: number, up: number) => v3(c.x + Math.sin(c.heading) * ahead + Math.cos(c.heading) * left, up, c.z + Math.cos(c.heading) * ahead - Math.sin(c.heading) * left);
+  const mid = (a: CarState, b: CarState, u: number, up: number) => v3(a.x + (b.x - a.x) * u, up, a.z + (b.z - a.z) * u);
+
+  /** the held-still opening */
+  function still(rig: number[], fov: number, k: number, u: number) {
+    const me = first(o.player.name), them = first(o.rival.name), km = (Math.max(0, -car.progress) / 1000).toFixed(1);
+    if (k === 0) { // what they are racing for
+      const a = road(27 - 7 * ease(u), -4.2), b = road(-1, 0.4); eye.set(a.x, 1.5 + 0.25 * u, a.z); aim.set(b.x, 4.4 - 0.5 * u, b.z); shoot(eye, aim, 50);
+      caption('think', me, `${km} km to go. First one over that line takes it.`);
+    } else if (k === 1) { // who is in the way
+      shoot(beside(rival, 6.4 - u, 3.1 - 0.5 * u, 0.95), mid(rival, car, 0.22, 0.85), 40);
+      caption('shout', o.rival.name, `Enjoy the view, ${me}! That bucket of bolts won\u2019t last to the line!`);
+    } else if (k === 2) { // what is being raced in
+      shoot(beside(car, 6.2 - u, -(3.0 - 0.4 * u), 1.0), mid(car, rival, 0.22, 0.85), 40);
+      caption('think', me, `That bucket of bolts is all I\u2019ve got. I\u2019ve rebuilt every piece of it.`);
+    } else {
+      sweep(rig, fov, 0.4 + 0.6 * u);
+      caption('think', me, `Nobody notices second place out here. I am NOT losing to ${them}.`);
+    }
+  }
+
+  /** the lunge, shot by shot */
+  function lunge() {
+    const x = cut.x, o1 = crash.outside, me = first(o.player.name), them = first(o.rival.name), part = flownPart();
+    if (x < -36) { // the rival, coming
+      const a = road(bendFromFinish() - cut.rx - 9, rivalLat(cut.rx) - 3.4 * o1);
+      shoot(v3(a.x, 0.75, a.z), v3(rival.x, 0.95, rival.z), 38);
+      caption('shout', o.rival.name, `Move it or wear it, ${me}!`);
+    } else if (x < TURN - 1) { // over your shoulder
+      const a = road(bendFromFinish() - x - 7.5, playerLat(x) - 6.0 * o1);
+      shoot(v3(a.x, 2.3, a.z), mid(car, rival, 0.42, 0.7), 40);
+      caption('think', me, x < -18 ? `${them} isn\u2019t going to brake\u2026` : 'Turn in\u2026 NOW.');
+    } else if (x < 19) { // the miss, from above the inside of the bend
+      const a = road(bendFromFinish() - x - 0.5, playerLat(x) - 6.0 * o1);
+      shoot(v3(a.x, 10.5, a.z), mid(car, rival, 0.55, 0.3), 42);
+      if (x > 6) caption('shout', o.rival.name, 'NO\u2014!'); else caption('');
+    } else if (part < 0.68) { // off the road with them
+      const h = dirOf(pathAt(cut.flown).heading), left = v3(h.z, 0, -h.x);
+      shoot(v3(rival.x, 3.0, rival.z).addScaledVector(h, -10).addScaledVector(left, -3.6 * o1), v3(rival.x, 1.0, rival.z).addScaledVector(h, 5), 50);
+      caption('');
+    } else impactShot();
+  }
+  /** side on to the tank, where it all ends */
+  function impactShot() {
+    const { back } = view(), dir = dirOf(wreckYaw), c = restAt().addScaledVector(dir, 0.6);
+    shoot(c.clone().addScaledVector(back, 13).addScaledVector(dir, -3).setY(2.6), c.clone().addScaledVector(dir, -0.8).setY(1.1), 46);
+  }
+
+  let clockT = 0, shot = 0, pulse = 0;
+  function direct(dt: number, rig: number[], fov: number) {
+    const v = stage.view;
+    if (phase === 'load') { still(rig, fov, 0, 0); caption(''); return; }
+    if (phase === 'sweep') { still(rig, fov, shot, clamp(pt / SHOTS[shot], 0, 1)); return; }
+    if (phase === 'keys') { sweep(rig, fov, 1); caption(''); return; }
+    if (phase === 'cut') { lunge(); return; }
+    if (phase === 'aftermath') {
+      const r = restAt(), { back, side } = view(), dir = dirOf(wreckYaw);
+      if (pt < 1.15) { impactShot(); return; }
+      if (pt < 3.7) { // the dust thins on what is left
+        const c = r.clone().addScaledVector(dir, 1.1), k = ease((pt - 1.15) / 2.55);
+        shoot(c.clone().addScaledVector(back, 10 - 2.2 * k).addScaledVector(dir, -1.8).setY(2.7 - 0.4 * k), c.clone().setY(0.95), 44);
+      } else {
+        // behind the wreck, looking down the road to the finish: your car is over the line back there.
+        // A long lens from well back, so what happens at the line reads at a size worth looking at.
+        const push = ease((pt - 3.7) / 6);
+        eye.copy(r).addScaledVector(back, 19 - 3 * push).addScaledVector(side, 1.6 * crash.outside).setY(3.6 - 0.5 * push);
+        aim.copy(r).addScaledVector(back, -6).addScaledVector(side, -0.4 * crash.outside).setY(0.6); shoot(eye, aim, 27);
+      }
+      // the rival is seen only finishing the climb: the worst of it was behind the dust
+      if (pt > 1.25) climbOut(dt, 1.75 + (pt - 1.25) * 0.62, r.clone().addScaledVector(back, 19));
+      if (pt > 0.9 && Math.random() < dt * 9) { const n = r.clone().addScaledVector(dir, 0.9); v.dust(n.x, 1.0, n.z, 0, 0, 1, 2); } // smoke off the wreck
+      if (pt >= 7.6 && talk.hidden && !lines.length) rivalWords();
+      return;
+    }
+    if (phase === 'owner' || phase === 'end') {
+      caption('');
+      const there = walk(owner, ownerSpot.x, ownerSpot.z, 1.15, dt);
+      if (there) owner.face += wrapAngle(Math.atan2(driverA.x - owner.x, driverA.z - owner.z) - owner.face) * Math.min(1, 5 * dt);
+      driverA.face += wrapAngle(Math.atan2(owner.x - driverA.x, owner.z - driverA.z) - driverA.face) * Math.min(1, 3 * dt);
+      pose(owner, clockT, dt, 0, { armR: there ? 'hip' : 'rest', mood: 'focused', look: v3(driverA.x, 1.55, driverA.z) });
+      pose(driverA, clockT, dt, 0, { mood: offered ? 'pleased' : 'focused', look: v3(owner.x, 1.55, owner.z) });
+      eye.copy(ownerCam).lerp(ownerAim, 0.26 * ease(pt / 10)); shoot(eye, ownerAim, 36);
+      if (there && pt > 1 && !offered) offer();
+    }
+  }
   return {
     setup(s: Stage) {
       stage = s; L = s.track.length; m = bushMarks(s.track); crash = bushCrash(s.track, m); pi = s.player; ri = s.race.cars.findIndex((c) => c.id === RIVAL);
-      car = s.race.cars[pi]; rival = s.race.cars[ri];
+      car = s.race.cars[pi]; rival = s.race.cars[ri]; fx = createStoryFx(s.view.scene);
       s.race.exhibition = true; s.race.countdown = 0; s.race.time = 240; // well into the race
       const run = m.run;
       place(car, run, -2.8, 42); car.lap = 1; car.power = 0.9; car.throttle = 1;
@@ -338,21 +477,25 @@ export function createStory(o: StoryDeps): RaceScript & { skip(): void; jump(toB
       let n = 0;
       for (let i = 0; i < s.race.cars.length; i++) if (i !== pi && i !== ri) { const c = s.race.cars[i]; place(c, run + [34, 49, 74][n], [-2.5, 3.2, -0.5][n], 38); c.lap = 1; c.power = 0.7; c.throttle = 1; n++; }
       // grit hanging in the air behind every car: the moment is caught mid-flight
-      for (const c of s.race.cars) for (let k = 0; k < 5; k++) s.view.dust(c.x - Math.sin(c.heading) * (2.5 + k * 1.6), 0.25, c.z - Math.cos(c.heading) * (2.5 + k * 1.6), c.vx, c.vz, 2, 0);
-      s.view.tick(0.28);
+      for (const c of s.race.cars) for (let k = 0; k < 11; k++) s.view.dust(c.x - Math.sin(c.heading) * (2.6 + k * 1.15), 0.2 + 0.04 * k, c.z - Math.cos(c.heading) * (2.6 + k * 1.15), c.vx, c.vz, 3, k % 3 ? 0 : 1);
+      s.view.tick(0.3);
       driverA = person(o.player.look); owner = person(o.owner); rivalA = person(o.rival.look);
     },
 
     clock(dt: number, ready: boolean) {
       clockT += dt;
       if (phase === 'load') {
+        if (!built) buildWreck();
         if (ready && o.fromCrash) { // testing: straight to the crash
-          phase = 'drive'; keys.hidden = true; const toGo = bendFromFinish() + 75; place(car, toGo, 0, 46); place(rival, toGo + 9, 2.8, 46); startCut();
-        } else if (ready) { phase = 'sweep'; pt = 0; bar(true); stage.audio?.setMuted(true); }
+          phase = 'drive'; keys.hidden = true; place(car, bendFromFinish() - X0, 0, 44); startCut();
+        } else { stage.audio?.hush(true); if (ready) { phase = 'sweep'; pt = 0; shot = 0; bar(true); } }
         return 0;
       }
-      pt += dt; shake *= Math.exp(-4 * dt);
-      if (phase === 'sweep') { if (pt >= SWEEP) { phase = 'keys'; pt = 0; keys.hidden = false; go.focus({ preventScroll: true }); } return 0; }
+      pt += dt; shake *= Math.exp(-3.6 * dt);
+      if (phase === 'sweep' || phase === 'keys') { // held still, heart going
+        if ((pulse -= dt) <= 0) { stage.audio?.heartbeat(); pulse = shot >= 3 || phase === 'keys' ? 0.78 : 0.95; }
+      }
+      if (phase === 'sweep') { if (pt >= SHOTS[shot]) nextShot(); return 0; }
       if (phase === 'keys') {
         const i = Math.floor(pt / 1.5) % KEYS.length; taught = Math.max(taught, Math.floor(pt / 1.5));
         KEYS.forEach(([code], k) => caps.get(code)!.classList.toggle('on', k === i));
@@ -361,17 +504,17 @@ export function createStory(o: StoryDeps): RaceScript & { skip(): void; jump(toB
         return 0;
       }
       if (phase === 'drive') { const s = dt * (0.08 + 0.92 * ease(pt / RAMP)); ran += s; return s; }
-      if (phase === 'cut' || phase === 'aftermath') { // slow as the lunge comes, slower as it misses, back to full speed after; always eased, never switched
-        const want = phase === 'aftermath' ? (pt < 0.3 ? 0.35 : 1) : cut.from ? 0.32 : 0.65;
-        slow += (want - slow) * (1 - Math.exp(-5 * dt)); return dt * slow;
+      if (phase === 'cut' || phase === 'aftermath') { // each shot has its own speed of time, always eased into, never switched
+        const x = cut.x, want = phase === 'aftermath' ? (pt < 0.9 ? 0.3 : 1) : x < -36 ? 0.55 : x < TURN - 1 ? 0.42 : x < 19 ? 0.2 : 0.38;
+        slow += (want - slow) * (1 - Math.exp(-7 * dt)); return dt * slow;
       }
       return dt;
     },
 
     command(cmds: Commands[]) {
       if (phase !== 'drive') return;
-      const bendFromFinish = L - m.bendIn, toBend = -car.progress - bendFromFinish;
-      if (toBend <= 72) { startCut(); return; }
+      const toBend = -car.progress - bendFromFinish();
+      if (toBend <= -X0) { startCut(); return; }
       // the rival stays with the player: a little ahead, a little behind, and tucked in behind as the last bend comes
       const v = Math.hypot(car.vx, car.vz), gap = rival.progress - car.progress, goal = toBend < 420 ? -9 : 1.5 + 5.5 * Math.sin(ran * 0.4), err = gap - goal, k = rival.stats;
       const b = clamp(-err * 0.028, 0, 0.9);
@@ -387,44 +530,16 @@ export function createStory(o: StoryDeps): RaceScript & { skip(): void; jump(toB
     move(dt: number) { if (phase === 'cut' || phase === 'aftermath') moveCars(dt); },
 
     frame(dt: number, rig: number[], fov: number) {
-      const t = stage.track, v = stage.view;
-      if (phase === 'load') { sweep(rig, fov, 0); return; }
-      if (phase === 'sweep') { sweep(rig, fov, pt / SWEEP); return; }
-      if (phase === 'cut' && !cut.from) { // alongside the road, ahead of the pair, watching the rival close
-        const a = road(-car.progress - 9, car.lat * 0.3 - 5.6 * crash.outside);
-        eye.set(a.x, 1.5, a.z); aim.set((car.x + rival.x) / 2, 0.8, (car.z + rival.z) / 2); shoot(eye, aim, 42); return;
-      }
-      if (phase === 'cut') { // from the inside of the bend: the player turns away, the rival does not
-        const p = crash.off(16, -8.4); eye.set(p.x, 2.7, p.z); aim.set(rival.x, 0.8, rival.z); shoot(eye, aim, 50); return;
-      }
-      if (phase === 'aftermath') {
-        const r = v3(crash.rest.x, 0, crash.rest.z), { back, side } = view();
-        if (pt < 0.5) { const p = crash.off(16, -8.4); eye.set(p.x, 2.7, p.z); aim.copy(r).setY(0.8); shoot(eye, aim, 50 - pt * 12); return; }
-        // behind the wreck, looking down the road to the finish: the player's car crosses the line back there while the rival climbs out.
-        // A long lens from well back, so what happens at the line reads at a size worth looking at.
-        const push = ease((pt - 0.5) / 7);
-        eye.copy(r).addScaledVector(back, 19 - 3 * push).addScaledVector(side, 1.6 * crash.outside).setY(3.6 - 0.5 * push);
-        aim.copy(r).addScaledVector(back, -6).addScaledVector(side, -0.4 * crash.outside).setY(0.6); shoot(eye, aim, 27);
-        if (pt > 1.0) climbOut(dt, pt - 1.0, eye.clone());
-        if (pt > 0.6 && Math.random() < dt * 7) v.dust(crash.rest.x + crash.tx * 1.5, 0.8, crash.rest.z + crash.tz * 1.5, 0, 0, 1, 2); // smoke off the wreck
-        if (pt >= 6 && talk.hidden && !lines.length) rivalWords();
-        return;
-      }
-      if (phase === 'owner' || phase === 'end') {
-        const there = walk(owner, ownerSpot.x, ownerSpot.z, 1.15, dt);
-        if (there) owner.face += wrapAngle(Math.atan2(driverA.x - owner.x, driverA.z - owner.z) - owner.face) * Math.min(1, 5 * dt);
-        driverA.face += wrapAngle(Math.atan2(owner.x - driverA.x, owner.z - driverA.z) - driverA.face) * Math.min(1, 3 * dt);
-        pose(owner, clockT, dt, 0, { armR: there ? 'hip' : 'rest', mood: 'focused', look: v3(driverA.x, 1.55, driverA.z) });
-        pose(driverA, clockT, dt, 0, { mood: offered ? 'pleased' : 'focused', look: v3(owner.x, 1.55, owner.z) });
-        eye.copy(ownerCam).lerp(ownerAim, 0.26 * ease(pt / 10)); shoot(eye, ownerAim, 36);
-        if (there && pt > 1 && !offered) offer();
-      }
+      direct(dt, rig, fov);
+      // the streaks hang behind every car while the race is held, and blow away as it moves off
+      const held = phase === 'load' || phase === 'sweep' || phase === 'keys';
+      fx.streaks(stage.race.cars, stage.camera, held ? 1 : phase === 'drive' ? clamp(1 - pt / (RAMP * 0.8), 0, 1) : 0, clockT);
     },
 
     lapline() { const toGo = Math.max(0, -car.progress), pos = stage.race.cars.filter((c) => c.progress > car.progress).length + 1; return `P${pos}/${stage.race.cars.length}  \u00B7  ${toGo >= 1000 ? `${(toGo / 1000).toFixed(1)} km` : `${Math.round(toGo / 10) * 10} m`} TO GO`; },
 
     dispose() {
-      over = true; removeEventListener('keydown', down); removeEventListener('keyup', up); layer.remove(); o.root.classList.remove('story', 'cine');
+      over = true; removeEventListener('keydown', down); removeEventListener('keyup', up); removeEventListener('pointerdown', tap); fx?.dispose(); layer.remove(); o.root.classList.remove('story', 'cine');
       for (const a of people) a.p.group.removeFromParent();
     },
     skip: finishUp,

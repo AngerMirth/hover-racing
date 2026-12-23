@@ -37,7 +37,7 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padSta
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
 /** A staged race (the opening): the script places the cars, decides how fast time runs, can take the wheel of any car and can take the camera. */
-export interface Stage { race: RaceState; player: number; track: Track; view: ReturnType<typeof buildTrackScene>; camera: THREE.PerspectiveCamera; audio: ReturnType<typeof createAudio>; say(text: string, secs?: number): void; /** shows damage on a car's model at once */ refit(i: number): void; /** the driver has got out: their helmet goes from the cockpit */ unseat(i: number): void; /** the car's model, for effects the script adds to it */ model(i: number): CarModel }
+export interface Stage { race: RaceState; player: number; track: Track; view: ReturnType<typeof buildTrackScene>; camera: THREE.PerspectiveCamera; audio: ReturnType<typeof createAudio>; say(text: string, secs?: number): void; /** shows damage on a car's model at once */ refit(i: number): void; /** the driver has got out: their helmet goes from the cockpit */ unseat(i: number): void; /** lean a car over (nose down is positive) on top of whatever the road makes it do */ tilt(i: number, pitch: number, roll: number): void; /** how a car is built */ cars(i: number): CarBuild; /** a second model of a car, damaged and with nobody in it, built ahead of time and hidden until `swap` */ spare(i: number, dmg: Damage): CarModel; /** put the spare in the car's place: instant, so nothing stutters */ swap(i: number): void; /** a comic impact burst at a point in the world */ hit(x: number, y: number, z: number, size: number): void; /** the car's model, for effects the script adds to it */ model(i: number): CarModel }
 export interface RaceScript {
   /** once, when the race has been built: place the cars */
   setup(stage: Stage): void;
@@ -121,7 +121,7 @@ export function startRace(o: RaceOptions) {
     mc.fillStyle = '#ffb21e'; mc.strokeStyle = '#000'; mc.lineWidth = 2; mc.beginPath(); mc.arc(...onMap(car.x, car.z), 6, 0, 7); mc.fill(); mc.stroke();
   }
 
-  if (staged) Object.assign(staged, { audio, say, refit: (i: number) => refit(i), unseat: (i: number) => { unseated.add(i); models[i].sig = ''; refit(i); }, model: (i: number) => models[i].full });
+  if (staged) Object.assign(staged, { audio, say, refit: (i: number) => refit(i), unseat: (i: number) => { unseated.add(i); models[i].sig = ''; refit(i); }, tilt: (i: number, pitch: number, roll: number) => { tilts.set(i, { pitch, roll }); }, cars: (i: number) => entry.cars[i].build, spare: (i: number, dmg: Damage) => spare(i, dmg), swap: (i: number) => swapIn(i), hit: (x: number, y: number, z: number, size: number) => animeHit(x, y, z, size), model: (i: number) => models[i].full });
   const story = o.story;
   function controls() {
     $('who-you').setAttribute('aria-pressed', String(!ai)); $('who-ai').setAttribute('aria-pressed', String(ai));
@@ -284,7 +284,18 @@ export function startRace(o: RaceOptions) {
   const skipKey = (e: KeyboardEvent) => { if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) skipIntro(); };
   window.addEventListener('keydown', skipKey); $('racecanvas').addEventListener('pointerdown', skipIntro); card.addEventListener('pointerdown', skipIntro);
   /** a car's model shows damage in steps (see art/car.ts): when any part moves to another step the model is rebuilt to match (a rebuild is rare: a few per race) */
-  const unseated = new Set<number>();
+  const spares = new Map<number, { full: CarModel; dmg: Damage; fs: FadeState; ps: FadeState }>();
+  function spare(i: number, dmg: Damage) {
+    const full = buildCar(entry.cars[i].build, dmg, { empty: true }), fs: FadeState = { v: 1, dir: 1 }, ps: FadeState = { v: 0, dir: -1 };
+    view.scene.add(full.group, full.proxy.group); full.group.visible = full.proxy.group.visible = false; attachFade(full.group, fs); attachFade(full.proxy.group, ps);
+    spares.set(i, { full, dmg, fs, ps }); return full;
+  }
+  function swapIn(i: number) {
+    const s = spares.get(i), m = models[i]; if (!s) return; spares.delete(i);
+    view.scene.remove(m.full.group, m.proxy.group); m.full.dispose(); m.proxy.dispose(); unseated.add(i); race.cars[i].dmg = s.dmg;
+    models[i] = { full: s.full, proxy: s.full.proxy, fs: s.fs, ps: s.ps, sig: damageSig(s.dmg), body: m.body, fvis: true, pvis: false };
+  }
+  const unseated = new Set<number>(), tilts = new Map<number, { pitch: number; roll: number }>();
   function refit(i: number) {
     const m = models[i], c = race.cars[i], sig = damageSig(c.dmg); if (sig === m.sig) return;
     view.scene.remove(m.full.group, m.proxy.group); m.full.dispose(); m.proxy.dispose();
@@ -302,7 +313,7 @@ export function startRace(o: RaceOptions) {
     m.body = showFull; m.fvis = showFx; m.pvis = showProxy; m.fs.v = fFull; m.ps.v = 1 - fFull; m.full.group.visible = showFx; m.full.setBody(showFull); m.proxy.group.visible = showProxy; const ink = isPlayer ? quality.step < 2 : dist < inkRange(); m.full.setOutline(ink); m.proxy.setOutline(ink);
     const speed = Math.hypot(c.vx, c.vz), slope = c.airborne ? Math.atan2(c.vy, Math.max(speed, 12)) : Math.atan2(groundHeight(TRACK, c.s + 2, c.lat) - groundHeight(TRACK, c.s - 2, c.lat), 4) * (Math.cos(c.heading - Math.atan2(c.vx, c.vz)) || 1);
     const pitch = -Math.max(-0.2, Math.min(0.2, slope));
-    if (showFx) { m.full.group.position.set(x, ground, z); m.full.group.rotation.y = h; m.full.update(t, paused ? 0 : dt, { ride: c.ride, steer: c.steer, throttle: c.throttle, altitude: y - ground, pitch, fx }); }
+    if (showFx) { m.full.group.position.set(x, ground, z); const tl = tilts.get(i); m.full.group.rotation.set(tl?.pitch ?? 0, h, tl?.roll ?? 0, 'YXZ'); m.full.update(t, paused ? 0 : dt, { ride: c.ride, steer: c.steer, throttle: c.throttle, altitude: y - ground, pitch, fx }); }
     if (showProxy) { const g = m.proxy.group; g.position.set(x, y, z); g.rotation.set(pitch, h, -c.steer * 0.09, 'YXZ'); }
     return { x, y, z, h, ground, speed };
   }
@@ -458,6 +469,6 @@ export function startRace(o: RaceOptions) {
         drawMap();
       }
     },
-    dispose() { gone = true; story?.dispose(); window.removeEventListener('keydown', skipKey); $('racecanvas').removeEventListener('pointerdown', skipIntro); card.removeEventListener('pointerdown', skipIntro); card.hidden = true; introEl.hidden = true; raceEl.classList.remove('intro'); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', bu); blur.dispose(); anime.dispose(); farBake.dispose(); $('finish-continue').removeEventListener('click', onContinue); $('finish-leave').removeEventListener('click', closeOut); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); doll.dispose(); audio?.close(); },
+    dispose() { gone = true; story?.dispose(); for (const s of spares.values()) { view.scene.remove(s.full.group, s.full.proxy.group); s.full.dispose(); s.full.proxy.dispose(); } spares.clear(); window.removeEventListener('keydown', skipKey); $('racecanvas').removeEventListener('pointerdown', skipIntro); card.removeEventListener('pointerdown', skipIntro); card.hidden = true; introEl.hidden = true; raceEl.classList.remove('intro'); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', bu); blur.dispose(); anime.dispose(); farBake.dispose(); $('finish-continue').removeEventListener('click', onContinue); $('finish-leave').removeEventListener('click', closeOut); $('racecanvas').removeEventListener('wheel', wheel); rc.removeEventListener('pointerdown', pdown); rc.removeEventListener('pointermove', pmove); rc.removeEventListener('pointerup', pup); rc.removeEventListener('pointercancel', pup); $('vignette').style.opacity = '0'; models.forEach((m) => { m.full.dispose(); m.proxy.dispose(); }); view.dispose(); doll.dispose(); audio?.close(); },
   };
 }

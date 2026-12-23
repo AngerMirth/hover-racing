@@ -13,7 +13,7 @@ const radial = () => (glowTex ??= canvas(128, 128, (c) => { const g = c.createRa
 
 /** altitude/pitch come from the race simulation; without them the car idles on display. */
 export interface Drive { ride: RideHeight; steer: number; throttle: number; parked?: boolean; altitude?: number; pitch?: number; /** strength of the glow effects, 0..1 (they fade out with distance, long after the body has been swapped for its stand-in) */ fx?: number }
-export interface CarModel { group: THREE.Group; /** low-detail stand-in for distant cars (a few thousand triangles) */ proxy: { group: THREE.Group; setOutline(on: boolean): void; dispose(): void }; update(t: number, dt: number, d: Drive): void; /** inked outline on/off (it is switched off for distant cars and on slow machines) */ setOutline(on: boolean): void; /** show or hide everything except the flames and ground glow, which stay visible further out than the body */ setBody(on: boolean): void; dispose(): void }
+export interface CarModel { group: THREE.Group; /** the car's own frame inside the group (+z forward): what rides, leans and can be folded up */ shell: THREE.Group; /** low-detail stand-in for distant cars (a few thousand triangles) */ proxy: { group: THREE.Group; setOutline(on: boolean): void; dispose(): void }; update(t: number, dt: number, d: Drive): void; /** inked outline on/off (it is switched off for distant cars and on slow machines) */ setOutline(on: boolean): void; /** show or hide everything except the flames and ground glow, which stay visible further out than the body */ setBody(on: boolean): void; dispose(): void }
 
 /** How hurt each part is, 0..1 (race/damage.ts keeps these): the model shows it in steps, and a part at 0 is gone. */
 export interface DamageView { em: number[]; aero: Record<string, number>; ctl: number }
@@ -352,7 +352,7 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false, { em
   const fxMeshes = new Set<THREE.Object3D>([...flames, ...halos]);
   const syncHulls = () => { for (const h of hulls) h.visible = outlineOn && bodyOn; };
   return {
-    group, proxy,
+    group, proxy, shell: body,
     setOutline(on) { outlineOn = on; syncHulls(); },
     setBody(on) {
       if (on === bodyOn) return;
