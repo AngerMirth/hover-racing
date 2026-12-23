@@ -37,7 +37,7 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padSta
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
 /** A staged race (the opening): the script places the cars, decides how fast time runs, can take the wheel of any car and can take the camera. */
-export interface Stage { race: RaceState; player: number; track: Track; view: ReturnType<typeof buildTrackScene>; camera: THREE.PerspectiveCamera; audio: ReturnType<typeof createAudio>; say(text: string, secs?: number): void; /** shows damage on a car's model at once */ refit(i: number): void; /** the car's model, for effects the script adds to it */ model(i: number): CarModel }
+export interface Stage { race: RaceState; player: number; track: Track; view: ReturnType<typeof buildTrackScene>; camera: THREE.PerspectiveCamera; audio: ReturnType<typeof createAudio>; say(text: string, secs?: number): void; /** shows damage on a car's model at once */ refit(i: number): void; /** the driver has got out: their helmet goes from the cockpit */ unseat(i: number): void; /** the car's model, for effects the script adds to it */ model(i: number): CarModel }
 export interface RaceScript {
   /** once, when the race has been built: place the cars */
   setup(stage: Stage): void;
@@ -45,8 +45,10 @@ export interface RaceScript {
   clock(dt: number, ready: boolean): number;
   /** may change the cars' commands before a step */
   command(cmds: Commands[]): void;
-  /** true if the script is moving the cars itself this step (the simulation is not run) */
-  drive(step: number): boolean;
+  /** true while the script is moving the cars itself (the simulation is not run) */
+  holds(): boolean;
+  /** while it holds: put the cars where they are `dt` seconds of race time on */
+  move(dt: number): void;
   /** after the chase camera has been worked out; `rig` is [camera xyz, target xyz, car xyz, ground]. May move the camera. */
   frame(dt: number, rig: number[], fov: number): void;
   /** the line at the top of the screen */
@@ -119,7 +121,7 @@ export function startRace(o: RaceOptions) {
     mc.fillStyle = '#ffb21e'; mc.strokeStyle = '#000'; mc.lineWidth = 2; mc.beginPath(); mc.arc(...onMap(car.x, car.z), 6, 0, 7); mc.fill(); mc.stroke();
   }
 
-  if (staged) Object.assign(staged, { audio, say, refit: (i: number) => refit(i), model: (i: number) => models[i].full });
+  if (staged) Object.assign(staged, { audio, say, refit: (i: number) => refit(i), unseat: (i: number) => { unseated.add(i); models[i].sig = ''; refit(i); }, model: (i: number) => models[i].full });
   const story = o.story;
   function controls() {
     $('who-you').setAttribute('aria-pressed', String(!ai)); $('who-ai').setAttribute('aria-pressed', String(ai));
@@ -153,7 +155,7 @@ export function startRace(o: RaceOptions) {
   }
   const aiCmd = (i: number, mine: boolean): Commands => { const c = race.cars[i]; return c.finished ? cooldown(c) : pilots[i](race, c, mine ? approach : approaches[i], STEP); };
   function tick() {
-    if (story) { const before = race.cars.map(pose); if (story.drive(STEP)) { prev = before; return; } }
+    if (story?.holds()) return; // a cut-scene: the story moves the cars, frame by frame
     // on the pit road with a stop asked for, the pit assist brakes and steers the car into its box (the driver chooses where to leave the track)
     // B (a stop asked for) hands the car to the AI's pit driving from 520 m before the entry (it eases off the racing line, brakes, takes the entry), then to the pit assist on the road
     const auto = pitReq && !ai && !car.finished && pitApproach(race, car) !== null; if (auto) car.tainted = true;
@@ -164,7 +166,7 @@ export function startRace(o: RaceOptions) {
       return ai || c.finished ? aiCmd(i, true) : player;
     });
     if (ai) ride = cmds[pi].ride; // taking back control keeps the height the AI was using
-    story?.command(cmds);
+    story?.command(cmds); if (story?.holds()) return;
     prev = race.cars.map(pose); step(race, cmds);
     // start lights: five come on one by one, then all go out after a hold that varies from race to race
     const lit = race.countdown <= 0 ? 0 : Math.min(5, Math.floor((startTotal - race.countdown) / 0.5) + 1);
@@ -282,10 +284,11 @@ export function startRace(o: RaceOptions) {
   const skipKey = (e: KeyboardEvent) => { if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) skipIntro(); };
   window.addEventListener('keydown', skipKey); $('racecanvas').addEventListener('pointerdown', skipIntro); card.addEventListener('pointerdown', skipIntro);
   /** a car's model shows damage in steps (see art/car.ts): when any part moves to another step the model is rebuilt to match (a rebuild is rare: a few per race) */
+  const unseated = new Set<number>();
   function refit(i: number) {
     const m = models[i], c = race.cars[i], sig = damageSig(c.dmg); if (sig === m.sig) return;
     view.scene.remove(m.full.group, m.proxy.group); m.full.dispose(); m.proxy.dispose();
-    const full = buildCar(entry.cars[i].build, c.dmg), proxy = full.proxy; view.scene.add(full.group, proxy.group);
+    const full = buildCar(entry.cars[i].build, c.dmg, { empty: unseated.has(i) }), proxy = full.proxy; view.scene.add(full.group, proxy.group);
     const fs: FadeState = { v: m.fs.v, dir: m.fs.dir }, ps: FadeState = { v: m.ps.v, dir: m.ps.dir }; attachFade(full.group, fs); attachFade(proxy.group, ps);
     models[i] = { full, proxy, fs, ps, sig, body: m.body, fvis: m.fvis, pvis: m.pvis };
   }
@@ -356,7 +359,10 @@ export function startRace(o: RaceOptions) {
         bannerFor -= wdt; shake *= Math.exp(-7 * wdt); if (!story) view.pits.update(t, { active: pitReq || car.wantPit || car.road, serving: !!car.pit, dist: ahead(TRACK, car.s, boxS(TRACK, car.bay)), warm: held }); view.tick(wdt); view.update(t, boardInfo); view.country?.tick(wdt);
       }
       // draw between the last two simulation steps so motion stays smooth on any screen
-      const a = Math.min(1, acc / STEP);
+      let a = Math.min(1, acc / STEP);
+      // a cut-scene places the cars for exactly this moment, so they, the camera and what it looks at all agree
+      const held2 = !!story?.holds();
+      if (held2) { if (!paused) story!.move(wdt); prev = race.cars.map(pose); a = 1; acc = 0; }
       const me = placeCar(pi, a, wdt, paused, true), { x, y, z, h, ground, speed } = me;
       const forward = car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
       if (!paused) {
@@ -391,7 +397,7 @@ export function startRace(o: RaceOptions) {
           const k = 1 - Math.exp(-6 * Math.min(dt, 0.05)); blurAcc += (Math.max(0, (speed - blurPrev) / Math.max(dt, 1e-3)) - blurAcc) * k; blurPrev = speed;
           const want = Math.min(1, Math.max(0, (speed - 22) / 65) * 0.7 + Math.min(1, blurAcc / 14) * 0.4 * Math.min(1, speed / 10));
           blurS += (want - blurS) * (1 - Math.exp(-5 * Math.min(dt, 0.05)));
-          if (story && wdt <= 0) blurS = 0; // held still, nothing is streaking past
+          if (story && (wdt <= 0 || held2)) blurS = 0; // held still or watched from outside: nothing streaks past
           blurAmt = prefs.blur && quality.step < 2 ? blurS * 0.055 : 0;
           animeAmt = prefs.anime ? Math.min(1, Math.max(0, (blurS - 0.15) / 0.8)) : 0;
           if (blurAmt > 0.004) { camera.updateMatrixWorld(); const v = new THREE.Vector3(x, y + 0.6, z).project(camera); blurX = v.x * 0.5 + 0.5; blurY = v.y * 0.5 + 0.5; }
@@ -400,7 +406,7 @@ export function startRace(o: RaceOptions) {
         if (story) { story.frame(dt, rig, camera.fov); view.follow(camera.position); }
         // gantry beams would hang between the camera and the car, so they step aside as it passes
         for (const g of view.gantries) { const d = ((car.s - g.s) % TRACK.length + TRACK.length) % TRACK.length; g.top.visible = !(d < back + 6 || d > TRACK.length - 3); }
-        view.streak(x, y, z, car.vx, car.vz, wdt > 0 ? Math.max(0, (speed - 28) / 45) : 0, wdt, mode === 'follow');
+        view.streak(x, y, z, car.vx, car.vz, wdt > 0 && !held2 ? Math.max(0, (speed - 28) / 45) : 0, wdt, mode === 'follow');
         view.lens(o.renderer.domElement.height, fov);
         // the cars disturb the world (all from sim state, never written back): broken ground and big slides throw dust, a launch from rest kicks up grit,
         // landings thump a ring of dust, and a car riding along a barrier throws a stream of sparks

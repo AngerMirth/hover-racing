@@ -87,7 +87,8 @@ function outlineDiagram(group: THREE.Group, glass: THREE.Material, skip: Set<THR
   return { hull, canopy, parts, tint };
 }
 
-export function buildCar(b: CarBuild, damage: boolean | DamageView = false): CarModel {
+/** `empty` leaves the driver out of the cockpit (they have climbed out) */
+export function buildCar(b: CarBuild, damage: boolean | DamageView = false, { empty = false } = {}): CarModel {
   const damaged = damage === true, dv = typeof damage === 'object' ? damage : null;
   const L = LIVERIES[b.livery], feeder = b.finish === 'feeder', r = rng(b.number * 13 + 1), H = HULLS[b.chassis], P = PANELS[b.mount];
   const group = new THREE.Group(), body = new THREE.Group(), ground = new THREE.Group();
@@ -154,8 +155,10 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
   add(mesh(loft(H.st), M.hull));
   const cz = H.cockpit, dk = H.deck;
   add(mesh(loft([[cz - 0.75, 0.12, dk, dk - 0.2, 2], [cz - 0.35, 0.31, dk + 0.34, dk - 0.2, 2], [cz + 0.15, 0.29, dk + 0.28, dk - 0.2, 2.2], [cz + 0.85, 0.04, dk - 0.05, dk - 0.2, 2]]), M.glass));
-  add(mesh(new THREE.SphereGeometry(0.155, 24, 18), M.accent, 0, dk + 0.1, cz - 0.18));
-  add(mesh(new THREE.SphereGeometry(0.158, 24, 10, 0.35, 2.45, 1.15, 0.55), M.dark, 0, dk + 0.1, cz - 0.18));
+  if (!empty) { // the driver's helmet and visor
+    add(mesh(new THREE.SphereGeometry(0.155, 24, 18), M.accent, 0, dk + 0.1, cz - 0.18));
+    add(mesh(new THREE.SphereGeometry(0.158, 24, 10, 0.35, 2.45, 1.15, 0.55), M.dark, 0, dk + 0.1, cz - 0.18));
+  }
   add(tube([[-0.32, dk - 0.08, cz - 0.4], [-0.23, dk + 0.28, cz - 0.42], [0, dk + 0.39, cz - 0.43], [0.23, dk + 0.28, cz - 0.42], [0.32, dk - 0.08, cz - 0.4]], 0.032, feeder ? M.metal : M.dark));
   add(tube([[0, dk + 0.39, cz - 0.4], [0, dk + 0.3, cz + 0.15], [0, dk - 0.02, cz + 0.8]], 0.016, M.dark));
   add(tube([[0.1, dk - 0.1, cz + 1.0], [0.12, dk + 0.12, cz + 0.9], [0.12, dk + 0.34, cz + 0.72]], 0.008, M.dark));

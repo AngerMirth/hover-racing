@@ -539,7 +539,7 @@ async function start() {
     markDirty(); void doSave();
   }
   function openSetup() { clearScreen(); setup.open(); }
-  function startStory() {
+  function startStory(fromCrash = false) {
     clearScreen(); show();
     const w = save.world!, me = save.career.driver, st = save.story;
     const player = { name: me.name, look: { ...readLook(save.look), wear: st?.suit ?? suitNamed('gold') } };
@@ -550,7 +550,7 @@ async function start() {
     const at = performance.now(), mine = ++starting;
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (mine !== starting) return;
-      story = createStory({ player, rival, owner: OWNER_LOOK, root: $('race'), done: endStory });
+      story = createStory({ player, rival, owner: OWNER_LOOK, fromCrash, root: $('race'), done: endStory });
       race = startRace({ story, card: { at }, intro: false, layout: BUSH, laps: 1, seed: 20261223, field, renderer, environment: scene.environment, build: clone(field.field[0].entry.build), driver, ride: 'medium', ai: false, approach: 'balanced', read: input.read, onQuality: () => sizeRace() });
       Object.assign((window as unknown as { __hover: object }).__hover, { race, story }); sizeRace();
     }));
@@ -669,7 +669,7 @@ async function start() {
     ['Garage screens', [['Configure car', () => { toGarage(); openPanel('configure'); }], ['Standings', () => { toGarage(); openStandings(); }]]],
     ['Race weekend', [['Trackside garage', () => toTrack()], ['Practice qualifying', () => practice(true)], ['Practice race', () => practice(false)]]],
     ['Test runs', [['Drive: Kestrel Ridge', () => testRun(0)], ['Drive: Proving Loop', () => testRun(1)], ['AI drives: Kestrel', () => testRun(0, true)], ['AI drives: Proving', () => testRun(1, true)]]],
-    ['The opening', [['Create driver and rival', openSetup], ['Opening race', startStory]]],
+    ['The opening', [['Create driver and rival', openSetup], ['Opening race', () => startStory()], ['Crash cut-scene', () => startStory(true)]]],
     ['Other', [['Handbook', () => { dbgOpen(false); book.open(); }]]],
   ];
   for (const [title, list] of PLACES) {
