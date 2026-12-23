@@ -15,7 +15,7 @@ import { bakeFarShadow } from '../race/farshadow.ts';
 import { createSpeedBlur } from '../art/speedblur.ts';
 import { createAnimeFx } from '../art/anime.ts';
 import { SUN, SHADOW_DIST, SHADOW_HALF, SHADOW_MAP, buildTrackScene } from '../race/view.ts';
-import { carSound, createAudio, engineVoice } from './audio.ts';
+import { carSound, createAudio, engineVoice, type RivalSound } from './audio.ts';
 import { EMITTER_MODELS, ENGINE_MODELS } from '../core/models.ts';
 import { type Damage, describe, rebuildCost, repairPlan } from '../race/damage.ts';
 import { money } from '../core/parts.ts';
@@ -89,6 +89,18 @@ export function startRace(o: RaceOptions) {
     const early = { race, player: pi, track: TRACK, view, camera } as Stage; staged = early; o.story.setup(early);
   }
   const audio = createAudio(carSound(o.build.engines.map((e) => engineVoice(ENGINE_MODELS[e], ENGINE_LOOKS[e].voice)), car.eff.topSpeed, EMITTER_MODELS[o.build.emitterModel ?? 'emitter']));
+  const muscles = entry.cars.map((c) => c.build.engines.reduce((t, e) => t + engineVoice(ENGINE_MODELS[e]).muscle, 0) / c.build.engines.length);
+  /** The other cars as heard from this one: where they are, and whether the gap is closing. */
+  function around(): RivalSound[] {
+    const fx = Math.sin(car.heading), fz = Math.cos(car.heading), list: RivalSound[] = [];
+    race.cars.forEach((c, i) => {
+      if (i === pi) return;
+      const dx = c.x - car.x, dz = c.z - car.z, dist = Math.hypot(dx, dz);
+      if (dist > 60) return;
+      list.push({ id: c.id, muscle: muscles[i], dist, pan: (-dx * fz + dz * fx) / Math.max(4, dist), closing: -((c.vx - car.vx) * dx + (c.vz - car.vz) * dz) / Math.max(1, dist), ahead: dx * fx + dz * fz, throttle: c.finished ? 0.3 : c.throttle });
+    });
+    return list;
+  }
   let pitReq = false, ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z, car.vx, car.vz), shake = 0, banner = '', bannerFor = 0, count = -1, startTotal = race.countdown, done = false, t = 0;
   const wasAir = new Map<string, boolean>();
   let warm = 0, mode: CamMode = 'follow', zoom = 1, showFps = fpsPref(), fpsAcc = 0, fpsN = 0, towerClock = 0, boardClock = 0, boardInfo: { lap: string; rows: string[] } | undefined, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
@@ -443,7 +455,7 @@ export function startRace(o: RaceOptions) {
       for (let i = 0; i < N; i++) if (i !== pi) placeCar(i, a, wdt, paused, false);
       if (!paused) {
         const load = Math.abs(car.steer) * Math.min(1, Math.max(0, (speed - 9) / 17));
-        audio?.drive({ speed: wdt > 0 ? speed : 0, throttle: wdt > 0 ? car.throttle : 0, power: car.power, load, slide: car.slide, rough: roughness(TRACK, car.s, car.lat) * (car.airborne ? 0 : 1) });
+        audio?.drive({ speed: wdt > 0 ? speed : 0, throttle: wdt > 0 ? car.throttle : 0, power: car.power, load, slide: car.slide, rough: roughness(TRACK, car.s, car.lat) * (car.airborne ? 0 : 1), airborne: car.airborne, compression: car.compression, edge: Math.max(0, Math.min(1, (Math.abs(car.lat) - halfAt(TRACK, car.s) + 5) / 4)), rivals: wdt > 0 ? around() : [] });
         const order = standings(), pos = order.indexOf(car) + 1;
         $('speed').textContent = String(Math.round(speed * 3.6)); doll.update(car.dmg);
         boardClock -= dt; if (boardClock <= 0) { boardClock = 0.5; boardInfo = { lap: `LAP ${Math.max(1, order[0].lap)}/${LAPS}`, rows: order.slice(0, 6).map((c, i) => `${String(i + 1).padStart(2)}  ${c === car ? 'YOU' : (names.get(c.id) ?? '').toUpperCase().slice(0, 13)}`) }; }
