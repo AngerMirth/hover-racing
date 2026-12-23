@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cornerCut, createRevs, doppler, engineVoice, firing, pulling, thrusterNote } from '../src/app/audio.ts';
+import { cornerCut, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
 import { ENGINE_MODELS } from '../src/core/models.ts';
 
 test('engine stats decide the sound: heavy shove is muscle car, long legs are race V6', () => {
@@ -35,4 +35,10 @@ test('a passing car bends up as it closes and down as it goes, within limits', (
   assert.ok(doppler(10) > 1 && doppler(-10) < 1);
   assert.equal(doppler(0), 1);
   assert.ok(doppler(500) <= 1.2 && doppler(-500) >= 0.82);
+});
+
+test('flipped: the turbine stays low however hard it is revved, and road revs climb quickly from a standstill', () => {
+  assert.ok(spoolNote(5, 1, 1) < 320);
+  assert.ok(spoolNote(1, 0.5, 0) > spoolNote(0, 0.5, 0) * 1.6);
+  assert.ok(roadRevs(0) < 0.2 && roadRevs(0.3) > 0.4 && roadRevs(1) <= 0.9);
 });

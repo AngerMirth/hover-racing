@@ -33,7 +33,7 @@ import { STEP, createRace, setRide, step, type RaceState } from '../race/sim.ts'
 import { createAi } from '../race/ai.ts';
 import { createSponsors } from './sponsorWin.ts';
 import { createHandbook } from './handbook.ts';
-import { prefs, setPref } from './prefs.ts';
+import { paintPrefs, prefs, setPref } from './prefs.ts';
 const CIRCUITS = [KESTREL, PROVING];
 type WhereKind = 'hq' | 'garage' | 'staff' | 'inventory' | 'office' | 'lab' | 'setup' | 'trackside' | 'home' | 'person' | 'quali' | 'race';
 // each kind of place has its own colour and sign, so it reads at a glance before the words do
@@ -567,7 +567,7 @@ async function start() {
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
   press('pitbtn', () => race?.togglePit()); press('again', () => go(lastAi)); press('leave', leave); press('quit', () => { if (story) return endStory(); if (race?.playerHome()) { setPause(false); race.closeOut(); } else leave(); });
-  press('who-you', () => race?.setAi(false)); press('who-ai', () => race?.setAi(true)); press('mute', () => (race ? race.mute() : setPref('sound', !prefs.sound))); press('view', () => race?.cycleView()); press('anime', () => (race ? race.toggleAnime() : setPref('anime', !prefs.anime))); press('blur', () => (race ? race.toggleBlur() : setPref('blur', !prefs.blur))); press('racepause', () => setPause(true));
+  press('dbg-revs', () => setPref('turbine', !prefs.turbine)); press('who-you', () => race?.setAi(false)); press('who-ai', () => race?.setAi(true)); press('mute', () => (race ? race.mute() : setPref('sound', !prefs.sound))); press('view', () => race?.cycleView()); press('anime', () => (race ? race.toggleAnime() : setPref('anime', !prefs.anime))); press('blur', () => (race ? race.toggleBlur() : setPref('blur', !prefs.blur))); press('racepause', () => setPause(true));
   document.querySelectorAll<HTMLButtonElement>('#approaches button').forEach((b) => (b.onclick = () => { race?.setApproach(b.dataset.a as 'balanced'); b.blur(); }));
   const stands = new THREE.Group(); scene.add(stands);
   const steel = toon({ color: '#f0b030', spec: 0.6, size: 0.9 }), grey = toon({ color: '#4a5262', spec: 0.5, size: 0.92 });
@@ -640,6 +640,7 @@ async function start() {
   press('fps', () => { if (race) race.toggleFps(); else { wkFps = !wkFps; setFpsPref(wkFps); fpsN = 0; fpsT = 0; wkShow(); } }); wkShow();
 
   // ---- debug panel: testing tools, on every screen. Nothing here is part of the game.
+  paintPrefs();
   const dbg = $('debug'), dbgTab = $('dbg-tab'), dbgNote = (m: string) => ($('dbg-note').textContent = m);
   const dbgOpen = (on: boolean) => { dbg.classList.toggle('open', on); dbg.toggleAttribute('inert', !on); dbgTab.setAttribute('aria-expanded', String(on)); if (!on) dbgNote(''); };
   press('dbg-tab', () => dbgOpen(!dbg.classList.contains('open'))); press('dbg-x', () => dbgOpen(false));
