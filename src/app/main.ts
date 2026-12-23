@@ -28,10 +28,12 @@ import { PROVING, createTrack } from '../race/track.ts';
 import { STEP, createRace, setRide, step, type RaceState } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
 import { createSponsors } from './sponsorWin.ts';
+import { createHandbook } from './handbook.ts';
+import { prefs, setPref } from './prefs.ts';
 const CIRCUITS = [KESTREL, PROVING];
-type WhereKind = 'hq' | 'garage' | 'staff' | 'inventory' | 'office' | 'lab' | 'setup' | 'trackside' | 'home' | 'person' | 'quali' | 'race' | 'saves';
+type WhereKind = 'hq' | 'garage' | 'staff' | 'inventory' | 'office' | 'lab' | 'setup' | 'trackside' | 'home' | 'person' | 'quali' | 'race';
 // each kind of place has its own colour and sign, so it reads at a glance before the words do
-const WHERE_COLOUR: Record<WhereKind, string> = { hq: '#e2a336', garage: '#ff8a3d', staff: '#7fd86a', inventory: '#c9a36b', office: '#7aa7ff', lab: '#b98cff', setup: '#ff8a3d', trackside: '#19d3c5', home: '#ff86ad', person: '#ff86ad', quali: '#ffd23d', race: '#ff5a48', saves: '#aab4c6' };
+const WHERE_COLOUR: Record<WhereKind, string> = { hq: '#e2a336', garage: '#ff8a3d', staff: '#7fd86a', inventory: '#c9a36b', office: '#7aa7ff', lab: '#b98cff', setup: '#ff8a3d', trackside: '#19d3c5', home: '#ff86ad', person: '#ff86ad', quali: '#ffd23d', race: '#ff5a48' };
 const WHERE_ICON: Record<WhereKind, string> = {
   hq: '<path d="M4 20V9l8-5 8 5v11M9 20v-6h6v6"/>',
   garage: '<path d="M14.5 6.5a4 4 0 0 0 5 5L10 21a2.1 2.1 0 0 1-3-3l9.5-9.5M14.5 6.5a4 4 0 0 1 4-3.5l-2.3 2.6 2.2 2.2L21 5.5a4 4 0 0 1-1.5 6"/>',
@@ -45,7 +47,6 @@ const WHERE_ICON: Record<WhereKind, string> = {
   person: '<path d="M12 4a4 4 0 1 0 0 8 4 4 0 1 0 0-8M4 21a8 8 0 0 1 16 0"/>',
   quali: '<path d="M12 6a7.5 7.5 0 1 0 0 15 7.5 7.5 0 1 0 0-15M12 9.5v4l2.5 2M9 2.5h6"/>',
   race: '<path d="M5 22V3M5 4h14l-3 4.5 3 4.5H5M9.5 4v9M14 4v9M5 8.5h11"/>',
-  saves: '<path d="M4 4h13l3 3v13H4zM8 4v5h7V4M7 20v-6h10v6"/>',
 };
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
@@ -65,7 +66,7 @@ import { hash } from '../world/rng.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 let save: SaveGame = ensureWorld(readLocal() ?? newSave());
-let dirty = false, paused = false, inspect = false, view: 'workshop' | 'saves' = 'workshop';
+let dirty = false, paused = false, inspect = false;
 const build = () => save.career.team.entries[0].build;
 
 async function start() {
@@ -89,6 +90,12 @@ async function start() {
   Object.assign((window as unknown as { __hover: object }).__hover, { orbit: (y: number, p: number, d: number) => { yaw = y; pitch = p; dist = d; spin = false; }, fz: (v: number | null) => dio._fz(v), proj: (x: number, y: number, z: number) => { const v = new THREE.Vector3(x, y, z).project(camera), r = renderer.domElement.getBoundingClientRect(); return [r.left + (v.x * 0.5 + 0.5) * r.width, r.top + (-v.y * 0.5 + 0.5) * r.height]; }, venue: (v: 'hq' | 'circuit') => { dio.setVenue(v); modeUi(); }, skip: (n: number) => { t += n; }, visit: (seed: number) => shop.newVisit(seed, t), reduce: (on: boolean) => shop.reduce(on), look: (to: LookTarget) => shop.look(to, t), focus: (on: boolean) => shop.focus(on, true), home: () => home, decor: () => decor, raceScene: () => race?.scene ?? null, raceView: () => race?.view ?? null, raceCamera: () => race?.camera ?? null }); // test hooks
   let race: ReturnType<typeof startRace> | null = null;
   const input = createInput({ ride: () => { if (race) return race.cycleRide(nextRide); save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused, pit: () => race?.togglePit() });
+  // the Handbook holds the game still while it is open, and gives it back as it found it
+  const book = createHandbook({
+    save: () => save, write: () => void doSave(),
+    opened: () => { paused = true; race?.pause(true); input.clear(); homeKeys.clear(); },
+    closed: () => { if ($('pause').hidden) { paused = false; race?.pause(false); } else $('resume').focus(); },
+  });
   const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: !inspect });
 
   function setPause(v: boolean) { paused = v; race?.pause(v); $('quit').hidden = !race; $('pause').hidden = !v; input.clear(); document.body.classList.toggle('paused', v); if (v) $('resume').focus(); else (document.activeElement as HTMLElement | null)?.blur(); }
@@ -133,7 +140,7 @@ async function start() {
   type SayOpts = { look?: LookTarget; talk?: boolean };
   let unsaid: [Line, SayOpts] | null = null; // said while the player is somewhere else (or the car is being configured, and she is out of the picture): kept for when they are next in the garage
   /** she only speaks to someone who is in the garage with her: not from across the facility */
-  const inGarage = () => view === 'workshop' && !race && !homeOn && (!d3 || roomNow === 'garage');
+  const inGarage = () => !race && !homeOn && (!d3 || roomNow === 'garage');
   let wasInGarage = false, greetAt = 0;
   const say = (l: Line, o: SayOpts = {}) => {
     if (inspect || !inGarage()) { unsaid = [l, o]; return; }
@@ -238,13 +245,13 @@ async function start() {
     for (const r of dio.rooms()) { const b = document.createElement('button'); b.className = 'roomchip'; b.textContent = r.name; b.onclick = () => { setFocus(r.id); b.blur(); }; b.onmouseenter = () => (roomHover = r.id); b.onmouseleave = () => (roomHover = null); chipEls.set(r.id, b); box.append(b); }
   }
   tap('roomback', () => setFocus(null));
-  addEventListener('keydown', (e) => { if (e.code !== 'Escape' || view !== 'workshop' || race || paused || !inspect) return; e.stopImmediatePropagation(); e.preventDefault(); openPanel(null); }, true);
-  addEventListener('keydown', (e) => { if (e.code !== 'Escape' || view !== 'workshop' || race || !d3 || inspect || paused || !roomNow) return; e.stopPropagation(); e.preventDefault(); if (panel) openPanel(null); else setFocus(null); }, true);
+  addEventListener('keydown', (e) => { if (e.code !== 'Escape' || race || paused || !inspect) return; e.stopImmediatePropagation(); e.preventDefault(); openPanel(null); }, true);
+  addEventListener('keydown', (e) => { if (e.code !== 'Escape' || race || !d3 || inspect || paused || !roomNow) return; e.stopPropagation(); e.preventDefault(); if (panel) openPanel(null); else setFocus(null); }, true);
 
   // ---- camera: the workshop pose (drag to turn the car on its cradles) or the free Inspect camera (drag to orbit, wheel to zoom, car hovers)
   const el = renderer.domElement;
   let drag: { x: number; y: number } | null = null;
-  el.addEventListener('pointerdown', (e) => { if (view !== 'workshop' || race || paused || homeOn) return; drag = { x: e.clientX, y: e.clientY }; spin = false; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointerdown', (e) => { if (race || paused || homeOn) return; drag = { x: e.clientX, y: e.clientY }; spin = false; el.setPointerCapture(e.pointerId); });
   el.addEventListener('pointermove', (e) => {
     if (!drag || paused) return;
     if (inspect) { yaw -= (e.clientX - drag.x) * 0.008; pitch = Math.min(1.45, Math.max(-0.02, pitch + (e.clientY - drag.y) * 0.006)); } else carYaw += (e.clientX - drag.x) * 0.01;
@@ -252,13 +259,13 @@ async function start() {
   });
   let downAt: { x: number; y: number } | null = null; const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   const HOTS = ['hot-track', 'hot-standings', 'hot-configure', 'hot-report', 'hot-store', 'hot-fin'];
-  const overMech = (e: PointerEvent) => { if (!d3 || inspect || view !== 'workshop' || race || homeOn) return false; const b = el.getBoundingClientRect(); ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(ndc, camera); return dio.pick(ray); };
+  const overMech = (e: PointerEvent) => { if (!d3 || inspect || race || homeOn) return false; const b = el.getBoundingClientRect(); ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(ndc, camera); return dio.pick(ray); };
   el.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY }; });
   const rayAt = (e: PointerEvent) => { const b = el.getBoundingClientRect(); ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(ndc, camera); return ray; };
-  const roomAt = (e: PointerEvent): RoomId | null => (d3 && !inspect && view === 'workshop' && !race && !homeOn ? dio.pickRoom(rayAt(e)) : null);
+  const roomAt = (e: PointerEvent): RoomId | null => (d3 && !inspect && !race && !homeOn ? dio.pickRoom(rayAt(e)) : null);
   /** the button whose object is under the pointer (only buttons on screen count, so a click always does what a visible button says) */
   const hotAt = (e: PointerEvent): string | null => {
-    if (!d3 || inspect || confP > 0 || view !== 'workshop' || race || homeOn) return null;
+    if (!d3 || inspect || confP > 0 || race || homeOn) return null;
     const ids = HOTS.filter((id) => getComputedStyle($(id)).display !== 'none').map((id) => id.slice(4)), hit = dio.pickHot(rayAt(e), ids); return hit ? `hot-${hit}` : null;
   };
   const hover = (hot: string | null) => { for (const id of HOTS) $(id).classList.toggle('hov', id === hot); };
@@ -273,7 +280,7 @@ async function start() {
     downAt = null; drag = null;
   });
   el.addEventListener('pointercancel', () => (drag = null));
-  el.addEventListener('wheel', (e) => { if (view !== 'workshop' || race || paused || !inspect) return; e.preventDefault(); dist = Math.min(d3 ? 12 : 18, Math.max(6, dist + e.deltaY * 0.008)); }, { passive: false }); // the workshop's walls
+  el.addEventListener('wheel', (e) => { if (race || paused || !inspect) return; e.preventDefault(); dist = Math.min(d3 ? 12 : 18, Math.max(6, dist + e.deltaY * 0.008)); }, { passive: false }); // the workshop's walls
   const rides = $('rides');
   function modeUi() {
     $('shop').dataset.gate = d3 ? '1' : '0'; if (!d3) setFocus(null); buildChips(); if (roomNow && !dio.rooms().some((r) => r.id === roomNow)) setFocus(null);
@@ -294,7 +301,7 @@ async function start() {
   const decor = createDecor({ home, el, camera, root: $('decor'), layout: () => home.layout, commit: (l) => { const h = readHomes(save.home); h.by[l.flat] = l; h.at = l.flat; save.home = h; markDirty(); home.apply(l); }, switchHome: (flat) => { const h = readHomes(save.home); h.at = flat; save.home = h; markDirty(); home.apply(h.by[flat] ?? defaultHome(flat)); $('hometitle').textContent = home.plan.name; modeUi(); }, setOpen: (on) => { $('shop').classList.toggle('deco', on); $('homedeco').textContent = on ? 'Done' : 'Decorate'; } });
   const creator = createCreator({ home, el, root: $('creator'), commit: (l) => { save.look = l; markDirty(); }, setOpen: (on) => { $('shop').classList.toggle('char', on); } });
   tap('homechar', () => { if (creator.active()) creator.close(); else { if (decor.active()) decor.close(); creator.open(); } });
-  const setHome = (on: boolean) => { if (!on) { creator.close(); homePrompt = ''; $('homeprompt').hidden = true; } if (on && (view !== 'workshop' || dio.venue() !== 'hq' || inspect)) return; if (on) confP = 0; if (!on) decor.close(); homeOn = on; homeKeys.clear(); if (on) { setFocus(null); home.setLook(readLook(save.look)); { const h = readHomes(save.home); home.apply(h.by[h.at] ?? defaultHome(h.at)); $('hometitle').textContent = home.plan.name; } } modeUi(); };
+  const setHome = (on: boolean) => { if (!on) { creator.close(); homePrompt = ''; $('homeprompt').hidden = true; } if (on && (dio.venue() !== 'hq' || inspect)) return; if (on) confP = 0; if (!on) decor.close(); homeOn = on; homeKeys.clear(); if (on) { setFocus(null); home.setLook(readLook(save.look)); { const h = readHomes(save.home); home.apply(h.by[h.at] ?? defaultHome(h.at)); $('hometitle').textContent = home.plan.name; } } modeUi(); };
   tap('homedeco', () => { if (decor.active()) decor.close(); else decor.open(); });
   let homePrompt = ''; tap('homeprompt', () => home.interact());
   tap('gohome', () => setHome(true)); tap('homeback', () => setHome(false));
@@ -305,19 +312,10 @@ async function start() {
     for (const r of ['low', 'medium', 'high'] as const) { const b = document.createElement('button'); b.dataset.r = r; b.textContent = r === 'medium' ? 'Mid' : r[0].toUpperCase() + r.slice(1); b.onclick = () => { save.settings.rideHeight = r; markDirty(); hud(); b.blur(); }; rides.append(b); }
 
   // ---- views
-  function show(v: typeof view) {
-    const entering = v === 'workshop' && view !== 'workshop'; view = v;
-    for (const id of ['workshop', 'saves'] as const) $(id).hidden = id !== v;
-    const sb = $('tab-saves'); sb.setAttribute('aria-pressed', String(v === 'saves')); sb.textContent = v === 'saves' ? '\u25C2 Back to the game' : 'Saves and controls';
-    if (v === 'workshop') { $('shopcar').prepend(el); weekendUi(); }
-    if (entering) shop.newVisit((Math.random() * 1e9) | 0, t);
-    resize();
-  }
+  /** back to the workshop scene from wherever the player was; `entering` starts a new visit to it */
+  function show() { $('shopcar').prepend(el); weekendUi(); resize(); }
   // scene changes cover the screen with an ink sweep (a plain cut under reduced motion); the swap happens while it is covered
   const ink = $('ink'); let routing = false;
-  function route(id: typeof view) {
-    if (id !== view) sweep(() => show(id));
-  }
   function sweep(swap: () => void) {
     if (routing) return;
     if (rm.matches || !ink.animate) { swap(); return; }
@@ -326,7 +324,6 @@ async function start() {
     setTimeout(() => { swap(); ink.animate([{ transform: at('0%') }, { transform: at('120%') }], { duration: 270, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' }); }, 240);
     setTimeout(() => { ink.getAnimations().forEach((a) => a.cancel()); routing = false; }, 540);
   }
-  $('tab-saves').onclick = () => { $('tab-saves').blur(); route(view === 'saves' ? 'workshop' : 'saves'); };
 
   // ---- season: the championship decides the order of events; the player decides when to move on
   function seasonRound() {
@@ -433,7 +430,7 @@ async function start() {
     if (!save.world) return; openPanel(null);
     const fresh = standWin.hidden || standTo === 0;
     standWin.hidden = false; standTo = 1; renderSeason(); if (message) $('s-note').textContent = message;
-    if (view !== 'workshop' || !d3 || race || homeOn || el.getBoundingClientRect().width < 600) { standFly = false; standBox.removeAttribute('style'); standK = 1; standWin.className = 'plain arrived'; screen.update(false); return; }
+    if (!d3 || race || homeOn || el.getBoundingClientRect().width < 600) { standFly = false; standBox.removeAttribute('style'); standK = 1; standWin.className = 'plain arrived'; screen.update(false); return; }
     if (fresh) { standFly = true; standWin.className = 'fly'; bubble.classList.remove('show'); fitStandings(); }
     if (rm.matches) { standK = 1; standWin.className = 'fly arrived'; }
   }
@@ -524,12 +521,12 @@ async function start() {
     drawRaceCard(qual); const at = performance.now(), mine = ++starting;
     requestAnimationFrame(() => requestAnimationFrame(() => { if (mine === starting) start(at); }));
   }
-  function leave() { if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show('workshop'); if (was) shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); checkFolded(); }
+  function leave() { if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(); if (was) shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); checkFolded(); }
   function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(renderScale()); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
   press('pitbtn', () => race?.togglePit()); press('again', () => go(lastAi)); press('leave', leave); press('quit', () => { if (race?.playerHome()) { setPause(false); race.closeOut(); } else leave(); });
-  press('who-you', () => race?.setAi(false)); press('who-ai', () => race?.setAi(true)); press('mute', () => race?.mute()); press('view', () => race?.cycleView()); press('anime', () => race?.toggleAnime()); press('blur', () => race?.toggleBlur()); press('racepause', () => setPause(true));
+  press('who-you', () => race?.setAi(false)); press('who-ai', () => race?.setAi(true)); press('mute', () => (race ? race.mute() : setPref('sound', !prefs.sound))); press('view', () => race?.cycleView()); press('anime', () => (race ? race.toggleAnime() : setPref('anime', !prefs.anime))); press('blur', () => (race ? race.toggleBlur() : setPref('blur', !prefs.blur))); press('racepause', () => setPause(true));
   document.querySelectorAll<HTMLButtonElement>('#approaches button').forEach((b) => (b.onclick = () => { race?.setApproach(b.dataset.a as 'balanced'); b.blur(); }));
   const stands = new THREE.Group(); scene.add(stands);
   const steel = toon({ color: '#f0b030', spec: 0.6, size: 0.9 }), grey = toon({ color: '#4a5262', spec: 0.5, size: 0.92 });
@@ -553,7 +550,8 @@ async function start() {
   new ResizeObserver(resize).observe($('shopcar'));
 
   // ---- pause, fullscreen, saving
-  $('pausebtn').onclick = () => setPause(true); $('resume').onclick = () => setPause(false);
+  $('bookbtn').onclick = () => { $('bookbtn').blur(); book.open(); }; $('pausebook').onclick = () => book.open();
+  $('resume').onclick = () => setPause(false);
   document.addEventListener('visibilitychange', () => { if (document.hidden) setPause(true); });
   $('full').onclick = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { $('savestate').textContent = 'Fullscreen is not available here'; } };
   // TESTING TOGGLE: the facility level (0 = garage, 1 = + staff wing, 2 = + office wing). It will come from sponsorship and league progress once the finance system exists; until then the player flips it here.
@@ -568,7 +566,7 @@ async function start() {
   const backup = $<HTMLTextAreaElement>('backup'), note = (m: string) => ($('savemsg').textContent = m);
   function newGame() {
     clearScreen(); save = ensureWorld(newSave()); pendingRepair = null; unsaid = null; moneyNews = []; bubble.classList.remove('show');
-    refresh(); show('workshop'); modeUi(); setFocus(null); void doSave(); $('savestate').textContent = 'New game';
+    refresh(); show(); modeUi(); setFocus(null); void doSave(); $('savestate').textContent = 'New game';
   }
   $('gameover-new').onclick = () => { $('gameover').hidden = true; newGame(); };
   /** out of money with no lender left: the career is over. Shown once the player is back from the race. */
@@ -582,7 +580,7 @@ async function start() {
   $('copy').onclick = async () => { backup.value = JSON.stringify(save); try { await navigator.clipboard.writeText(backup.value); note('Backup copied. Paste it into a text file to keep it.'); } catch { backup.select(); note('Copy is blocked here. The text is selected: press Ctrl+C or Cmd+C.'); } };
   $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = ensureWorld(s); moneyNews = []; markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); };
 
-  $('loading').hidden = true; show('workshop'); modeUi(); moneyTick(); refresh(); backup.value = JSON.stringify(save); checkFolded();
+  $('loading').hidden = true; show(); modeUi(); moneyTick(); refresh(); backup.value = JSON.stringify(save); checkFolded();
   if (!ensureEcon(save).contracts.length && !moneyNews.length) say({ text: 'We have no sponsors signed. The Sponsors button by the cash shows who is offering.', mood: 'focused', gesture: 'nod' }, { look: 'viewer' });
   $('savestate').textContent = save.savedAt ? 'Save loaded' : 'New game';
   readCloud().then((s) => { if (s && s.savedAt > save.savedAt && !dirty) { save = ensureWorld(s); moneyNews = []; moneyTick(); refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); } });
@@ -604,10 +602,10 @@ async function start() {
     setPause(false); closeStandings(true); fin.close(); spons.close(); if (homeOn) setHome(false);
     openPanel(null); confP = 0; awayAtHq = false;
   }
-  const toHq = () => { clearScreen(); awayAtHq = atWeekend(); show('workshop'); modeUi(); setFocus(null); };
+  const toHq = () => { clearScreen(); awayAtHq = atWeekend(); show(); modeUi(); setFocus(null); };
   const toRoom = (room: RoomId) => { const need = { garage: 0, staff: 1, inventory: 2, office: 3, lab: 4 }[room]; toHq(); if (facility < need) setFacility(need); setFocus(room); };
   /** the garage in whichever place the season has the team (HQ or trackside) */
-  const toGarage = () => { clearScreen(); show('workshop'); modeUi(); if (!atEvent()) setFocus('garage'); };
+  const toGarage = () => { clearScreen(); show(); modeUi(); if (!atEvent()) setFocus('garage'); };
   /** travels to the next round if the team is at HQ (this is a real step in the season) */
   function toTrack(): boolean {
     toGarage();
@@ -615,14 +613,14 @@ async function start() {
     if (!atEvent()) { save.world = advance(save.world!, { type: 'travelToNext' }).world; markDirty(); weekendUi(); }
     return true;
   }
-  const practice = (qual: boolean) => { clearScreen(); if (!nextRound(save.world!)) { dbgNote('The season is over: there is no next round.'); return; } show('workshop'); go(false, true, qual, true); };
-  const testRun = (circuit: number, ai = false) => { clearScreen(); show('workshop'); modeUi(); testCircuit = circuit; go(ai); };
+  const practice = (qual: boolean) => { clearScreen(); if (!nextRound(save.world!)) { dbgNote('The season is over: there is no next round.'); return; } show(); go(false, true, qual, true); };
+  const testRun = (circuit: number, ai = false) => { clearScreen(); show(); modeUi(); testCircuit = circuit; go(ai); };
   const PLACES: [string, [string, () => void][]][] = [
     ['HQ', [['Whole HQ', toHq], ['Garage', () => toRoom('garage')], ['Staff room', () => toRoom('staff')], ['Inventory', () => toRoom('inventory')], ['Office', () => toRoom('office')], ['R&D lab', () => toRoom('lab')], ['Home', () => { toHq(); setHome(true); }]]],
     ['Garage screens', [['Configure car', () => { toGarage(); openPanel('configure'); }], ['Standings', () => { toGarage(); openStandings(); }]]],
     ['Race weekend', [['Trackside garage', () => toTrack()], ['Practice qualifying', () => practice(true)], ['Practice race', () => practice(false)]]],
     ['Test runs', [['Drive: Kestrel Ridge', () => testRun(0)], ['Drive: Proving Loop', () => testRun(1)], ['AI drives: Kestrel', () => testRun(0, true)], ['AI drives: Proving', () => testRun(1, true)]]],
-    ['Other', [['Saves page', () => { clearScreen(); show('saves'); }]]],
+    ['Other', [['Handbook', () => { dbgOpen(false); book.open(); }]]],
   ];
   for (const [title, list] of PLACES) {
     const h = document.createElement('h4'), grid = document.createElement('div'); h.textContent = title; grid.className = 'dbg-grid';
@@ -678,7 +676,6 @@ async function start() {
   function whereNow(): [WhereKind, string, string] {
     if (!$('race').hidden) return raceWhere;
     const w = save.world!, team = w.teams[w.drivers[save.career.driver.id]?.teamId ?? '']?.name ?? 'Your team', nr = nextRound(w), away = nr ? circuitName(nr.round.circuit) : team;
-    if (view === 'saves') return ['saves', team, 'Saves and controls'];
     if (homeOn) return creator.active() ? ['person', 'Home', 'Your character'] : decor.active() ? ['home', home.plan.name, 'Decorating'] : ['home', home.plan.name, 'Home'];
     if (inspect) return ['setup', atEvent() ? away : 'Headquarters', panel === 'report' ? 'Build report' : 'Car setup'];
     if (atEvent()) return ['trackside', away, 'Trackside garage'];
@@ -696,15 +693,13 @@ async function start() {
     if (race) { wasInGarage = false; wkLine.hidden = true; if (car) car.group.visible = true; race.frame(dt, paused); race.render(); return; }
     if (wkFps !== fpsPref()) { wkFps = fpsPref(); wkShow(); } // switched in a race
     if (wkFps) { fpsN++; fpsT += raw; if (fpsT > 0.5) { const i = renderer.info.render; wkLine.hidden = false; wkLine.textContent = `${Math.round(fpsN / fpsT)} fps  ·  ${((fpsT / fpsN) * 1000).toFixed(1)} ms  ·  ${i.calls} draws  ·  ${Math.round(i.triangles / 1000)}k tris`; fpsN = 0; fpsT = 0; } }
-    const showing = view === 'workshop';
-    if (showing && homeOn && !paused) {
+    if (homeOn && !paused) {
       const k = (c: string) => (homeKeys.has(c) ? 1 : 0), cw = el.clientWidth, ch = el.clientHeight;
       { const pr = home.prompt(), key = pr ? pr.label : ''; if (key !== homePrompt) { homePrompt = key; const el2 = $('homeprompt'); el2.hidden = !pr; el2.innerHTML = pr ? `<kbd>E</kbd> ${pr.label}` : ''; el2.classList.toggle('leave', !!pr?.leave); } }
       home.update(dt, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'), k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown'), !!(k('ShiftLeft') || k('ShiftRight'))); if (cw && ch) home.frame(camera, cw, ch, decor.width() || creator.width());
       wasInGarage = false; stage.key.intensity = LIGHT.keyPower * 0.95; stage.bayLight(0); bay.group.visible = false; renderer.render(scene, camera); return;
     }
-    if (!showing) wasInGarage = false;
-    if (paused || !showing || !car) { if (showing && paused) renderer.render(scene, camera); return; }
+    if (paused || !car) { if (paused) renderer.render(scene, camera); return; }
     t += dt; if (spin && inspect) yaw += dt * 0.22;
     const step01 = rm.matches || !d3 ? 1 : dt / 0.8;
     confP = Math.max(0, Math.min(1, confP + (inspect ? step01 : -step01))); sideK += ((panel ? 1 : 0) - sideK) * Math.min(1, dt * 6);

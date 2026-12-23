@@ -85,7 +85,7 @@ export function createAudio(voice: Voice = 0) {
     spin() { const s = ctx.createBufferSource(); s.buffer = noise; const f = ctx.createBiquadFilter(), g = gain(0.25), t = ctx.currentTime; f.type = 'bandpass'; f.Q.value = 1.2; f.frequency.setValueAtTime(1800, t); f.frequency.exponentialRampToValueAtTime(260, t + 1.3); g.gain.exponentialRampToValueAtTime(0.001, t + 1.4); s.connect(f); f.connect(g); s.start(); s.stop(t + 1.45); },
     setVolume(x: number) { out.gain.setTargetAtTime(x, ctx.currentTime, 0.05); },
     pause(on: boolean) { held = on; void (on || muted ? ctx.suspend() : ctx.resume()); },
-    toggleMute() { muted = !muted; void (muted || held ? ctx.suspend() : ctx.resume()); return muted; },
+    setMuted(m: boolean) { muted = m; void (muted || held ? ctx.suspend() : ctx.resume()); },
     close() { void ctx.close(); },
   };
 }

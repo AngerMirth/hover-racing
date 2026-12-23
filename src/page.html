@@ -31,7 +31,7 @@ dl { margin:0; } dt { font:700 12px var(--display); color:var(--cool); text-tran
 #shop { filter:saturate(1.02) contrast(1.06); }
 #shop::after { content:''; position:absolute; inset:0; pointer-events:none; mix-blend-mode:multiply; background:radial-gradient(120% 100% at 50% 42%,transparent 50%,rgba(14,14,26,.55) 100%); }
 #moods { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
-#saves { max-width:640px; } textarea { width:100%; box-sizing:border-box; min-height:130px; padding:8px; font:12px ui-monospace,monospace; }
+textarea { width:100%; box-sizing:border-box; min-height:130px; padding:8px; font:12px ui-monospace,monospace; }
 .row { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
 #pause { position:fixed; inset:0; background:rgba(6,8,12,.82); z-index:20; display:grid; place-content:center; justify-items:center; gap:14px; padding:env(safe-area-inset-top,0px) 16px env(safe-area-inset-bottom,0px); }
 #pause strong { font:italic 700 54px var(--display); letter-spacing:.1em; }
@@ -62,12 +62,12 @@ body { background:#0c0f14; }
 :root, .wrap { --k-line:#323b4b; --k-line2:#4d586c; --k-text:#e7e9ee; --k-dim:#8f9aae; --k-accent:#e2a336; }
 .wrap header { gap:10px 20px; padding:8px 14px; background:#141921; border:1px solid var(--k-line); border-bottom:2px solid var(--k-accent); border-radius:2px; margin-bottom:16px; }
 .wrap h1 { font:italic 700 22px var(--display); color:var(--k-text); letter-spacing:.16em; text-shadow:none; } .wrap h1 em { color:var(--k-accent); }
-.wrap button, #race button, #pause button { font:600 13px var(--display); letter-spacing:.09em; text-transform:uppercase; color:var(--k-text); background:#1c2330; border:1px solid var(--k-line2); border-radius:2px; padding:6px 12px; box-shadow:none; transition:background .12s,border-color .12s,color .12s; }
-.wrap button:hover, #race button:hover, #pause button:hover { background:#273041; border-color:#8795ad; transform:none; box-shadow:none; }
-.wrap button:active, #race button:active, #pause button:active { background:#141921; transform:none; box-shadow:none; }
+.wrap button, #race button, #pause button, #handbook button { font:600 13px var(--display); letter-spacing:.09em; text-transform:uppercase; color:var(--k-text); background:#1c2330; border:1px solid var(--k-line2); border-radius:2px; padding:6px 12px; box-shadow:none; transition:background .12s,border-color .12s,color .12s; }
+.wrap button:hover, #race button:hover, #pause button:hover, #handbook button:hover { background:#273041; border-color:#8795ad; transform:none; box-shadow:none; }
+.wrap button:active, #race button:active, #pause button:active, #handbook button:active { background:#141921; transform:none; box-shadow:none; }
 .wrap nav button { text-transform:uppercase; }
-.wrap nav button[aria-selected=true], .wrap .tabs button[aria-selected=true], .wrap button[aria-pressed=true], #race button[aria-pressed=true] { background:rgba(226,163,54,.15); color:var(--k-accent); border-color:var(--k-accent); }
-.wrap .primary, #race .primary, #pause .primary { background:var(--k-accent); color:#16110a; border-color:var(--k-accent); } .wrap .primary:hover, #race .primary:hover, #pause .primary:hover { background:#f0b54a; border-color:#f0b54a; }
+.wrap nav button[aria-selected=true], .wrap .tabs button[aria-selected=true], .wrap button[aria-pressed=true], #race button[aria-pressed=true], #handbook button[aria-pressed=true], #handbook button[aria-selected=true] { background:rgba(226,163,54,.15); color:var(--k-accent); border-color:var(--k-accent); }
+.wrap .primary, #race .primary, #pause .primary, #handbook .primary { background:var(--k-accent); color:#16110a; border-color:var(--k-accent); } .wrap .primary:hover, #race .primary:hover, #pause .primary:hover, #handbook .primary:hover { background:#f0b54a; border-color:#f0b54a; }
 .wrap #savestate { color:var(--k-dim); }
 .panel { background:rgba(17,21,28,.96); border:1px solid var(--k-line); border-radius:2px; box-shadow:0 10px 30px rgba(0,0,0,.45); padding:16px; min-width:0; color:var(--k-text); }
 .panel h2 { display:block; margin:0 0 12px; padding:1px 0 1px 10px; background:none; border:0; border-left:3px solid var(--k-accent); box-shadow:none; transform:none; color:var(--k-text); font:700 14px var(--display); letter-spacing:.18em; text-transform:uppercase; }
@@ -171,8 +171,19 @@ body { background:#0c0f14; }
 
 /* ---- Step 5: the page and the race HUD follow the car's language: dark graphite panels, a hard ink edge, amber accent, inked lettering ---- */
 :root { --ink:#14121f; }
-#saves[hidden] { display:none; }
-#saves { max-width:1180px; margin:0 auto; padding:6px 0 24px; display:grid; gap:16px; }
+#handbook { position:fixed; inset:0; z-index:75; display:grid; place-items:center; background:rgba(6,8,12,.66); color:var(--k-text); } #handbook[hidden], #handbook [hidden] { display:none !important; }
+#handbook .fw { width:min(1100px,88vw); height:min(760px,84vh); min-width:0; box-sizing:border-box; display:flex; flex-direction:column; gap:10px; padding:14px 18px; }
+#handbook .fh { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; } #handbook .fh h2 { margin:0; font-size:18px; }
+#handbook .hb-act { display:flex; align-items:center; gap:8px; flex-wrap:wrap; } #hb-state { color:var(--k-dim); font-size:13px; }
+#handbook .hb-tabs { display:flex; gap:6px; flex-wrap:wrap; border-bottom:1px solid var(--k-line); padding-bottom:10px; }
+#handbook .hb-scroll { flex:1; min-height:0; overflow:auto; } #handbook .hb-scroll.cols { align-content:start; }
+#handbook .hb-tut { flex:1; min-height:0; display:grid; grid-template-columns:230px minmax(0,1fr); grid-template-rows:minmax(0,1fr); gap:16px; }
+#hb-list { overflow:auto; display:grid; gap:4px; align-content:start; padding-right:4px; } #hb-list h3 { margin:8px 0 2px; font:700 11px var(--display); letter-spacing:.14em; text-transform:uppercase; color:var(--k-accent); } #hb-list button { text-align:left; } #hb-list button.anim::after { content:' \25B6'; font-size:9px; color:var(--k-dim); }
+#hb-topic { overflow:auto; min-width:0; } #hb-topic h3 { margin:0 0 10px; font:700 20px var(--display); } #hb-topic canvas { display:block; width:100%; max-width:600px; height:auto; aspect-ratio:16/9; border:2px solid var(--ink); border-radius:2px; margin-bottom:12px; } #hb-topic p { margin:0 0 10px; max-width:64ch; line-height:1.55; font-size:14.5px; }
+#hb-ties section { margin-bottom:16px; } #hb-ties h3 { margin:0 0 8px; font:700 12px var(--display); letter-spacing:.14em; text-transform:uppercase; color:var(--k-accent); } #hb-ties .dim { margin:0; color:var(--k-dim); font-size:13px; }
+#hb-ties .ties { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:10px; } .tie { display:grid; gap:4px; align-content:start; padding:10px 12px; background:#141a24; border:1px solid var(--k-line); border-left:4px solid var(--k-line2); } .tie.good { border-left-color:#4fc27a; } .tie.bad { border-left-color:#e5604f; }
+.tie .who { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; font:700 15px var(--display); } .tie .who i { font-style:normal; color:var(--k-dim); } .tie em { font:600 12px var(--display); letter-spacing:.08em; text-transform:uppercase; font-style:normal; } .tie p { margin:0; font-size:13px; color:var(--k-dim); } .tie small { font-size:11px; color:var(--k-dim); opacity:.75; }
+@media (max-width:700px) { #handbook .fw { width:96vw; height:92vh; } #handbook .hb-tut { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(90px,30%) minmax(0,1fr); } }
 .cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; align-items:start; } @media (max-width:860px) { .cols { grid-template-columns:minmax(0,1fr); } }
 .flow { display:grid; gap:12px; align-content:start; } .flow > * { margin:0; } .flow .row { margin:2px 0 0; } .flow .note { max-width:none; color:var(--k-dim); font-size:14px; } .flow .note b { color:var(--k-text); }
 .flow h2:not(:first-child) { margin-top:8px; }
@@ -181,9 +192,9 @@ body { background:#0c0f14; }
 .keymap { display:grid; gap:0; border:1px solid var(--k-line); } .keymap > div { display:flex; align-items:center; gap:14px; padding:7px 12px; font:600 13px var(--display); letter-spacing:.09em; text-transform:uppercase; color:var(--k-text); } .keymap > div + div { border-top:1px solid var(--k-line); }
 .keymap .k { display:flex; gap:4px; min-width:92px; }
 .panel kbd, .keymap kbd { background:#222a37; color:var(--k-text); border:1px solid var(--k-line2); border-bottom-width:3px; border-radius:2px; letter-spacing:0; }
-.wrap select, .wrap textarea { color:var(--k-text); background:#10141b; border:1px solid var(--k-line2); border-radius:2px; font-family:var(--body); }
-.wrap select { padding:8px 10px; font-size:14px; } .wrap textarea { min-height:170px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; }
-.wrap select:focus-visible, .wrap textarea:focus-visible { outline:2px solid var(--k-accent); outline-offset:1px; }
+.wrap select, .wrap textarea, #handbook textarea { color:var(--k-text); background:#10141b; border:1px solid var(--k-line2); border-radius:2px; font-family:var(--body); }
+.wrap select { padding:8px 10px; font-size:14px; } .wrap textarea, #handbook textarea { min-height:170px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; }
+.wrap select:focus-visible, .wrap textarea:focus-visible, #handbook textarea:focus-visible { outline:2px solid var(--k-accent); outline-offset:1px; }
 .carline { padding:8px 12px; border-left:3px solid var(--k-accent); background:rgba(226,163,54,.08); font:600 13px var(--display); letter-spacing:.06em; color:var(--k-text); } .carline:empty { display:none; }
 #savemsg { min-height:1.2em; color:var(--k-accent); font-size:13px; }
 
@@ -331,10 +342,7 @@ body:has(#standwin:not([hidden])) :is(#shop .hot, #roombar, #roomchips, #dock, #
   <div class="hdr-l"><h1>Hover <em>Racing</em></h1><span id="savestate" aria-live="polite"></span></div>
   <div class="where" id="where-top" role="status" aria-live="polite"><i></i><span><small></small><strong></strong></span></div>
   <div class="hdr-r">
-    <button id="tab-saves" aria-pressed="false">Saves and controls</button>
-    <button id="savebtn" class="primary">Save</button>
-    <button id="pausebtn">Pause (P)</button>
-    <button id="full">Fullscreen</button>
+    <button id="bookbtn" title="Tutorials, relationships, controls, saving and settings">Handbook</button>
   </div>
 </header>
 <div id="ink" aria-hidden="true"></div>
@@ -373,31 +381,41 @@ body:has(#standwin:not([hidden])) :is(#shop .hot, #roombar, #roomchips, #dock, #
 </section>
   </div>
 </section>
-<section id="saves" hidden>
-  <div class="cols">
-    <div class="panel flow">
-      <h2>Controls</h2>
-      <div class="keymap"><div><span class="k"><kbd>W</kbd></span>Forward</div><div><span class="k"><kbd>S</kbd></span>Reverse</div><div><span class="k"><kbd>A</kbd><kbd>D</kbd></span>Steer</div><div><span class="k"><kbd>Space</kbd></span>Cycles ride height</div><div><span class="k"><kbd>P</kbd><kbd>Esc</kbd></span>Pauses</div></div>
-      <p class="note">While racing, use the mouse to hand over to the AI at any moment.</p>
-      <h2>Camera</h2>
-      <p class="note"><b>Camera:</b> Hold C (or the Look back button) to look directly behind the car, same height and angle. Every session starts in Follow Cam (low, close in); the button beside it switches to Race Cam (about 40°, elevated). It looks a little around corners and relaxes back quickly. Mouse wheel zooms. Hold the left mouse button and drag to orbit the camera around the car; let go and it eases back.</p>
-      <h2>Ride height</h2>
-      <p class="note"><b>Ride height</b> (changes wait half a second, then the emitters travel, so decide early): <b>low</b> turns in sharply and accelerates and brakes hardest, but the rear can step out if you hold full steering with the power on, bumps slow you and ramps slam you. <b>Mid</b> is the balance. <b>High</b> is very stable and soaks up bumps and landings, but steers late and floaty and is slower to accelerate and brake. Rough sections are marked on the map and by yellow boards.</p>
-      <p class="note"><b>Ride height:</b> only your team can change height during a race (a family-developed system nobody else has). Every rival commits to one before the start; the letter beside each name in the timing tower (L, M, H) is the height they chose. No height is simply best: low is sharp and quick to respond, high is stable and sheds drag, and the broken sections and ramps favour high.</p>
-      <p class="note">Press B in a race to pit: the car drives itself in from there.</p>
+</div>
+<div id="handbook" hidden role="dialog" aria-modal="true" aria-label="Handbook">
+  <div class="panel fw">
+    <div class="fh"><h2>Handbook</h2><div class="hb-act"><span id="hb-state" aria-live="polite"></span><button id="savebtn" class="primary" title="Ctrl+S or Cmd+S">Save</button><button id="full">Fullscreen</button><button id="hb-x">Close</button></div></div>
+    <div class="hb-tabs" role="tablist"><button role="tab" data-tab="tutorials">Tutorials</button><button role="tab" data-tab="relationships">Relationships</button><button role="tab" data-tab="controls">Controls</button><button role="tab" data-tab="game">Settings and saves</button></div>
+    <div class="hb-tut" data-pane="tutorials"><nav id="hb-list" aria-label="Tutorials"></nav><article id="hb-topic"></article></div>
+    <div class="hb-scroll" data-pane="relationships" id="hb-ties" hidden></div>
+    <div class="hb-scroll cols" data-pane="controls" hidden>
+      <div class="flow">
+        <h2>Racing</h2>
+        <div class="keymap"><div><span class="k"><kbd>W</kbd></span>Forward</div><div><span class="k"><kbd>S</kbd></span>Reverse</div><div><span class="k"><kbd>A</kbd><kbd>D</kbd></span>Steer</div><div><span class="k"><kbd>Space</kbd></span>Cycles ride height</div><div><span class="k"><kbd>C</kbd></span>Hold to look back</div><div><span class="k"><kbd>B</kbd></span>Pit</div><div><span class="k"><kbd>P</kbd><kbd>Esc</kbd></span>Pause</div></div>
+        <p class="note">Mouse wheel zooms. Hold the left button and drag to swing the camera round the car.</p>
+      </div>
+      <div class="flow">
+        <h2>At home</h2>
+        <div class="keymap"><div><span class="k"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>Walk</div><div><span class="k"><kbd>Shift</kbd></span>Walk briskly</div><div><span class="k"><kbd>E</kbd></span>Use</div><div><span class="k"><kbd>Esc</kbd></span>Leave</div></div>
+        <h2>Anywhere</h2>
+        <div class="keymap"><div><span class="k"><kbd>Ctrl</kbd><kbd>S</kbd></span>Save (Cmd+S on a Mac)</div></div>
+      </div>
     </div>
-    <div class="panel flow">
-      <h2>Save backup</h2>
-      <p class="note">Save keeps your car build and ride height. A backup is plain text you can store anywhere and paste back.</p>
-      <textarea id="backup" aria-label="Save backup text" spellcheck="false"></textarea>
-      <div class="row"><button id="copy">Copy backup</button><button id="restore">Load pasted backup</button></div>
-      <p id="savemsg" aria-live="polite"></p>
-      
-      
-      <p id="buildinfo" class="muted" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.6"></p>
+    <div class="hb-scroll cols" data-pane="game" hidden>
+      <div class="flow">
+        <h2>Settings</h2>
+        <div class="row"><button id="mute">Sound: on</button><button id="blur" title="A light speed blur toward the edges of the screen">Speed blur: on</button><button id="anime" title="Adds radial speed lines around the edges of the screen">Anime speed lines: on</button></div>
+        <p id="buildinfo" class="muted" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.6"></p>
+      </div>
+      <div class="flow">
+        <h2>Save backup</h2>
+        <p class="note">There is no automatic save. A backup is plain text you can store anywhere and paste back.</p>
+        <textarea id="backup" aria-label="Save backup text" spellcheck="false"></textarea>
+        <div class="row"><button id="copy">Copy backup</button><button id="restore">Load pasted backup</button></div>
+        <p id="savemsg" aria-live="polite"></p>
+      </div>
     </div>
   </div>
-</section>
 </div>
 <div id="gameover" hidden role="alertdialog" aria-labelledby="gameover-title"><div class="panel"><h2 id="gameover-title">The team has folded</h2><p id="gameover-note"></p><button id="gameover-new" class="primary">Start a new career</button></div></div>
 <div id="standwin" hidden role="dialog" aria-modal="true" aria-label="Championship standings">
@@ -428,9 +446,9 @@ body:has(#standwin:not([hidden])) :is(#shop .hot, #roombar, #roomchips, #dock, #
   <div class="hud tr">
     <div class="seg" role="group" aria-label="Who is driving"><button id="who-you">You</button><button id="who-ai">AI driver</button></div>
     <div class="seg" id="approaches" role="group" aria-label="AI approach"><button data-a="aggressive">Aggressive</button><button data-a="balanced">Balanced</button><button data-a="defensive">Defensive</button></div>
-    <div class="seg"><button id="view">Follow Cam</button><button id="back" title="Hold to look directly behind (C)">Look back (C)</button><button id="blur" title="A light speed blur toward the edges of the screen">Blur</button><button id="anime" title="Anime style: adds radial speed lines around the edges of the screen, redrawn on twos. Everything else (wind beside the car, speed blur) stays as it is.">Anime</button></div>
+    <div class="seg"><button id="view">Follow Cam</button><button id="back" title="Hold to look directly behind (C)">Look back (C)</button></div>
     <div class="seg"><button id="pitbtn" title="Come into the pits at the next entry to repair damage (B)">Pit (B)</button></div>
-    <div class="seg"><button id="mute">Sound on</button><button id="racepause">Pause (P)</button></div>
+    <div class="seg"><button id="racepause">Pause (P)</button></div>
   </div>
   <div class="hud bl"><canvas id="minimap" width="180" height="180" aria-label="Track map"></canvas></div>
   <div class="hud br"><div id="doll" title="Car condition"></div><div><b id="speed">0</b> km/h</div><div id="ridebar">Ride <span data-r="low">Low</span><span data-r="medium">Mid</span><span data-r="high">High</span></div><div class="meter" title="Landing cushion left"><i id="cushion"></i></div><small>landing cushion</small><div class="meter" title="Rear grip being used"><i id="slide"></i></div><small>rear grip</small></div>
@@ -450,7 +468,7 @@ body:has(#standwin:not([hidden])) :is(#shop .hot, #roombar, #roomchips, #dock, #
   <div id="finishing" hidden><span>Finishing the race…</span></div>
   <div id="results" hidden><strong>Run complete</strong><ul id="laps"></ul><p id="total"></p><div class="row"><button id="again" class="primary">Run again</button><button id="leave">Leave the track</button></div></div>
 </div>
-<div id="pause" hidden><strong>PAUSED</strong><button id="resume" class="primary">Resume (P)</button><button id="quit" hidden>Leave the track</button></div>
+<div id="pause" hidden><strong>PAUSED</strong><button id="resume" class="primary">Resume (P)</button><button id="pausebook">Handbook</button><button id="quit" hidden>Leave the track</button></div>
 <script>
 // If startup stalls, say why on the page instead of leaving a dead "Building the car" line (script load failures, errors, slow starts).
 (function () {
