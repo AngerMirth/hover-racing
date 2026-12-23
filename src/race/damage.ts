@@ -96,6 +96,14 @@ export function repairPlan(b: CarBuild, d: Damage): { items: RepairItem[]; cost:
   if (d.ctl < 0.95) items.push({ name: `${ctl.name} repair`, cost: Math.round(ctl.price * 0.4) });
   return { items, cost: items.reduce((s, x) => s + x.cost, 0) };
 }
+/** what the garage has to put right after a session (same thresholds as `repairPlan`), for the mechanic to talk about */
+export interface Broken { emitters: number; lost: string[]; hurt: string[]; control: boolean }
+export function brokenParts(d: Damage): Broken {
+  const name = (k: string) => AERO_NAME[k].toLowerCase();
+  return { emitters: d.em.filter((h) => h < 0.85).length, lost: AERO_KEYS.filter((k) => (d.aero[k] ?? 1) <= 0).map(name), hurt: AERO_KEYS.filter((k) => { const h = d.aero[k] ?? 1; return h > 0 && h < 0.85; }).map(name), control: d.ctl < 0.95 };
+}
+/** two sessions' repairs told as one (a simulated weekend) */
+export const mergeBroken = (a: Broken | null, b: Broken): Broken => (a ? { emitters: a.emitters + b.emitters, lost: [...new Set([...a.lost, ...b.lost])], hurt: [...new Set([...a.hurt, ...b.hurt])], control: a.control || b.control } : b);
 export function repairAll(b: CarBuild, d: Damage) { const n = newDamage(b); d.em = n.em; d.aero = n.aero; d.ctl = 1; }
 /** a short readout of the damage for the HUD */
 export function describe(d: Damage): string[] {

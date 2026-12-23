@@ -155,10 +155,27 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   // ---------- the championship monitor on the back wall, between the roller door and the tool wall. The garage bay is the same at the facility and trackside, so it is in both scenes. Click it for the standings.
   const MON = v3(-0.1, 2.5, -HD + 0.17), monW = 3.0, monH = 1.7;
   const monCan = document.createElement('canvas'); monCan.width = 640; monCan.height = 363; const monTex = new THREE.CanvasTexture(monCan); monTex.colorSpace = THREE.SRGBColorSpace;
-  const monitor = new THREE.Group(); root.add(monitor);
-  const monBody = new THREE.Mesh(new THREE.BoxGeometry(monW + 0.14, monH + 0.14, 0.1), M.dark); monBody.position.copy(MON); monBody.castShadow = true;
-  const monFace = new THREE.Mesh(new THREE.PlaneGeometry(monW, monH), new THREE.MeshBasicMaterial({ map: monTex, toneMapped: false })); monFace.position.set(MON.x, MON.y, MON.z + 0.056);
+  // its own materials: while it is off the wall it is drawn over everything (and the room behind it dims)
+  const monitor = new THREE.Group(); monitor.position.copy(MON); root.add(monitor);
+  const monDark = (M.dark as THREE.Material).clone(); monDark.transparent = true;
+  const monBody = new THREE.Mesh(new THREE.BoxGeometry(monW + 0.14, monH + 0.14, 0.1), monDark); monBody.castShadow = true;
+  const monFace = new THREE.Mesh(new THREE.PlaneGeometry(monW, monH), new THREE.MeshBasicMaterial({ map: monTex, toneMapped: false, transparent: true })); monFace.position.z = 0.056;
   monitor.add(monBody, monFace);
+  const veil = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: '#06080c', transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false })); veil.visible = false; veil.renderOrder = 998; root.add(veil);
+  /** `k` 0 = on the wall, 1 = right up to the camera, covering `rect` (fractions of the canvas, top left origin). */
+  const flyMonitor = (camera: THREE.PerspectiveCamera, k: number, rect: { x: number; y: number; w: number; h: number }) => {
+    const off = k > 0.001; veil.visible = off; monBody.castShadow = !off;
+    for (const [o, order] of [[monBody, 999], [monFace, 1000]] as const) { o.renderOrder = off ? order : 0; const m = o.material as THREE.Material; m.depthTest = !off; }
+    if (!off) { monitor.position.copy(MON); monitor.quaternion.identity(); monitor.scale.set(1, 1, 1); return; }
+    camera.updateMatrixWorld(); const fwd = camera.getWorldDirection(v3()), D = camera.near * 1.6 + 1;
+    // the point at depth D seen at (u, v), fractions of the canvas
+    const at = (u: number, v: number, depth: number) => { const d = v3(u * 2 - 1, 1 - v * 2, 0.5).unproject(camera).sub(camera.position); return camera.position.clone().addScaledVector(d, depth / d.dot(fwd)); };
+    const mid = at(rect.x + rect.w / 2, rect.y + rect.h / 2, D), wide = at(rect.x, rect.y + rect.h / 2, D).distanceTo(at(rect.x + rect.w, rect.y + rect.h / 2, D)), tall = at(rect.x + rect.w / 2, rect.y, D).distanceTo(at(rect.x + rect.w / 2, rect.y + rect.h, D));
+    const e = k * k * (3 - 2 * k);
+    monitor.position.lerpVectors(MON, mid, e); monitor.position.y += Math.sin(e * Math.PI) * 0.6; monitor.quaternion.identity().slerp(camera.quaternion, e);
+    monitor.scale.set(1 + (wide / (monW + 0.14) - 1) * e, 1 + (tall / (monH + 0.14) - 1) * e, 1);
+    veil.position.copy(at(0.5, 0.5, D * 1.05)); veil.quaternion.copy(camera.quaternion); const vh = 2 * D * 1.05 * Math.tan((camera.fov * Math.PI) / 360); veil.scale.set(vh * camera.aspect * 2.2, vh * 2.2, 1); (veil.material as THREE.MeshBasicMaterial).opacity = 0.62 * e;
+  };
   const drawMonitor = (title: string, rows: { pos: number; name: string; points: number; me: boolean }[]) => {
     const c = monCan.getContext('2d')!, w = 640, h = 363; c.fillStyle = '#10141c'; c.fillRect(0, 0, w, h); c.fillStyle = '#f2a900'; c.fillRect(0, 0, w, 58); c.fillStyle = '#14121f'; c.font = "700 30px 'Chakra Petch', sans-serif"; c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillText(title.toUpperCase(), 20, 31, w - 40);
     c.font = "700 33px 'Chakra Petch', sans-serif";
@@ -319,11 +336,29 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
     /** screen position (percent of the scene) of a world point, for hotspots and the speech bubble */
     project(camera: THREE.Camera, p: THREE.Vector3) { const q = p.clone().project(camera as THREE.PerspectiveCamera); return { x: (q.x * 0.5 + 0.5) * 100, y: (-q.y * 0.5 + 0.5) * 100 }; },
     headWorld() { return mech.head().getWorldPosition(new THREE.Vector3()).add(v3(0, 0.3, 0)); },
-    anchors() { const c = C(); return { standings: v3(MON.x, MON.y - monH / 2 - 0.3, MON.z), fin: v3(-10, UP + 2.2, -1.2), store: v3(12.0, 2.0, 0.7), track: v3(-3.3, 2.0, -HD + 0.1), inspect: v3(c.x, 1.9, c.z), configure: v3(-5.4, 1.5, 2.5), report: v3(HW - 0.3, 2.4, -2.4) }; },
+    anchors() { const c = C(); return { standings: v3(MON.x, MON.y - monH / 2 - 0.3, MON.z), fin: v3(-10, UP + 2.2, -1.2), store: v3(12.0, 2.0, 0.7), track: v3(-3.3, 2.0, -HD + 0.1), configure: v3(c.x, 1.9, c.z), report: v3(HW - 0.3, 2.4, -2.4) }; },
     /** is a world ray over the mechanic? */
     pick(ray: THREE.Raycaster) { return ray.intersectObjects(clickable, false).length > 0; },
-    /** is a world ray over the championship monitor? */
-    pickMonitor(ray: THREE.Raycaster) { return ray.intersectObjects([monFace, monBody], false).length > 0; },
+    /** Which of the buttons' own objects is under a world ray (nearest wins): the door for the race weekend, the monitor for standings, the car, the telemetry
+     *  screen for the build report, the stores counter and the office desk. `mech`: how far along the ray the mechanic is, if she is in the way. */
+    pickHot(ray: THREE.Raycaster, ids: string[]): string | null {
+      let best: string | null = null, bd = ray.intersectObjects(clickable, false)[0]?.distance ?? Infinity;
+      const take = (id: string, d: number) => { if (d < bd) { bd = d; best = id; } };
+      const boxAt = (id: string, b: THREE.Box3) => { const h = ray.ray.intersectBox(b, hitP); if (h) take(id, h.distanceTo(ray.ray.origin)); };
+      for (const id of ids) {
+        if (id === 'track') boxAt(id, B3(DX0, 0, -HD - 0.2, DX1, DH, -HD + 0.35));
+        else if (id === 'standings') { const h = ray.intersectObjects([monFace, monBody], false)[0]; if (h) take(id, h.distance); }
+        else if (id === 'report') { const h = ray.intersectObject(scrM, false)[0]; if (h) take(id, h.distance); }
+        else if (id === 'store') boxAt(id, B3(10.8, 0, 0.25, 13.2, 1.6, 1.15));
+        else if (id === 'fin') boxAt(id, B3(-11.9, UP, -2.4, -9.5, UP + 2.1, -0.4));
+        else if (id === 'configure' && carObj) { // the car's own box, turned with the car
+          carObj.updateMatrixWorld(); const local = ray.ray.clone().applyMatrix4(carObj.matrixWorld.clone().invert()), h = local.intersectBox(B3(-1.8, 0, -2.8, 1.8, 1.9, 2.8), hitP);
+          if (h) take(id, h.applyMatrix4(carObj.matrixWorld).distanceTo(ray.ray.origin));
+        }
+      }
+      return best;
+    },
+    flyMonitor,
     /** what the monitor shows: up to six rows of the player's league table */
     setStandings: drawMonitor,
     setViewer(p: THREE.Vector3) { viewerPt.copy(p); },

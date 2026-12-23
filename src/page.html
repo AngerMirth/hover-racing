@@ -146,9 +146,9 @@ body { background:#0c0f14; }
 #drawer.open { transform:none; visibility:visible; transition:transform .32s cubic-bezier(.2,.8,.2,1); }
 #drawer .dh { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:.9em; padding-bottom:.7em; border-bottom:1px solid var(--k-line); } #drawer .dh h2 { margin:0; font-size:1.05em; }
 #reportbody dt { margin-top:.9em; }
-#shop > #bubble { position:absolute; inset:auto; top:15%; right:26%; width:max-content; height:auto; max-width:28%; z-index:4; pointer-events:none; background:rgba(240,235,223,.97); color:#14121f; border:2px solid var(--ink); border-radius:4px; padding:.5em .85em; font:600 clamp(11px,1.15cqw,18px)/1.3 var(--body); text-wrap:pretty; box-shadow:0 5px 16px rgba(0,0,0,.38); opacity:0; transform:translateY(8px) scale(.97); transition:opacity .25s,transform .25s; }
-#shop > #bubble.show { opacity:1; transform:none; }
-#bubble::after { content:''; position:absolute; right:-.95em; bottom:.9em; border:.55em solid transparent; border-left:.75em solid var(--ink); border-right:0; }
+#shop > #bubble { position:absolute; inset:auto; left:50%; top:30%; width:max-content; height:auto; max-width:min(17em,30%); translate:-50% -100%; margin-top:-.55em; z-index:4; pointer-events:none; background:rgba(240,235,223,.97); color:#14121f; border:2px solid var(--ink); border-radius:6px; padding:.35em .6em; font:600 clamp(10.5px,.92cqw,15px)/1.28 var(--body); text-align:center; opacity:0; transition:opacity .2s; }
+#shop > #bubble.show { opacity:1; }
+#bubble::after { content:''; position:absolute; left:50%; top:100%; margin-left:-.45em; border:.45em solid transparent; border-top:.6em solid var(--ink); border-bottom:0; }
 @container (max-width:760px) { #drawer { width:min(92%,360px); } #dock { max-width:96%; } }
 @media (prefers-reduced-motion:reduce) { .hot, .hot::before { animation:none; } }
 
@@ -227,6 +227,30 @@ body { background:#0c0f14; }
 #rc-note { margin:8px 0 0; font-size:12px; color:#8c98ac; max-width:22ch; }
 #rc-skip { font:600 12px var(--display); letter-spacing:.16em; text-transform:uppercase; color:#8c98ac; margin-top:6px; }
 #racecard.ready #rc-skip { color:#fff3d6; }
+#dbg-tab { position:fixed; right:0; top:50%; translate:0 -50%; z-index:81; writing-mode:vertical-rl; padding:12px 5px; font:700 11px var(--display); letter-spacing:.2em; text-transform:uppercase; color:#e2a336; background:rgba(14,18,26,.88); border:1px solid #4a5468; border-right:0; border-radius:5px 0 0 5px; cursor:pointer; opacity:.75; }
+#dbg-tab:hover, #dbg-tab[aria-expanded=true] { opacity:1; }
+#debug { position:fixed; top:0; bottom:0; right:0; width:min(300px,86vw); box-sizing:border-box; z-index:82; overflow:auto; padding:12px 14px 24px; background:rgba(14,18,26,.97); border-left:2px solid #e2a336; box-shadow:-14px 0 34px rgba(0,0,0,.5); color:#e8ecf4; font:13px var(--body); transform:translateX(105%); visibility:hidden; transition:transform .25s ease, visibility 0s .25s; }
+#debug.open { transform:none; visibility:visible; transition:transform .25s ease; }
+#debug .dbg-head { display:flex; justify-content:space-between; align-items:center; } #debug h3 { margin:0; font:700 15px var(--display); letter-spacing:.16em; text-transform:uppercase; }
+#debug h4 { margin:14px 0 6px; font:700 11px var(--display); letter-spacing:.16em; text-transform:uppercase; color:#8c98ac; }
+#debug .dbg-grid { display:grid; grid-template-columns:1fr 1fr; gap:5px; } #debug .dbg-grid.one { grid-template-columns:1fr; }
+#debug button { font:600 11px var(--display); letter-spacing:.07em; text-transform:uppercase; color:#e8ecf4; background:#1c2330; border:1px solid #3a4456; border-radius:2px; padding:7px 6px; cursor:pointer; }
+#debug button:hover { background:#273041; border-color:#8795ad; } #debug button[aria-pressed=true] { background:#3b2f19; border-color:#e2a336; } #debug button.armed { background:#7a2a22; border-color:#e0604f; }
+#debug .dbg-hint, #dbg-note { font-size:11.5px; color:#8c98ac; margin:10px 0 0; } #dbg-note:empty { display:none; } #dbg-note { color:#ffd27a; }
+#dock[hidden] { display:none; }
+#shop.inspect #roombar > :not(#cashnow), #shop.inspect #roomchips, #shop.inspect #bubble { display:none; }
+.hot.hov, #ui .hot:hover { background:rgba(226,163,54,.92) !important; color:#14161c !important; } .hot.hov::before, #ui .hot:hover::before { background:#14161c; }
+#standwin.fly, #standwin.closing { background:transparent; } #standwin.closing { pointer-events:none; }
+#standwin.fly .sw, #standwin.plain .sw { position:fixed; }
+#standwin.plain .sw { position:static; }
+#standwin .sw { background:#10141c !important; border:7px solid #232838 !important; border-radius:6px; padding:0 !important; box-shadow:0 24px 70px rgba(0,0,0,.6); color:#eef0f4; font-family:var(--display); opacity:0; transition:opacity .16s; }
+#standwin.arrived .sw { opacity:1; }
+#standwin .sh { background:#f2a900; color:#14121f; padding:8px 14px; } #standwin .sh h2 { color:#14121f; -webkit-text-stroke:0; font:700 clamp(14px,2.4vh,22px) var(--display); }
+#standwin p, #standwin .row { padding:0 14px; } #standwin .sbody { padding:0 8px 8px; margin-top:4px; flex:1; }
+#standwin table { width:100%; border-collapse:collapse; font:600 clamp(12px,1.85vh,19px) var(--display); font-variant-numeric:tabular-nums; }
+#standwin th, #standwin td { padding:.12em .5em; text-align:left; border:0; line-height:1.3; } #standwin th { color:#8c98ac; font-size:.75em; letter-spacing:.14em; text-transform:uppercase; }
+#standwin th:nth-child(n+4), #standwin td:nth-child(n+4) { text-align:right; } #standwin tr.me td { background:#14c4b8; color:#10141c; }
+body:has(#standwin:not([hidden])) #shop .hot, body:has(#standwin:not([hidden])) #roombar, body:has(#standwin:not([hidden])) #roomchips { visibility:hidden; }
 @keyframes introfade { from { opacity:1; } to { opacity:0; } } @keyframes barT { from { transform:translateY(-100%); } } @keyframes barB { from { transform:translateY(100%); } } @keyframes capin { from { opacity:0; transform:translateX(-24px); } }
 .hud, #lights, #banner, #vignette { transition:opacity .5s; } #race.intro .hud, #race.intro #lights, #race.intro #banner, #race.intro #vignette { opacity:0 !important; }
 #s-note{white-space:pre-line}
@@ -289,7 +313,7 @@ body { background:#0c0f14; }
     <div id="shopcar"></div>
     <div id="bubble" role="status" aria-live="polite"></div>
     <div id="ui">
-      <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="wkfps" role="switch" aria-pressed="false" title="Show frame rate and draw calls for this screen">FPS</button><button id="cashnow" title="Open the finances">$0</button><button id="gohome" hidden title="Walk around your place">Go home</button><button id="wkcash" title="Testing only: add $100,000,000 to the team's cash">+ $100M (testing)</button></div>
+      <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="cashnow" title="Open the finances">$0</button><button id="gohome" hidden title="Walk around your place">Go home</button></div>
       <div id="roomchips"></div>
       <div id="homeui" hidden><button id="homeback">&#9666; Back to HQ</button><button id="homedeco">Decorate</button><button id="homechar">Character</button><span id="hometitle"></span><span id="homehint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <kbd>Shift</kbd> brisk <kbd>E</kbd> use</span></div><button id="homeprompt" hidden></button>
       <div id="creator" hidden></div>
@@ -297,17 +321,14 @@ body { background:#0c0f14; }
       <button class="hot" id="hot-track" style="--x:14.5;--y:33;--d:0s">Race weekend</button>
       <button class="hot" id="hot-standings" style="--x:46;--y:22;--d:1s">Standings</button>
       <button class="hot" id="hot-configure" style="--x:27;--y:73;--d:.6s">Configure car</button>
-      <button class="hot" id="hot-inspect" style="--x:34;--y:37;--d:1.2s">Inspect</button>
       <button class="hot" id="hot-fin" style="--x:30;--y:50;--d:.8s">Finances</button>
       <button class="hot" id="hot-store" style="--x:60;--y:40;--d:.4s">Parts store</button>
       <button class="hot" id="hot-report" style="--x:16.5;--y:67;--d:1.8s">Build report</button>
       <button id="talk" aria-label="Talk to the mechanic" title="Have a word with the mechanic"></button>
       <div id="dock" class="panel">
-        <div class="grp" id="wkgrp" hidden><button id="approve" class="primary"></button><button id="wk-ai">AI drives (watch)</button><button id="wk-sim">Simulate</button><button id="wk-all">Simulate the whole weekend</button><button id="wkleave">Abandon the weekend</button><span id="wk-note" class="hint"></span></div>
-        <div class="grp"><span class="lab">View</span><div id="angles" class="chips"></div></div>
-        <div class="grp" id="ridegrp" hidden><span class="lab">Ride height <b id="ride"></b></span><div id="rides" class="chips"></div></div>
-        <button id="damage" role="switch" aria-pressed="false">Show damage</button>
-        <div class="grp" id="inspgrp" hidden><button id="dk-exit">Back to workshop</button><button id="dk-configure">Configure</button><button id="dk-report">Build report</button></div>
+        <div class="grp" id="wkgrp" hidden><button id="approve" class="primary"></button><button id="wk-ai">AI drives (watch)</button><button id="wkleave">Abandon the weekend</button><span id="wk-note" class="hint"></span></div>
+                <div class="grp" id="ridegrp" hidden><span class="lab">Ride height <b id="ride"></b></span><div id="rides" class="chips"></div></div>
+                <div class="grp" id="inspgrp" hidden><button id="dk-exit">Back to garage</button><button id="dk-report">Build report</button></div>
         <p id="hint" class="hint" hidden></p>
       </div>
       <aside id="drawer" class="panel" inert aria-label="Workshop panel">
@@ -357,8 +378,8 @@ body { background:#0c0f14; }
       <textarea id="backup" aria-label="Save backup text" spellcheck="false"></textarea>
       <div class="row"><button id="copy">Copy backup</button><button id="restore">Load pasted backup</button></div>
       <p id="savemsg" aria-live="polite"></p>
-      <div class="row"><button id="scene3d" role="switch" aria-pressed="true">Workshop scene</button></div>
-      <div class="row"><button id="facility" role="switch" aria-pressed="false">Facility (testing)</button></div>
+      
+      
       <p id="buildinfo" class="muted" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.6"></p>
     </div>
   </div>
@@ -375,13 +396,23 @@ body { background:#0c0f14; }
   </div>
 </div>
 <div id="wkfpsline" hidden></div>
+<button id="dbg-tab" aria-expanded="false" aria-controls="debug" title="Testing tools (\` key)">Debug</button>
+<aside id="debug" inert aria-label="Debug panel">
+  <div class="dbg-head"><h3>Debug</h3><button id="dbg-x">Close</button></div>
+  <h4>Simulate</h4><div class="dbg-grid"><button id="wk-sim">Next session</button><button id="wk-all">Whole weekend</button></div>
+  <div id="dbg-go"></div>
+  <p class="dbg-hint">Practice sessions and test runs record nothing. Jumping away from a session records nothing either. Trackside garage and Simulate move the season on.</p>
+  <h4>Tools</h4><div class="dbg-grid one"><button id="fps" role="switch" aria-pressed="true">FPS readout</button><button id="wkcash">+ $100M cash</button><button id="facility" role="switch" aria-pressed="false">Facility</button><button id="scene3d" role="switch" aria-pressed="true">Workshop scene</button></div>
+  <h4>Game</h4><div class="dbg-grid one"><button id="dbg-reset">Reset game session</button></div>
+  <p id="dbg-note" aria-live="polite"></p>
+</aside>
 <div id="race" hidden>
   <div id="racecanvas"></div>
   <div class="hud tl"><div id="lapline"></div><div id="assist" hidden></div><div id="dmgline" hidden></div><div id="times"></div><div id="fpsline" hidden></div><div id="tower"></div></div>
   <div class="hud tr">
     <div class="seg" role="group" aria-label="Who is driving"><button id="who-you">You</button><button id="who-ai">AI driver</button></div>
     <div class="seg" id="approaches" role="group" aria-label="AI approach"><button data-a="aggressive">Aggressive</button><button data-a="balanced">Balanced</button><button data-a="defensive">Defensive</button></div>
-    <div class="seg"><button id="view">Follow Cam</button><button id="back" title="Hold to look directly behind (C)">Look back (C)</button><button id="blur" title="A light speed blur toward the edges of the screen">Blur</button><button id="anime" title="Anime style: adds radial speed lines around the edges of the screen, redrawn on twos. Everything else (wind beside the car, speed blur) stays as it is.">Anime</button><button id="fps">FPS</button></div>
+    <div class="seg"><button id="view">Follow Cam</button><button id="back" title="Hold to look directly behind (C)">Look back (C)</button><button id="blur" title="A light speed blur toward the edges of the screen">Blur</button><button id="anime" title="Anime style: adds radial speed lines around the edges of the screen, redrawn on twos. Everything else (wind beside the car, speed blur) stays as it is.">Anime</button></div>
     <div class="seg"><button id="pitbtn" title="Come into the pits at the next entry to repair damage (B)">Pit (B)</button></div>
     <div class="seg"><button id="mute">Sound on</button><button id="racepause">Pause (P)</button></div>
   </div>
