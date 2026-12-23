@@ -70,7 +70,7 @@ async function start() {
   await Promise.race([Promise.all([document.fonts.load("italic 700 40px 'Chakra Petch'"), document.fonts.load("700 40px 'Chakra Petch'")]), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
   applyTokens(); const stage = createStage(), { renderer, scene, camera } = stage; (window as unknown as { __hover: unknown }).__hover = { renderer, scene };
   // the workshop has two presentations: the 3D diorama (default) and the older 2D illustrated room, switchable on the Saves page for comparison
-  const art2d = workshopArt($('shop')), dio = createDiorama(scene, stage.key), home = createHome(scene);
+  const art2d = workshopArt($('shop')), dio = createDiorama(scene, stage.key, build().number), home = createHome(scene);
   // the player's home: only reachable from the HQ, never from a race weekend. Self-contained: it does not touch the save or the season.
   let homeOn = false; const homeKeys = new Set<string>();
   let d3 = true; try { d3 = localStorage.getItem('hover.scene') !== '2d'; } catch { /* storage may be unavailable */ }

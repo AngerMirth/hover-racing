@@ -17,6 +17,7 @@ export interface WingCtx {
   cyl: (rt: number, rb: number, h: number, m: THREE.Material, x: number, y: number, z: number, seg?: number) => THREE.Mesh;
   lit: (map: THREE.Texture, gain?: number, alpha?: boolean) => THREE.Material;
   skyTex: THREE.Texture; lamp: (x: number, z: number) => void; flat: THREE.Object3D[];
+  /** the player's car number (the pit lane paints it on their box) */ num?: number;
 }
 
 export function buildWing(k: WingCtx) {

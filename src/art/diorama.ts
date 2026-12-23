@@ -35,7 +35,7 @@ type Task = 'idle' | 'tablet' | 'inspect' | 'bench' | 'screen' | 'watch' | 'ches
 export interface Context { /** race weekend garage stage: the mechanic prepares the car */ garage: boolean }
 type Spot = { x: number; z: number; yaw: number };
 
-export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
+export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight, carNumber?: number) {
   const root = new THREE.Group(), room = new THREE.Group(); root.add(room); scene.add(root);
   const r = rng(11);
   // ---------- textures and materials
@@ -139,7 +139,7 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight) {
   // ---------- the facility around the garage (testing levels 0-4). Ground floor: staff wing left, inventory right (the garage's right wall is taken away). Upper floor, set back so the ground floor stays visible:
   // office above the staff wing, R&D lab above the inventory wing. Each is built at its own coordinates, baked, then moved into place.
   const UP = 6.3; // floor level of the upper storey (the slab sits on the 5.2 m ground wings)
-  const ctxFor = (g: THREE.Group): Parameters<typeof buildOffice>[0] => ({ wing: g, M, HD, HT, box: (w, h, d, m, x, y, z, uv) => box(w, h, d, m, x, y, z, g, uv), cyl: (rt, rb, h, m, x, y, z, seg) => cylM(rt, rb, h, m, x, y, z, g, seg), lit, skyTex, lamp: (x, z) => makeLamp(x, z, g), flat });
+  const ctxFor = (g: THREE.Group): Parameters<typeof buildOffice>[0] => ({ wing: g, num: carNumber, M, HD, HT, box: (w, h, d, m, x, y, z, uv) => box(w, h, d, m, x, y, z, g, uv), cyl: (rt, rb, h, m, x, y, z, seg) => cylM(rt, rb, h, m, x, y, z, g, seg), lit, skyTex, lamp: (x, z) => makeLamp(x, z, g), flat });
   const mkWing = <T,>(build: (k: Parameters<typeof buildOffice>[0]) => T, dx: number, dy: number) => { const g = new THREE.Group(); g.visible = false; root.add(g); const info = build(ctxFor(g)); bake(g, new Set([...animated, ...flat])); g.position.set(dx, dy, 0); return { g, info }; };
   const officeW = mkWing(buildOffice, 7, UP), stores = mkWing(buildInventory, 34, 0), labW = mkWing(buildLab, 0, UP);
   const siteW = mkWing(buildSite, 0, 0), yardW = mkWing(buildYard, 0, 0), pitsW = mkWing(buildPits, 0, 0); siteW.g.visible = true;
