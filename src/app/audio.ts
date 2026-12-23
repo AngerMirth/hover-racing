@@ -178,7 +178,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       for (const w of wobble) {
         w.lfo.frequency.setTargetAtTime(w.rate * (1 + speed * 0.004 + work * 0.35), now, 0.2);
         for (const [o, m] of w.oscs) o.frequency.setTargetAtTime(w.base * m * (1 + speed * 0.0022 + work * 0.05), now, 0.15);
-        w.level.gain.setTargetAtTime(0.047 * (1 + 0.5 * work - 0.25 * smooth(speed, 30, 75)), now, 0.15);
+        w.level.gain.setTargetAtTime(0.03 * (1 + 0.35 * work - 0.25 * smooth(speed, 30, 75)), now, 0.15);
       }
       // wind: quiet, and never the same for long
       const s = smooth(speed, 10, 85) ** 1.2;
