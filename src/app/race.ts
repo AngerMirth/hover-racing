@@ -15,7 +15,8 @@ import { bakeFarShadow } from '../race/farshadow.ts';
 import { createSpeedBlur } from '../art/speedblur.ts';
 import { createAnimeFx } from '../art/anime.ts';
 import { SUN, SHADOW_DIST, SHADOW_HALF, SHADOW_MAP, buildTrackScene } from '../race/view.ts';
-import { createAudio } from './audio.ts';
+import { carSound, createAudio, engineVoice } from './audio.ts';
+import { EMITTER_MODELS, ENGINE_MODELS } from '../core/models.ts';
 import { type Damage, describe, rebuildCost, repairPlan } from '../race/damage.ts';
 import { money } from '../core/parts.ts';
 import { paintPrefs, prefs, setPref } from './prefs.ts';
@@ -87,7 +88,7 @@ export function startRace(o: RaceOptions) {
   if (o.story) { // the cars are put where the story finds them before anything else looks at them
     const early = { race, player: pi, track: TRACK, view, camera } as Stage; staged = early; o.story.setup(early);
   }
-  const voice = o.build.engines.reduce((t, e) => t + ENGINE_LOOKS[e].voice, 0) / 2, audio = createAudio(voice);
+  const audio = createAudio(carSound(o.build.engines.map((e) => engineVoice(ENGINE_MODELS[e], ENGINE_LOOKS[e].voice)), car.eff.topSpeed, EMITTER_MODELS[o.build.emitterModel ?? 'emitter']));
   let pitReq = false, ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z, car.vx, car.vz), shake = 0, banner = '', bannerFor = 0, count = -1, startTotal = race.countdown, done = false, t = 0;
   const wasAir = new Map<string, boolean>();
   let warm = 0, mode: CamMode = 'follow', zoom = 1, showFps = fpsPref(), fpsAcc = 0, fpsN = 0, towerClock = 0, boardClock = 0, boardInfo: { lap: string; rows: string[] } | undefined, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
