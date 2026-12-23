@@ -1,3 +1,4 @@
+import { COMPANIES } from '../world/sponsors.ts';
 import { AERO_STYLES, ASSIST_MODELS, CHASSIS_MODELS, CONTROL_MODELS, EMITTER_MODELS, ENGINE_MODELS, FRAME_MODELS } from './models.ts';
 import type { Aero, CarBuild, ChassisId, ControlId, EngineId, Mount, PanelClass, RideHeight, SaveGame } from './types.ts';
 
@@ -78,7 +79,9 @@ export function parseSave(text: string): SaveGame | null {
       b.control in CONTROLS && b.livery in LIVERIES && ['feeder', 'league1'].includes(b.finish) &&
       (b.emitterModel === undefined || b.emitterModel in EMITTER_MODELS) && (b.frame === undefined || b.frame in FRAME_MODELS) && (b.assist === undefined || b.assist in ASSIST_MODELS) &&
       Object.values(b.aeroStyles ?? {}).every((s) => s in AERO_STYLES) && ['full', 'minimum', 'none', undefined].includes(b.upkeep) &&
-      typeof b.aero.frontWing === 'boolean' && Number.isInteger(b.number) && s.settings.rideHeight in RIDE;
+      typeof b.aero.frontWing === 'boolean' && Number.isInteger(b.number) && s.settings.rideHeight in RIDE &&
+      (b.decals === undefined || (Array.isArray(b.decals) && b.decals.every((x) => typeof x === 'string'))) &&
+      (s.econ === undefined || (Array.isArray(s.econ.contracts) && s.econ.contracts.every((c) => c.company in COMPANIES && Number.isFinite(c.fee)) && Array.isArray(s.econ.paid) && Array.isArray(s.econ.gone)));
     return ok ? s : null;
   } catch { return null; }
 }

@@ -1,7 +1,7 @@
 import type { Aero, CarBuild } from '../core/types.ts';
 import { LIVERIES, MOUNTS, PRESETS, clone } from '../core/build.ts';
 import type { createCompare } from './compare.ts';
-import { CATALOGUE, EMITTER_GRADE_LIST, GRADES, LEAGUE_NAMES, UPKEEP, aeroStyle, engineRisk, gradeName, lockReason, money, type Access, type Part, type Upkeep } from '../core/parts.ts';
+import { CATALOGUE, EMITTER_GRADE_LIST, GRADES, LEAGUE_NAMES, UPKEEP, aeroStyle, engineRisk, gradeName, lockReason, money, type Access, type Part, type Upkeep, priceOf } from '../core/parts.ts';
 import { AERO_STYLES, ASSIST_MODELS, CHASSIS_MODELS, CONTROL_MODELS, EMITTER_MODELS, ENGINE_MODELS, FRAME_MODELS, MAKERS, type AeroStyle, type ChassisId, type ControlId, type EmitterId, type EngineId, type FrameId, type AssistId } from '../core/models.ts';
 
 /**
@@ -20,6 +20,8 @@ export interface GarageHooks {
   cmp: ReturnType<typeof createCompare>;
   access(): Access;
   owned(): Record<string, number>;
+  /** the team owes the lender: full servicing is off the table */
+  indebted(): boolean;
   /** testing only: open every part */
   unlockAll(on: boolean): void;
 }
@@ -47,7 +49,8 @@ export function buildGarage(root: HTMLElement, h: GarageHooks) {
   function select(id: string) { for (const [k] of TABS) { paneOf[k].hidden = k !== id; tabOf[k].setAttribute('aria-selected', String(k === id)); } h.cmp.hide(); }
 
   /** why a part cannot be fitted right now (an owned one always can) */
-  const blocked = (p: Part | null) => { if (!p || (h.owned()[p.id] ?? 0) > 0) return null; const why = lockReason(p, h.access()); return why ? lockText(p, why) : null; };
+  /** an owned part can always be fitted, except a sponsor's part once the deal is gone */
+  const blocked = (p: Part | null) => { if (!p) return null; const why = lockReason(p, h.access()); return !why || (why === 'league' && (h.owned()[p.id] ?? 0) > 0) ? null : lockText(p, why); };
 
   function choose(c: Choice) {
     const why = blocked(c.part); if (why) return;
@@ -71,21 +74,21 @@ export function buildGarage(root: HTMLElement, h: GarageHooks) {
         const { b, dot, tag, sub } = items[i], p = c.part, on = c.on(bd), why = blocked(p), own = p ? (h.owned()[p.id] ?? 0) > 0 : true;
         dot.style.background = p ? MAKERS[p.maker].accent : 'transparent';
         sub.textContent = p ? `${MAKERS[p.maker].name} \u00b7 ${c.note}` : c.note;
-        tag.textContent = why ?? (on ? 'Fitted' : own ? 'Owned' : p ? money(p.price) + (p.slot === 'emitter' ? ' each' : '') : '');
+        tag.textContent = why ?? (on ? 'Fitted' : own ? 'Owned' : p ? money(priceOf(p, h.access())) + (p.slot === 'emitter' ? ' each' : '') : '');
         b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-disabled', String(!!why));
       });
     });
   }
   /** a row of small buttons */
-  function chips(pane: HTMLElement, title: string | (() => string), list: () => Choice[], opts: { price?: boolean; shown?: (b: CarBuild) => boolean } = {}) {
+  function chips(pane: HTMLElement, title: string | (() => string), list: () => Choice[], opts: { price?: boolean; shown?: (b: CarBuild) => boolean; barred?: (c: Choice) => string | null } = {}) {
     const row = el('div', 'field'), lab = el('span', 'lab'), wrap = el('div', 'chips'); row.append(lab, wrap); pane.append(row);
-    const items = list().map((_c, i) => { const b = el('button'); wrap.append(b); wire(b, () => list()[i]); return b; });
+    const items = list().map((_c, i) => { const b = el('button'); wrap.append(b); wire(b, () => list()[i]); if (opts.barred) { const go = b.onclick!; b.onclick = (ev) => { if (!opts.barred!(list()[i])) go.call(b, ev); }; } return b; });
     syncs.push(() => {
       const bd = h.build(); row.hidden = opts.shown ? !opts.shown(bd) : false;
       lab.textContent = typeof title === 'string' ? title : title();
       list().forEach((c, i) => {
-        const b = items[i], why = blocked(c.part);
-        b.textContent = opts.price && c.part ? `${c.name} ${money(c.part.price)}${why ? ' \u00b7 locked' : ''}` : why ? `${c.name} \u00b7 locked` : c.name;
+        const b = items[i], why = blocked(c.part) ?? opts.barred?.(c) ?? null;
+        b.textContent = opts.price && c.part ? `${c.name} ${money(priceOf(c.part, h.access()))}${why ? ' \u00b7 locked' : ''}` : why ? `${c.name} \u00b7 locked` : c.name;
         b.title = why ?? c.note; b.setAttribute('aria-pressed', String(c.on(bd))); b.setAttribute('aria-disabled', String(!!why));
       });
     });
@@ -117,7 +120,7 @@ export function buildGarage(root: HTMLElement, h: GarageHooks) {
   syncs.push(() => { for (const [w, b] of picks) { b.textContent = w === 'both' ? 'Both engines' : `${sideName(w)}: ${ENGINE_MODELS[h.build().engines[w]].name}`; b.setAttribute('aria-pressed', String(w === which)); } });
   const gradeKey = (i: 0 | 1) => (i ? 'e1' : 'e0');
   chips(paneOf.engines, 'Engine quality', () => GRADES.map((g) => { const m = h.build().engines[sides()[0]], p = CATALOGUE[`engine:${m}:${g}`]; return { key: `grade:${g}`, name: gradeName(g), kind: 'engine' as const, part: p, note: p.note, fit: (c: CarBuild) => { for (const i of sides()) G(c)[gradeKey(i)] = g; }, on: (c: CarBuild) => sides().every((i) => (c.grades?.[gradeKey(i)] ?? 'std') === g) }; }), { price: true });
-  chips(paneOf.engines, 'Maintenance', () => (Object.keys(UPKEEP) as Upkeep[]).map((u) => plain(UPKEEP[u].name, 'engine', `upkeep:${u}`, (c) => (u === 'full' ? delete c.upkeep : (c.upkeep = u)), (c) => (c.upkeep ?? 'full') === u, UPKEEP[u].note)));
+  chips(paneOf.engines, 'Maintenance', () => (Object.keys(UPKEEP) as Upkeep[]).map((u) => plain(UPKEEP[u].name, 'engine', `upkeep:${u}`, (c) => (u === 'full' ? delete c.upkeep : (c.upkeep = u)), (c) => (c.upkeep ?? 'full') === u, UPKEEP[u].note)), { barred: (c) => (c.key === 'upkeep:full' && h.indebted() ? 'Not allowed while the team owes the lender.' : null) });
   const risk = el('p', 'hint risk'); paneOf.engines.append(risk);
   syncs.push(() => {
     const b = h.build(), u = UPKEEP[b.upkeep ?? 'full']; risk.textContent = u.note; risk.classList.toggle('warn', u.fade > 0);

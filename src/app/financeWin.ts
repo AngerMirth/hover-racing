@@ -1,15 +1,19 @@
 import type { CarBuild } from '../core/types.ts';
-import { CATALOGUE, money, required, runningBreakdown, runningPerRace, type Assets, type LedgerKind } from '../core/parts.ts';
+import { CATALOGUE, money, required, runningBreakdown, runningPerRace, type Assets, type Cuts, type LedgerKind } from '../core/parts.ts';
 
 /**
  * The Finances window: a big (about 70% of the screen) overlay with the team's cash, what it costs to run the car, the next quarterly bill, a balance history, the full money log,
- * spending by category and what stock the team holds. It only reads the assets; the caller decides when to open it and re-render it. There is no income yet: that panel says so.
+ * spending by category and what stock the team holds. It only reads the assets; the caller decides when to open it and re-render it. Deals are handled in the Sponsors window.
  */
 export interface FinDeps {
   assets(): Assets; build(): CarBuild;
   bill(): { name: string; done: number; total: number; estimate: number; repairs: number } | null;
+  /** running costs sponsors cover */
+  cuts(): Cuts | undefined;
+  income(): { fees: number; deals: number; owed: number };
+  openSponsors(): void;
 }
-const KIND: Record<LedgerKind | 'other', string> = { parts: 'Parts', running: 'Running costs', repair: 'Repairs', test: 'Testing credit', other: 'Other' };
+const KIND: Record<LedgerKind | 'other', string> = { parts: 'Parts', running: 'Running costs', repair: 'Repairs', prize: 'Prize money', sponsor: 'Sponsors', loan: 'Loan', test: 'Testing credit', other: 'Other' };
 
 export function createFinance(d: FinDeps) {
   const wrap = document.createElement('div'); wrap.id = 'finwin'; wrap.hidden = true; wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-label', 'Finances');
@@ -38,11 +42,11 @@ export function createFinance(d: FinDeps) {
   }
 
   function render() {
-    const a = d.assets(), b = d.build(), per = runningPerRace(b), bill = d.bill(); box.textContent = '';
+    const a = d.assets(), b = d.build(), per = runningPerRace(b, d.cuts()), bill = d.bill(); box.textContent = '';
     const head = mk('div', 'fh'); head.append(mk('h2', '', 'Finances')); const x = mk('button', '', 'Close'); x.id = 'fin-x'; x.onclick = close; head.append(x); box.append(head);
     const body = mk('div', 'fbody'); box.append(body);
     const k = mk('div', 'kpis');
-    k.append(kpi('Cash', money(a.cash), a.cash < 0 ? 'In the red. Nothing happens yet.' : 'In the bank', a.cash < 0 ? 'neg' : ''),
+    k.append(kpi('Cash', money(a.cash), a.cash < 0 ? 'In the red' : 'In the bank', a.cash < 0 ? 'neg' : ''),
       kpi('Running cost', money(per), 'per race, at the current spec'),
       kpi('Next quarterly bill', bill ? money(bill.estimate) : 'None due', bill ? `${bill.name}: ${bill.done} of ${bill.total} races done${bill.repairs ? `, incl. ${money(bill.repairs)} repairs so far` : ''}` : 'No season in progress'),
       kpi('Cash covers', per ? `${Math.max(0, Math.floor(a.cash / per))} races` : '–', 'of running costs, nothing else'));
@@ -56,7 +60,7 @@ export function createFinance(d: FinDeps) {
     if (!a.ledger.length) tbl.append(mk('p', 'dim', 'Nothing yet.'));
     log.append(tbl); L.append(log);
 
-    const rc = card('What a race costs to run'); rc.append(bars(runningBreakdown(b).map((r) => ({ label: r.label, amount: r.amount, note: r.note })))); rc.append(mk('p', 'dim', 'Billed every quarter once the term’s races are done, including races you forfeit.')); R.append(rc);
+    const rc = card('What a race costs to run'); rc.append(bars(runningBreakdown(b, d.cuts()).map((r) => ({ label: r.label, amount: r.amount, note: r.note })))); rc.append(mk('p', 'dim', 'Billed every quarter once the term’s races are done, including races you forfeit.')); R.append(rc);
     const cat = new Map<string, number>(); for (const l of a.ledger) cat.set(KIND[l.kind ?? 'other'], (cat.get(KIND[l.kind ?? 'other']) ?? 0) + l.amount);
     const sp = card('Money in and out (log)'); sp.append(cat.size ? bars([...cat].map(([label, amount]) => ({ label, amount, cls: amount < 0 ? 'dn' : 'up' }))) : mk('p', 'dim', 'Nothing yet.')); R.append(sp);
     const need = required(b); let onCar = 0, spare = 0; const spares: { name: string; qty: number; value: number }[] = [];
@@ -64,7 +68,9 @@ export function createFinance(d: FinDeps) {
     const as = card('Stock'); as.append(bars([{ label: 'Fitted to the car', amount: onCar }, { label: 'Spares in the store', amount: spare, cls: 'sp' }]));
     spares.sort((q, w) => w.value - q.value); if (spares.length) { const ul = mk('ul', 'spares'); for (const s of spares.slice(0, 6)) ul.append(mk('li', '', `${s.qty} x ${s.name} (${money(s.value)})`)); as.append(ul); } else as.append(mk('p', 'dim', 'No spares.'));
     R.append(as);
-    const inc = card('Income', 'soft'); inc.append(mk('p', 'dim', 'No income yet. Sponsorship and prize money arrive with the sponsor system, so cash only falls for now. Use the testing button to add funds.')); R.append(inc);
+    const got = d.income(), inc = card('Income'); inc.append(mk('p', 'dim', got.deals ? `${got.deals} sponsor deal${got.deals > 1 ? 's' : ''}: ${money(got.fees)} a race in fees, plus bonuses and series prize money.` : 'No sponsors signed. Series prize money alone will not cover the running costs.'));
+    if (got.owed) inc.append(mk('p', 'dim', `Owed to the lender: ${money(got.owed)}.`));
+    const sb = mk('button', '', 'Open sponsors'); sb.onclick = () => { close(); d.openSponsors(); }; inc.append(sb); R.prepend(inc);
   }
   function open() { render(); wrap.hidden = false; (box.querySelector('#fin-x') as HTMLElement | null)?.focus(); }
   function close() { wrap.hidden = true; }

@@ -44,7 +44,7 @@ export interface CarState {
   faults?: { i: 0 | 1; to: number; at: number }[];
   build: CarBuild; dmg: Damage;           // the car as built, and what is hurt on it (see race/damage.ts); `stats` is always the damaged car
   pull: number;                           // yaw bias toward the weak side from lopsided emitter damage
-  wantPit: boolean; pit: PitState | null; pits: number; repairCost: number; bay: number; road: boolean; // pit stops: asked for, being serviced, how many, what the repairs cost, which box, on the pit road (limiter on)
+  crew?: number; wantPit: boolean; pit: PitState | null; pits: number; repairCost: number; bay: number; road: boolean; // pit stops: asked for, being serviced, how many, what the repairs cost, which box, on the pit road (limiter on)
 }
 /** recompute a car's stats from its damage */
 export function applyDamage(c: CarState) { const d = damagedStats(c.build, c.dmg); c.stats = d.stats; c.pull = d.pull; }
@@ -81,7 +81,7 @@ export function createRace(entry: RaceEntry, track: Track): RaceState {
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
     return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 }, // set from the car's kit below
       x, z, y: elevAt(track, at.s) + RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: elevAt(track, at.s), index: at.index, s: at.s, lat: at.lat,
-      pending: 'medium', arm: 0, boost: 0, hit: 99, latPrev: 0, edge: c.edge ?? 0, tainted: false, bestClean: Infinity, outside: 0, strikes: 0, malus: 0, penalty: 0, eff: null as unknown as CarStats, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false, build: c.build, dmg: newDamage(c.build), pull: 0, wantPit: false, pit: null, pits: 0, repairCost: 0, bay: boxOf.get(i) ?? 0, road: false };
+      pending: 'medium', arm: 0, boost: 0, hit: 99, latPrev: 0, edge: c.edge ?? 0, tainted: false, bestClean: Infinity, outside: 0, strikes: 0, malus: 0, penalty: 0, eff: null as unknown as CarStats, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false, build: c.build, crew: c.crew, dmg: newDamage(c.build), pull: 0, wantPit: false, pit: null, pits: 0, repairCost: 0, bay: boxOf.get(i) ?? 0, road: false };
   });
   cars.forEach((c, i) => { c.eff = c.stats; c.assist = { response: c.stats.response, precision: c.stats.precision, stability: c.stats.steady }; setRide(c, entry.cars[i].ride ?? 'medium'); });
   if (entry.format.kind !== 'qualifying') cars.forEach((c, n) => {

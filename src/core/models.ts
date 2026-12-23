@@ -38,7 +38,7 @@ export const CHASSIS_MODELS: Record<ChassisId, ChassisModel> = {
   sovereign: ch('aurelle', 'Sovereign', 2, 2.8e6, 0.88, 0.9, 0.1, 0.15, 1, 1.02, 0.5, 'The works tub Aurelle lends only to its own teams.', true),
 };
 
-export type EngineId = 'cyclone' | 'lance' | 'mule' | 'salvage' | 'bulldog' | 'monsoon' | 'snap' | 'gale' | 'arc' | 'stiletto' | 'seraph' | 'tempest';
+export type EngineId = 'cyclone' | 'lance' | 'mule' | 'salvage' | 'bulldog' | 'monsoon' | 'snap' | 'gale' | 'arc' | 'stiletto' | 'seraph' | 'tempest' | 'zephyr';
 export interface EngineModel extends ModelBase {
   thrust: number; top: number; mass: number; /** how quickly power arrives under the throttle */ spool: number; teu: 2 | 4 | 6; /** how likely it is to fade or fail when maintenance is skimped */ risk: number; /** a standard service kit, per race */ service: number; drag: number;
 }
@@ -56,6 +56,7 @@ export const ENGINE_MODELS: Record<EngineId, EngineModel> = {
   arc: en('voltaic', 'Arc', 2, 6.8e6, 14.8, 74, 0.032, 1.35, 6, 1.6, 80e3, 'Huge punch and a short temper.'),
   stiletto: en('vesper', 'Stiletto', 2, 6.4e6, 10.4, 84, 0.015, 0.7, 4, 1.2, 65e3, 'The highest top speed made. Takes an age to get there.'),
   seraph: en('aurelle', 'Seraph', 3, 9.5e6, 13.6, 77, 0.002, 1.15, 4, 1.3, 72e3, 'Feather-light and fast everywhere, at a price.'),
+  zephyr: en('vesper', 'Zephyr', 2, 7.6e6, 12.8, 82, 0.012, 0.95, 4, 1.8, 76e3, 'The works sprinter: Stiletto speed without the long wait. Highly strung.', 1, true),
   tempest: en('voltaic', 'Tempest', 2, 8.0e6, 15.1, 79, 0.024, 1.3, 6, 1.25, 70e3, 'The works unit. Voltaic builds it only for its partners.', 1, true),
 };
 
@@ -76,7 +77,7 @@ export const CONTROL_MODELS: Record<ControlId, ControlModel> = {
   claw: co('ferrow', 'Claw blades', 2, 1.2e6, 1.16, 1.5, 0.99, 1.3, 0.95, 0, 'The works pair: Fork bite without the fright.', true),
 };
 
-export type EmitterId = 'emitter' | 'reclaimed' | 'tractor' | 'piston' | 'skate' | 'slip' | 'coil' | 'talon' | 'halo' | 'tidemark';
+export type EmitterId = 'emitter' | 'reclaimed' | 'tractor' | 'piston' | 'skate' | 'slip' | 'coil' | 'talon' | 'halo' | 'tidemark' | 'rampart';
 export interface EmitterModel extends ModelBase {
   lift: number; /** cushion stiffness */ spring: number; /** extra travel, m (negative = less) */ travel: number; /** how firmly they resist sideways drift */ hold: number; drag: number; mass: number; tough: number; /** races before replacement */ life: number;
 }
@@ -92,6 +93,7 @@ export const EMITTER_MODELS: Record<EmitterId, EmitterModel> = {
   coil: em('voltaic', 'Coil emitter', 2, 190e3, 2, 1.1, 1.15, 0, 1.08, 1, 0.001, 0.85, 'Big lift, burns out quickly.'),
   talon: em('ferrow', 'Talon emitter', 2, 170e3, 2, 1, 1.5, -0.09, 1.34, 1, 0, 0.85, 'Rock hard. Changes direction on a coin.'),
   halo: em('aurelle', 'Halo emitter', 3, 260e3, 3, 1.12, 1.05, 0.02, 1.1, 0.99, -0.003, 0.7, 'Light and powerful. Fragile.'),
+  rampart: em('halberd', 'Rampart emitter', 1, 155e3, 6, 1.02, 1.1, 0.03, 1.05, 1.015, 0.005, 1.9, 'Halberd partner stock: armoured, shrugs off hits and lasts for ages.', true),
   tidemark: em('okabe', 'Tidemark emitter', 1, 150e3, 5, 1.07, 1.05, 0.04, 1.1, 1, 0, 1.1, 'Okabe partner stock: better everywhere and long-lived.', true),
 };
 

@@ -90,12 +90,27 @@ export const emitterPart = (b: CarBuild) => CATALOGUE[b.emitterModel && b.emitte
 export const aeroStyle = (b: CarBuild, k: keyof Aero): AeroStyle => { const s = b.aeroStyles?.[k] ?? 'std'; return CATALOGUE[`aero:${k}:${s}`] ? s : 'std'; };
 export const aeroPart = (b: CarBuild, k: keyof Aero) => CATALOGUE[`aero:${k}:${aeroStyle(b, k)}`];
 
-/** why this team cannot buy a part, or null when it can. Parts already owned are always usable. */
-export interface Access { /** the team's league level, 0 Feeder .. 4 League 1 */ lvl: number; sponsors: MakerId[]; /** testing only */ all?: boolean }
+/**
+ * Why this team cannot buy a part, or null when it can. A part it already owns is never locked by league, but a sponsor-only part can only be run while that maker sponsors the team.
+ */
+export interface Access {
+  /** the team's league level, 0 Feeder .. 4 League 1 */ lvl: number; sponsors: MakerId[]; /** testing only */ all?: boolean;
+  /** makers whose partnership is strong enough to open their special parts a league early */ early?: MakerId[];
+  /** parts a supplier has lent the team, id -> units */ supplied?: Record<string, number>;
+  /** share knocked off each maker's prices */ off?: Partial<Record<MakerId, number>>;
+  /** running cost discounts from sponsors: the share still paid */ cuts?: Cuts;
+}
+export interface Cuts { servicing?: number; cooling?: number; emitters?: number }
+export const priceOf = (p: Part, a?: Access) => Math.round(p.price * (1 - (a?.off?.[p.maker] ?? 0)));
+/** what the team can fit without buying: its own stock plus anything lent to it */
+export function stockOf(owned: Record<string, number>, a?: Access): Record<string, number> {
+  if (!a?.supplied) return owned;
+  const out = { ...owned }; for (const [id, n] of Object.entries(a.supplied)) out[id] = (out[id] ?? 0) + n; return out;
+}
 export const LEAGUE_NAMES = ['the Feeder League', 'League 4', 'League 3', 'League 2', 'League 1'];
 export function lockReason(p: Part, a: Access): 'league' | 'sponsor' | null {
-  if (a.all) return null;
-  if (p.lvl > a.lvl) return 'league';
+  if (a.all || a.supplied?.[p.id]) return null;
+  if (p.lvl - (p.sponsor && a.early?.includes(p.maker) ? 1 : 0) > a.lvl) return 'league';
   return p.sponsor && !a.sponsors.includes(p.maker) ? 'sponsor' : null;
 }
 
@@ -113,7 +128,9 @@ export function required(b: CarBuild): Record<string, number> {
 export function shortfall(b: CarBuild, owned: Record<string, number>): { part: Part; qty: number }[] {
   return Object.entries(required(b)).map(([id, n]) => ({ part: CATALOGUE[id], qty: n - (owned[id] ?? 0) })).filter((x) => x.qty > 0);
 }
-export const costOf = (list: { part: Part; qty: number }[]) => list.reduce((s, x) => s + x.part.price * x.qty, 0);
+export const costOf = (list: { part: Part; qty: number }[], a?: Access) => list.reduce((s, x) => s + priceOf(x.part, a) * x.qty, 0);
+/** sponsor-only parts on the car that the team has no right to run */
+export const unrunnable = (b: CarBuild, a: Access): Part[] => (a.all ? [] : Object.keys(required(b)).map((id) => CATALOGUE[id]).filter((p) => p.sponsor && !a.sponsors.includes(p.maker)));
 
 /** Thermal Exchanger Units on the car (set by the engines) */
 export const teuUnits = (b: CarBuild) => ENGINE_MODELS[b.engines[0]].teu + ENGINE_MODELS[b.engines[1]].teu;
@@ -132,15 +149,15 @@ export function engineRisk(b: CarBuild, i: 0 | 1): { fade: number; fail: number 
 }
 
 /** what one race costs to run, itemised: emitter and TEU replacements spread over their life, plus the engines' servicing kits */
-export function runningBreakdown(b: CarBuild): { label: string; amount: number; note: string }[] {
+export function runningBreakdown(b: CarBuild, cuts: Cuts = {}): { label: string; amount: number; note: string }[] {
   const e = emitterPart(b), e0 = enginePart(b, 0), e1 = enginePart(b, 1), t = teuUnits(b), u = UPKEEP[b.upkeep ?? 'full'];
   return [
-    { label: 'Emitters', amount: Math.round((b.emitters * e.price) / (e.life ?? 1)), note: `${b.emitters} x ${e.name}, replaced every ${e.life ?? 1} races` },
-    { label: 'Cooling units', amount: Math.round((t * TEU.price) / TEU.life), note: `${t} thermal exchanger units, replaced every ${TEU.life} races` },
-    { label: 'Engine servicing', amount: Math.round(((e0.service ?? 0) + (e1.service ?? 0)) * u.cost), note: `${e0.name} and ${e1.name}: ${u.name.toLowerCase()}` },
+    { label: 'Emitters', amount: Math.round(((b.emitters * e.price) / (e.life ?? 1)) * (cuts.emitters ?? 1)), note: `${b.emitters} x ${e.name}, replaced every ${e.life ?? 1} races` },
+    { label: 'Cooling units', amount: Math.round(((t * TEU.price) / TEU.life) * (cuts.cooling ?? 1)), note: `${t} thermal exchanger units, replaced every ${TEU.life} races` },
+    { label: 'Engine servicing', amount: Math.round(((e0.service ?? 0) + (e1.service ?? 0)) * u.cost * (cuts.servicing ?? 1)), note: `${e0.name} and ${e1.name}: ${u.name.toLowerCase()}` },
   ];
 }
-export const runningPerRace = (b: CarBuild): number => runningBreakdown(b).reduce((s, x) => s + x.amount, 0);
+export const runningPerRace = (b: CarBuild, cuts?: Cuts): number => runningBreakdown(b, cuts).reduce((s, x) => s + x.amount, 0);
 
 export function money(n: number): string {
   const a = Math.abs(n), s = n < 0 ? '-' : '';
@@ -150,10 +167,10 @@ export function money(n: number): string {
 }
 
 /** The team's money and stock. Owned counts are by part id; spares are whatever is owned beyond what the car uses. */
-export type LedgerKind = 'parts' | 'running' | 'test' | 'repair';
+export type LedgerKind = 'parts' | 'running' | 'test' | 'repair' | 'prize' | 'sponsor' | 'loan';
 export interface LedgerLine { day: number; text: string; amount: number; kind?: LedgerKind }
 export interface Assets { cash: number; owned: Record<string, number>; ledger: LedgerLine[]; charged: string[]; /** repair costs incurred in each race ("year:roundId"), billed as one line per race at the quarterly tick */ repairs?: Record<string, number> }
-/** placeholder opening balance: there is no income yet (sponsors and prize money come with the finance system), so money only goes down until then */
+/** the opening balance: a cushion of about six races' running costs, or a couple of worthwhile upgrades. Income comes from sponsors and prize money (world/sponsors.ts). */
 export const START_CASH = 2_000_000;
 export const TEST_CASH = 100_000_000;
 
@@ -162,9 +179,9 @@ export const newAssets = (b: CarBuild): Assets => ({ cash: START_CASH, owned: re
 
 /** buy everything the build is missing, if the cash covers it and nothing is locked. Returns what it did. */
 export function buyMissing(a: Assets, b: CarBuild, day = 0, access?: Access): { ok: boolean; cost: number; short: number; bought: number; locked?: Part[] } {
-  const list = shortfall(b, a.owned), cost = costOf(list);
-  if (!list.length) return { ok: true, cost: 0, short: 0, bought: 0 };
-  const locked = access ? list.filter((x) => lockReason(x.part, access)).map((x) => x.part) : [];
+  const list = shortfall(b, stockOf(a.owned, access)), cost = costOf(list, access);
+  if (!list.length && !(access && unrunnable(b, access).length)) return { ok: true, cost: 0, short: 0, bought: 0 };
+  const locked = access ? [...new Set([...unrunnable(b, access), ...list.filter((x) => lockReason(x.part, access)).map((x) => x.part)])] : [];
   if (locked.length) return { ok: false, cost, short: 0, bought: 0, locked };
   if (cost > a.cash) return { ok: false, cost, short: cost - a.cash, bought: 0 };
   for (const { part, qty } of list) a.owned[part.id] = (a.owned[part.id] ?? 0) + qty;
@@ -173,6 +190,6 @@ export function buyMissing(a: Assets, b: CarBuild, day = 0, access?: Access): { 
 }
 /** buy a single unit of one part (from the parts store) */
 export function buyOne(a: Assets, id: string, day = 0, access?: Access): boolean {
-  const p = CATALOGUE[id]; if (!p || p.price > a.cash || (access && lockReason(p, access))) return false;
-  a.owned[id] = (a.owned[id] ?? 0) + 1; a.cash -= p.price; a.ledger.push({ day, text: `Bought ${p.name}`, amount: -p.price, kind: 'parts' }); return true;
+  const p = CATALOGUE[id]; if (!p) return false; const price = priceOf(p, access); if (price > a.cash || (access && lockReason(p, access))) return false;
+  a.owned[id] = (a.owned[id] ?? 0) + 1; a.cash -= price; a.ledger.push({ day, text: `Bought ${p.name}`, amount: -price, kind: 'parts' }); return true;
 }

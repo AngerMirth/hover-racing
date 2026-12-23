@@ -8,7 +8,7 @@ import { makeField } from '../core/field.ts';
 import { LIVERIES } from '../core/build.ts';
 import { type Layout, type Track, createTrack, groundHeight, halfAt, roughness, sampleAt } from '../race/track.ts';
 import { KESTREL } from '../race/kestrel.ts';
-import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands } from '../race/sim.ts';
+import { MIN_CLEARANCE, STEP, createRace, setRide, step, wrapAngle, type CarState, type Commands , type RaceState } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
 import { ahead, pitApproach, pitGeo, pitPilot, zoneD, boxS } from '../race/pit.ts';
 import { bakeFarShadow } from '../race/farshadow.ts';
@@ -39,7 +39,7 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
-export interface RaceOptions { /** open with the short fly-by of the circuit before the lights (skippable) */ intro?: boolean; /** a pre-race card is up (shown by the caller at time `at`): hold the race under it */ card?: { at: number }; layout?: Layout; edge?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage }): string }; /** a qualifying lap: the field is the player's car alone, one flying lap from a rolling start; `onLap` gets the time (seconds) and returns a line for the results panel */ qualifying?: { onLap(time: number, repairs: number, dmg: Damage): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
+export interface RaceOptions { /** open with the short fly-by of the circuit before the lights (skippable) */ intro?: boolean; /** a pre-race card is up (shown by the caller at time `at`): hold the race under it */ card?: { at: number }; layout?: Layout; edge?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage; sim?: RaceState }): string }; /** a qualifying lap: the field is the player's car alone, one flying lap from a rolling start; `onLap` gets the time (seconds) and returns a line for the results panel */ qualifying?: { onLap(time: number, repairs: number, dmg: Damage): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
 
 /** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
 const CAMS = {
@@ -203,7 +203,7 @@ export function startRace(o: RaceOptions) {
   const doll = createDoll($('doll'), car.build);
   const repairCost = () => car.repairCost + repairPlan(car.build, car.dmg).cost + rebuildCost(car.build, car.dmg);
   function report() {
-    let note = ''; if (o.season) { note = o.season.onRace({ order: [...race.finishOrder], dnf: race.cars.filter((c) => !c.finished).map((c) => c.id), repairs: { cost: repairCost(), pits: car.pits }, dmg: car.dmg }); }
+    let note = ''; if (o.season) { note = o.season.onRace({ order: [...race.finishOrder], dnf: race.cars.filter((c) => !c.finished).map((c) => c.id), repairs: { cost: repairCost(), pits: car.pits }, dmg: car.dmg, sim: race }); }
     const order = standings(), pos = order.indexOf(car) + 1, best = Math.min(...car.lapTimes), list = $('laps'); list.textContent = '';
     order.slice(0, 10).concat(pos > 10 ? [car] : []).forEach((c) => { const li = document.createElement('li'), p = order.indexOf(c) + 1; li.textContent = `${p}. ${c === car ? 'You' : names.get(c.id)}${c === car ? '' : c.finished ? '' : ' (still racing)'}`; if (c === car) li.style.color = 'var(--accent)'; list.append(li); });
     const own = car.lapTimes.map((x, i) => `L${i + 1} ${clock(x)}${x === best ? '*' : ''}`).join('  ');

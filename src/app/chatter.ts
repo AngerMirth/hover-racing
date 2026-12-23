@@ -80,6 +80,7 @@ const SPECIFIC: Record<string, string[]> = {
   'engine:arc': ['Arc. Six coolers a side and a temper. Watch the budget.', '-Arc engines. I will need more coolers, more seals, and a lie down.'],
   'engine:stiletto': ['Stiletto: fastest thing there is, eventually.', '+A Stiletto. Give it a long straight and stand back.'],
   'engine:seraph': ['+Seraph. Light as anything. Costs as much as a house.', 'Seraph. Look after it and it will look after you.'],
+  'engine:zephyr': ['+A Zephyr. Vesper do not hand those to just anyone.', 'Zephyr. Quick as they come. Skimp on its servicing and you will regret it.'],
   'engine:tempest': ['+A Tempest! Works hardware. Do not tell the neighbours.', 'Tempest. Voltaic will want to hear it is being treated well.'],
   'engine:upkeep:none': ['-No servicing at all? Then do not look at me when an engine stops.', '-You want me to leave the engines alone? On your head.'],
   'engine:upkeep:minimum': ['-Bare minimum it is. I will do what I can, and no promises.', 'Skimping on seals. It will probably be fine. Probably.'],

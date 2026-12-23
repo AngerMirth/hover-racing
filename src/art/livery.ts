@@ -36,6 +36,8 @@ function seam(c: C, pts: number[][], rivets: boolean) {
 /** Texture for the lofted hull. Local side frame: +x toward the nose, +y toward the ground. */
 export function hullTexture(b: CarBuild) {
   const L = LIVERIES[b.livery], r = rng(b.number * 97 + 3), feeder = b.finish === 'feeder';
+  // the player's car carries its own sponsors (the major first and biggest); rivals wear the stock set
+  const own = (i: number, stock: string) => (b.decals ? b.decals[i] ?? '' : stock);
   return canvas(2048, 1024, (c, w, h) => {
     c.fillStyle = feeder ? '#8d8878' : L.base; c.fillRect(0, 0, w, h);
     if (feeder) {
@@ -52,16 +54,16 @@ export function hullTexture(b: CarBuild) {
       const txt = (t: string, x: number, y: number, s: number, f: string, mw?: number) => { c.save(); c.translate(x, y); if (plusX) c.scale(-1, 1); words(c, t, 0, 0, s, f, true, mw); c.restore(); };
       if (feeder) {
         c.rotate(-0.04); c.fillStyle = '#ece6d4'; c.fillRect(-210, -85, 200, 170); txt(String(b.number), -110, 8, 150, '#1b1a18', 180);
-        c.fillStyle = '#e7dfc8'; c.fillRect(150, -40, 230, 62); txt('PADDY’S PARTS', 265, -9, 32, '#a22b1c', 215);
+        c.fillStyle = '#e7dfc8'; c.fillRect(150, -40, 230, 62); txt(b.decals?.[0] ?? 'PADDY’S PARTS', 265, -9, 32, '#a22b1c', 215);
         tape(c, 60, 70, 190, 34, 0.5, r); tape(c, 430, -20, 150, 30, -1.2, r); tape(c, -430, 20, 220, 36, 0.12, r);
       } else {
         poly(c, [[-1030, 40], [-420, -20], [260, -70], [900, -10], [1030, 20], [360, 10], [-180, 105], [-1030, 150]], L.second);
         poly(c, [[-1030, 22], [-420, -38], [260, -88], [640, -52], [250, -66], [-420, -14], [-1030, 46]], L.accent);
         poly(c, [[-150, -125], [90, -125], [20, 130], [-220, 130]], L.ink);
         txt(String(b.number), -65, 6, 190, L.second, 220);
-        txt('HALVERSEN', 400, 55, 62, L.second === '#14171d' ? L.ink : L.second, 330);
-        txt('OKKA', -520, 45, 92, L.ink, 300);
-        txt('MERIDIAN', 640, 20, 30, L.ink); txt('NOVA TEU', -790, 100, 30, L.ink);
+        txt(own(0, 'HALVERSEN'), 400, 55, 62, L.second === '#14171d' ? L.ink : L.second, 330);
+        txt(own(1, 'OKKA'), -520, 45, 92, L.ink, 300);
+        txt(own(2, 'MERIDIAN'), 640, 20, 30, L.ink); txt(own(3, 'NOVA TEU'), -790, 100, 30, L.ink);
         for (const x of [-330, 190, 560]) seam(c, [[x, -150], [x + 36, 150]], false);
       }
       c.restore();
@@ -72,19 +74,20 @@ export function hullTexture(b: CarBuild) {
 
 /** Flat panel art (side panels, hood, wing endplates). Drawn once per facing so text reads correctly. */
 export function panelTexture(b: CarBuild, variant: number) {
-  const L = LIVERIES[b.livery], r = rng(b.number * 31 + variant), feeder = b.finish === 'feeder';
+  const L = LIVERIES[b.livery], r = rng(b.number * 31 + variant), feeder = b.finish === 'feeder', names = b.decals ?? SPONSORS;
+  const decal = (i: number) => (names.length ? names[i % names.length] : '');
   return canvas(1024, 256, (c, w, h) => {
     if (feeder) {
       c.fillStyle = ['#7d8a86', '#b0552f', '#8d8878'][variant % 3]; c.fillRect(0, 0, w, h);
       seam(c, [[20, 20], [w - 30, 20], [w - 30, h - 30], [20, h - 30], [20, 20]], true);
-      c.save(); c.translate(w * 0.42, h / 2); c.rotate(variant % 2 ? 0.05 : -0.07); words(c, SPONSORS[(b.number + variant) % 6], 0, 0, 76, '#ece6d4', false, 380); c.restore();
+      c.save(); c.translate(w * 0.42, h / 2); c.rotate(variant % 2 ? 0.05 : -0.07); words(c, decal(b.decals ? variant : b.number + variant), 0, 0, 76, '#ece6d4', false, 380); c.restore();
       tape(c, w * 0.78, h * 0.4, 230, 44, variant % 2 ? 0.9 : -0.7, r); wear(c, w, h, r);
     } else {
       c.fillStyle = L.base; c.fillRect(0, 0, w, h);
       poly(c, [[0, h], [0, h * 0.62], [w * 0.55, h * 0.2], [w, h * 0.08], [w, h * 0.42], [w * 0.6, h * 0.62], [w * 0.4, h]], L.second);
       poly(c, [[0, h * 0.56], [w * 0.55, h * 0.14], [w, h * 0.03], [w, h * 0.08], [w * 0.55, h * 0.2], [0, h * 0.62]], L.accent);
-      words(c, SPONSORS[(b.number + variant) % 6], w * 0.3, h * 0.3, 84, L.base === '#e9eef2' || L.base === '#f2a900' ? L.second : L.ink, true, 420);
-      words(c, SPONSORS[(b.number + variant + 2) % 6], w * 0.76, h * 0.76, 38, L.base === '#e9eef2' || L.base === '#f2a900' ? L.ink : L.ink, true, 260);
+      words(c, decal(b.decals ? variant : b.number + variant), w * 0.3, h * 0.3, 84, L.base === '#e9eef2' || L.base === '#f2a900' ? L.second : L.ink, true, 420);
+      words(c, decal(b.decals ? variant + 1 : b.number + variant + 2), w * 0.76, h * 0.76, 38, L.base === '#e9eef2' || L.base === '#f2a900' ? L.ink : L.ink, true, 260);
     }
   });
 }

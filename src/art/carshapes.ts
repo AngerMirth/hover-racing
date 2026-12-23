@@ -73,6 +73,7 @@ export const ENGINE_LOOKS: Record<EngineId, EngineLook> = {
   arc: { rad: 0.36, half: 0.95, casing: [[0.6, -1], [0.75, -0.6], [0.72, 0.5], [1.05, 0.75], [1.05, 1]], blades: 11, spike: [0.13, 0.36], rings: [], nozzle: 0.26, voice: 0.65, extra: 'coils' },
   stiletto: { rad: 0.23, half: 1.34, casing: [[0.45, -1], [0.82, -0.6], [1, 0.1], [1.05, 0.75], [0.95, 1]], blades: 7, spike: [0.1, 0.95], rings: [0.45], nozzle: 0.15, voice: 1, extra: 'twin' },
   seraph: { rad: 0.31, half: 0.98, casing: TRUMPET, blades: 21, spike: [0.07, 0.5], rings: [-0.55], nozzle: 0.18, voice: 0.85, extra: 'halo' },
+  zephyr: { rad: 0.26, half: 1.22, casing: SLIM, blades: 11, spike: [0.09, 0.82], rings: [-0.35, 0.2, 0.55], nozzle: 0.17, voice: 0.95, extra: 'fins' },
   tempest: { rad: 0.38, half: 1.02, casing: SPINDLE, blades: 19, spike: [0.14, 0.7], rings: [-0.45, 0.45], nozzle: 0.27, voice: 0.5, extra: 'coils' },
 };
 /** builds one engine about the origin into `e`; returns what the caller needs to hang flames, coolers and hood panels off it */
@@ -107,7 +108,7 @@ export function engineShape(id: EngineId, e: THREE.Group, M: ShapeKit['M']) {
 }
 
 // ---- emitters ------------------------------------------------------------------------------------------------------------
-export interface EmitterLook { r: number; sides: number; posts: number; extra?: 'pistons' | 'patch' | 'fork' | 'skate' | 'fairing' | 'coil' | 'claws' | 'halo' | 'crown' }
+export interface EmitterLook { r: number; sides: number; posts: number; extra?: 'pistons' | 'patch' | 'fork' | 'skate' | 'fairing' | 'coil' | 'claws' | 'halo' | 'crown' | 'armour' }
 export const EMITTER_LOOKS: Record<EmitterId, EmitterLook> = {
   emitter: { r: 1, sides: 24, posts: 6 },
   reclaimed: { r: 0.88, sides: 7, posts: 3, extra: 'patch' },
@@ -119,6 +120,7 @@ export const EMITTER_LOOKS: Record<EmitterId, EmitterLook> = {
   talon: { r: 0.9, sides: 6, posts: 0, extra: 'claws' },
   halo: { r: 0.82, sides: 28, posts: 3, extra: 'halo' },
   tidemark: { r: 1.06, sides: 16, posts: 8, extra: 'crown' },
+  rampart: { r: 1.12, sides: 8, posts: 4, extra: 'armour' },
 };
 /** the standard unit is left exactly as before; the others change its outline and carry their own hardware */
 export function emitterExtras(look: EmitterLook, { M, add }: ShapeKit, paint: THREE.Material) {
@@ -132,6 +134,7 @@ export function emitterExtras(look: EmitterLook, { M, add }: ShapeKit, paint: TH
   if (look.extra === 'coil') for (let k = 0; k < 4; k++) add(flat(ring(0.17 - k * 0.025, 0.022, k % 2 ? paint : M.copper, 0, 0.08 + k * 0.055, 0)));
   if (look.extra === 'claws') around(3, (x, z) => add(tube([[x * 0.08, 0.14, z * 0.08], [x * r * 1.35, 0.1, z * r * 1.35], [x * r * 1.25, -0.14, z * r * 1.25]], 0.028, paint)));
   if (look.extra === 'halo') { add(flat(ring(r * 1.38, 0.018, paint, 0, 0.05, 0, Math.PI * 2, 40))); around(3, (x, z) => add(tube([[x * r * 0.7, 0.05, z * r * 0.7], [x * r * 1.38, 0.05, z * r * 1.38]], 0.01, M.chrome))); }
+  if (look.extra === 'armour') { around(4, (x, z, a) => { const plateBox = add(box(r * 1.1, 0.13, 0.05, paint, x * r * 1.16, 0.02, z * r * 1.16)); plateBox.rotation.y = Math.PI / 2 - a; add(mesh(new THREE.SphereGeometry(0.028, 8, 6), M.chrome, x * r * 1.26, 0.05, z * r * 1.26)); }); add(flat(ring(r * 0.62, 0.03, M.dark, 0, 0.14, 0))); }
   if (look.extra === 'crown') around(8, (x, z) => add(mesh(new THREE.ConeGeometry(0.035, 0.13, 8), paint, x * r * 0.82, 0.14, z * r * 0.82)));
 }
 

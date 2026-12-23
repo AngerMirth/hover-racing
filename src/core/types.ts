@@ -2,7 +2,7 @@
 // it never reads or writes career state directly.
 
 import type { Assets, Grades, Upkeep } from './parts.ts';
-import type { AeroStyle, AssistId, ChassisId, ControlId, EmitterId, EngineId, FrameId, MakerId } from './models.ts';
+import type { AeroStyle, AssistId, ChassisId, ControlId, EmitterId, EngineId, FrameId } from './models.ts';
 
 export type Mount = 'stacked' | 'central' | 'spaced';
 export type { ChassisId, EngineId, ControlId };
@@ -33,6 +33,8 @@ export interface CarBuild {
   frame?: FrameId;
   /** driver-assist kit (absent = what the car came with) */
   assist?: AssistId;
+  /** sponsor names painted on the car: the team's own deals; absent (rivals) = the stock set */
+  decals?: string[];
   /** engine maintenance spend (absent = full service) */
   upkeep?: Upkeep;
   livery: string;
@@ -62,7 +64,7 @@ export interface DriverProfile {
  * `adjustableRide`: only the player's team has the proprietary technology (family-developed, never for sale) that lets a car change between
  * Low, Mid and High ride height during a race. Every other team commits to `ride` before the race and cannot change it once racing begins.
  */
-export interface CarEntry { teamId: string; driverId: string; build: CarBuild; ride?: RideHeight; adjustableRide?: boolean; launchDelay?: number; /** driver edge from adaptive difficulty (0 = baseline), see core/adaptive.ts */ edge?: number }
+export interface CarEntry { /** pit crew time as a share of normal (a sponsor's crew is quicker) */ crew?: number; teamId: string; driverId: string; build: CarBuild; ride?: RideHeight; adjustableRide?: boolean; launchDelay?: number; /** driver edge from adaptive difficulty (0 = baseline), see core/adaptive.ts */ edge?: number }
 export interface Team { id: string; name: string; entries: CarEntry[] } // player: exactly 1; rivals: 1 or 2
 
 export interface RaceFormat { kind: 'sprint' | 'endurance' | 'qualifying'; laps: number; trackId: string }
@@ -97,8 +99,8 @@ export interface SaveGame {
   settings: { rideHeight: RideHeight };
   /** the persistent sporting world (added in version 2; older saves get one on load, see world/save.ts) */
   world?: import('../world/types.ts').World;
-  /** makers sponsoring the team (sponsor-only parts open to them); the deals themselves come with the sponsorship system */
-  sponsors?: MakerId[];
+  /** sponsors, partnership standing and any loan (added with the money system; older saves get an empty one) */
+  econ?: import('../world/sponsors.ts').Econ;
   /** testing only: every part can be bought */
   unlockAll?: boolean;
   /** the team's money and parts stock (added with the parts system; older saves get one seeded from their car) */

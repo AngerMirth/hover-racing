@@ -89,7 +89,7 @@ export function pitService(r: RaceState, c: CarState, dt: number, event: (kind: 
   if (Math.abs(off) > 3 || Math.abs(m - PIT.col) > 3) return; // properly inside its own box, not just somewhere alongside it
   const plan = repairPlan(c.build, c.dmg), n = plan.items.length;
   if (!n) { if (c.wantPit) { c.wantPit = false; event('pit', 'none'); } return; }
-  const hold = stopTime(c.dmg); c.pit = { hold, stop: hold, x: c.x, z: c.z, h: c.heading }; c.repairCost += plan.cost; c.pits++; c.wantPit = false; event('pit', `in:${n}:${Math.round(plan.cost)}`);
+  const hold = stopTime(c.dmg) * (c.crew ?? 1); c.pit = { hold, stop: hold, x: c.x, z: c.z, h: c.heading }; c.repairCost += plan.cost; c.pits++; c.wantPit = false; event('pit', `in:${n}:${Math.round(plan.cost)}`);
 }
 
 /** Where on the road a car heading for the pits wants to be (a positive distance to the left of the centre line) at `s`. */

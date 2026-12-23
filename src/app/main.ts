@@ -25,8 +25,9 @@ import { fieldEdge, paceIndex, updateIndex } from '../core/adaptive.ts';
 import { parLap } from '../race/par.ts';
 import { KESTREL } from '../race/kestrel.ts';
 import { PROVING, createTrack } from '../race/track.ts';
-import { STEP, createRace, setRide, step } from '../race/sim.ts';
+import { STEP, createRace, setRide, step, type RaceState } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
+import { createSponsors } from './sponsorWin.ts';
 const CIRCUITS = [KESTREL, PROVING];
 type WhereKind = 'hq' | 'garage' | 'staff' | 'inventory' | 'office' | 'lab' | 'setup' | 'trackside' | 'home' | 'person' | 'quali' | 'race' | 'saves';
 // each kind of place has its own colour and sign, so it reads at a glance before the words do
@@ -48,11 +49,11 @@ const WHERE_ICON: Record<WhereKind, string> = {
 };
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
-import { addRepairs, ensureAssets, nextBill, settleTerms, accessOf } from '../world/finance.ts';
+import { addRepairs, ensureAssets, ensureEcon, nextBill, settleTerms, syncMoney, accessOf, crewOf, payDay, raceFacts, reportLine, moneyWarnings, endingDeals } from '../world/finance.ts';
 import { createCompare, withPart } from './compare.ts';
 import { createFinance } from './financeWin.ts';
 import { ASSIST_MODELS, FRAME_MODELS } from '../core/models.ts';
-import { CATALOGUE, TEST_CASH, required, aeroPart, UPKEEP, buyMissing, buyOne, lockReason, chassisPart, controlPart, costOf, emitterPart, enginePart, money, runningPerRace, shortfall } from '../core/parts.ts';
+import { CATALOGUE, TEST_CASH, required, aeroPart, UPKEEP, buyMissing, buyOne, lockReason, chassisPart, controlPart, costOf, emitterPart, enginePart, money, runningPerRace, shortfall, priceOf, stockOf, unrunnable } from '../core/parts.ts';
 import { forfeitRound, playRound } from '../world/simulate.ts';
 import { completeTransition, playerOffer, prepareTransition } from '../world/transition.ts';
 import { advance, configOf, currentSeason, nextRound, playerLeague, startSeason, weekendOf } from '../world/advance.ts';
@@ -91,16 +92,23 @@ async function start() {
   const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: !inspect });
 
   function setPause(v: boolean) { paused = v; race?.pause(v); $('quit').hidden = !race; $('pause').hidden = !v; input.clear(); document.body.classList.toggle('paused', v); if (v) $('resume').focus(); else (document.activeElement as HTMLElement | null)?.blur(); }
-  function markDirty() { dirty = true; $('savestate').textContent = 'Unsaved changes'; settleTerms(save); showCash(); }
+  function markDirty() { dirty = true; $('savestate').textContent = 'Unsaved changes'; settleTerms(save); moneyTick(); showCash(); }
+  // what has happened to the deals, until the Sponsors window has shown it
+  let moneyNews: string[] = [];
+  function moneyTick() {
+    queueMicrotask(() => checkFolded());
+    const out = syncMoney(save); if (!out.length) return;
+    moneyNews.push(...out); say({ text: out.join(' '), mood: 'focused', gesture: 'nod' }, { look: 'viewer' });
+  }
   const assets = () => ensureAssets(save);
-  const partsReady = () => shortfall(build(), assets().owned).length === 0;
+  const partsReady = () => { const ac = accessOf(save); return !shortfall(build(), stockOf(assets().owned, ac)).length && !unrunnable(build(), ac).length; };
   /** at a race weekend: the team has travelled and the round has not been run. The scene is then the trackside garage, at every stage of the weekend. */
   let awayAtHq = false; // testing: looking round the HQ during a weekend (nothing in the season changes)
   const atEvent = () => !awayAtHq && atWeekend();
   const atWeekend = () => { const w = save.world; return !!w && currentSeason(w).phase === 'atEvent' && !!nextRound(w); };
-  function showCash() { const c = assets().cash, e = $('cashnow'); e.textContent = money(c); e.classList.toggle('neg', c < 0); if (panel === 'store') renderStore(); if (fin.isOpen()) fin.render(); }
+  function showCash() { const c = assets().cash, e = $('cashnow'); e.textContent = money(c); e.classList.toggle('neg', c < 0); if (panel === 'store') renderStore(); if (fin.isOpen()) fin.render(); if (spons.isOpen()) spons.render(); $('sponsorbtn').classList.toggle('alert', spons.attention()); }
   /** the car can only be approved once every part on it is owned; the configurator shows what is missing */
-  function updateApprove() { const ok = partsReady(); for (const id of ['approve', 'wk-ai']) $<HTMLButtonElement>(id).disabled = !ok; $('wk-note').textContent = ok ? wkBase : 'Not ready: this car has parts that are not bought yet. Open Configure car and press Buy and fit.'; }
+  function updateApprove() { const ok = partsReady(); for (const id of ['approve', 'wk-ai']) $<HTMLButtonElement>(id).disabled = !ok; $('wk-note').textContent = ok ? [wkBase, ...moneyWarnings(save)].join(' ') : 'Not ready: this car has parts that are not bought yet. Open Configure car and press Buy and fit.'; }
   let wkBase = '';
   function hud() {
     const b = build(), p = PANELS[b.mount];
@@ -140,18 +148,28 @@ async function start() {
   // race damage the garage has just put right, waiting for the player to be in the garage to hear about it
   let pendingRepair: Broken | null = null, seenFor = 0;
   function noteRepair(d: Damage) { const b = brokenParts(d); if (b.emitters || b.lost.length || b.hurt.length || b.control || b.engines) pendingRepair = mergeBroken(pendingRepair, b); }
-  const cmp = createCompare((b) => ({ cost: costOf(shortfall(b, assets().owned)), running: runningPerRace(b) }));
-  const fin = createFinance({ assets, build: () => build(), bill: () => nextBill(save) });
+  const cmp = createCompare((b) => { const ac = accessOf(save); return { cost: costOf(shortfall(b, stockOf(assets().owned, ac)), ac), running: runningPerRace(b, ac.cuts) }; });
+  const spons = createSponsors({
+    save: () => save,
+    changed(said) { markDirty(); refresh(); updateIfAway(); if (said) say({ text: said, mood: 'focused', gesture: 'nod' }, { look: 'viewer' }); },
+    news: () => moneyNews, seen: () => (moneyNews = []),
+  });
+  const updateIfAway = () => { if (atEvent()) updateApprove(); };
+  const openSponsors = () => { fin.close(); spons.open(); };
+  const fin = createFinance({
+    assets, build: () => build(), bill: () => nextBill(save), cuts: () => accessOf(save).cuts, openSponsors,
+    income() { const e = ensureEcon(save); return { fees: e.contracts.reduce((x, c) => x + c.fee, 0), deals: e.contracts.length, owed: e.loan?.owed ?? 0 }; },
+  });
   const garage = buildGarage($('garage'), {
     cmp, build,
-    access: () => accessOf(save), owned: () => assets().owned,
+    access: () => accessOf(save), owned: () => stockOf(assets().owned, accessOf(save)), indebted: () => !!ensureEcon(save).loan,
     unlockAll(on) { save.unlockAll = on || undefined; markDirty(); refresh(); updateApprove(); },
     replace(b, label, id) { save.career.team.entries[0].build = b; markDirty(); refresh(); say(chatter.react('preset', label, id), { look: 'car' }); },
     changed(label, kind, value) { markDirty(); refresh(); say(chatter.react(kind, label, value), { look: 'car' }); },
     plan() {
-      const a = assets(), list = shortfall(build(), a.owned);
-      const ac = accessOf(save);
-      return { lines: list.map((x) => { const why = lockReason(x.part, ac); return { text: `${x.qty} x ${x.part.name}`, cost: x.part.price * x.qty, locked: why ? lockText(x.part, why) : undefined }; }), cost: costOf(list), cash: a.cash, ready: list.length === 0, running: runningPerRace(build()) };
+      const a = assets(), ac = accessOf(save), banned = unrunnable(build(), ac), list = shortfall(build(), stockOf(a.owned, ac)).filter((x) => !banned.includes(x.part));
+      const lines = [...list.map((x) => { const why = lockReason(x.part, ac); return { text: `${x.qty} x ${x.part.name}`, cost: priceOf(x.part, ac) * x.qty, locked: why ? lockText(x.part, why) : undefined }; }), ...banned.map((p) => ({ text: p.name, cost: 0, locked: lockText(p, 'sponsor') }))];
+      return { lines, cost: costOf(list, ac), cash: a.cash, ready: !lines.length, running: runningPerRace(build(), ac.cuts) };
     },
     buy() {
       const r = buyMissing(assets(), build(), save.world?.day ?? 0, accessOf(save));
@@ -177,7 +195,8 @@ async function start() {
   }
   const tap = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
   tap('hot-configure', () => openPanel('configure')); tap('hot-report', () => openPanel('report')); tap('dk-report', () => openPanel(panel === 'report' ? 'configure' : 'report')); tap('dk-exit', () => openPanel(null)); tap('drawer-x', () => openPanel(panel));
-  tap('hot-track', () => { openPanel(null); raceWeekend(); }); tap('hot-standings', () => openStandings()); tap('stand-x', () => closeStandings()); tap('hot-store', () => openPanel('store')); tap('hot-fin', () => fin.open()); $('cashnow').onclick = () => { fin.toggle(); $('cashnow').blur(); };
+  tap('hot-track', () => { openPanel(null); raceWeekend(); }); tap('hot-standings', () => openStandings()); tap('stand-x', () => closeStandings()); tap('hot-store', () => openPanel('store')); tap('hot-fin', () => fin.open()); $('cashnow').onclick = () => { fin.toggle(); $('cashnow').blur(); }; tap('sponsorbtn', openSponsors);
+  addEventListener('keydown', (e) => { if (e.code !== 'Escape' || !spons.isOpen()) return; e.stopImmediatePropagation(); e.preventDefault(); spons.close(); }, true);
   $('standwin').addEventListener('pointerdown', (e) => { if (e.target === e.currentTarget) closeStandings(); });
   addEventListener('keydown', (e) => { if ($('standwin').hidden || (e.code !== 'Escape' && e.code !== 'KeyP')) return; e.stopImmediatePropagation(); e.preventDefault(); if (e.code === 'Escape') closeStandings(); }, true);
   addEventListener('keydown', (e) => { if (e.code !== 'Escape' || !fin.isOpen()) return; e.stopImmediatePropagation(); e.preventDefault(); fin.close(); }, true);
@@ -187,7 +206,7 @@ async function start() {
   function renderStore() {
     const a = assets(), box = $('storebody'), b = build(), used = (id: string) => (id in required(b) ? required(b)[id] : 0); box.textContent = '';
     const mk = <K extends keyof HTMLElementTagNameMap>(t: K, c = '', x = '') => { const e = document.createElement(t); if (c) e.className = c; if (x) e.textContent = x; return e; };
-    const head = mk('p', 'cash', `Cash ${money(a.cash)}. Running cost about ${money(runningPerRace(b))} per race, billed each quarter. `); const fb = mk('button', '', 'Open finances'); fb.onclick = () => fin.open(); head.append(fb); box.append(head);
+    const head = mk('p', 'cash', `Cash ${money(a.cash)}. Running cost about ${money(runningPerRace(b, accessOf(save).cuts))} per race, billed each quarter. `); const fb = mk('button', '', 'Open finances'); fb.onclick = () => fin.open(); head.append(fb); box.append(head);
     const SLOTS: [string, string][] = [['chassis', 'Chassis'], ['frame', 'Construction'], ['engine', 'Engines'], ['control', 'Control surfaces'], ['emitter', 'Emitters'], ['aero', 'Aero'], ['assist', 'Driver assists']];
     const ac = accessOf(save);
     for (const [slot, title] of SLOTS) {
@@ -196,8 +215,8 @@ async function start() {
       sec.append(mk('summary', '', `${title} (${all.filter((p) => !lockReason(p, ac)).length} of ${all.length} on sale to you)`)); sec.ontoggle = () => { if (sec.open) storeOpen.add(slot); else storeOpen.delete(slot); };
       for (const p of all) {
         const row = mk('div', 'prow'), nm = mk('span'), own = a.owned[p.id] ?? 0, fit = used(p.id), why = lockReason(p, ac);
-        nm.append(document.createTextNode(p.name)); const sm = mk('small', '', `${money(p.price)}${slot === 'emitter' ? ' each' : ''} \u00b7 owned ${own}${fit ? `, ${fit} on the car` : ''}${p.life ? ` \u00b7 lasts ${p.life} races` : ''}${why ? ` \u00b7 ${lockText(p, why)}` : ''}`); nm.append(sm);
-        const bt = mk('button', '', why ? 'Locked' : 'Buy 1'); bt.disabled = !!why || p.price > a.cash; bt.onclick = () => { if (buyOne(a, p.id, save.world?.day ?? 0, ac)) { markDirty(); refresh(); updateApprove(); } bt.blur(); };
+        nm.append(document.createTextNode(p.name)); const sm = mk('small', '', `${money(priceOf(p, ac))}${slot === 'emitter' ? ' each' : ''} \u00b7 owned ${own}${fit ? `, ${fit} on the car` : ''}${p.life ? ` \u00b7 lasts ${p.life} races` : ''}${why ? ` \u00b7 ${lockText(p, why)}` : ''}`); nm.append(sm);
+        const bt = mk('button', '', why ? 'Locked' : 'Buy 1'); bt.disabled = !!why || priceOf(p, ac) > a.cash; bt.onclick = () => { if (buyOne(a, p.id, save.world?.day ?? 0, ac)) { markDirty(); refresh(); updateApprove(); } bt.blur(); };
         row.append(nm, mk('span'), bt); cmp.attach(row, () => { const cur = build(); return { title: p.name + (slot === 'engine' ? ' (as the left engine)' : ''), note: p.note, cur, cand: withPart(cur, p) }; }); sec.append(row);
       }
       box.append(sec);
@@ -313,11 +332,13 @@ async function start() {
   function seasonRound() {
     const w = save.world!, nr = nextRound(w)!, yr = currentSeason(w).year, lid = playerLeague(w), layout = CIRCUITS.find((c) => c.id === nr.round.circuit) ?? KESTREL, seed = hash(w.seed, currentSeason(w).year, nr.round.id) & 0x7fffffff || 1;
     const edge = fieldEdge(save.career.adapt?.index ?? 0, lid), wk = weekendOf(currentSeason(w), nr.round.id), field = fieldFromWorld(w, lid, seed, clone(build()), edge, 11, wk?.quali?.order);
-    return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, edge, field, season: { onRace: ({ order, dnf, repairs, dmg }: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage }) => {
+    const me = save.career.driver.id, grid = wk?.quali ? wk.quali.order.indexOf(me) + 1 : 0, mine = field.field.find((f) => f.name === 'You'); if (mine) mine.entry.crew = crewOf(save);
+    return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, edge, field, season: { onRace: ({ order, dnf, repairs, dmg, sim }: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage; sim?: RaceState }) => {
       if (dmg) noteRepair(dmg);
-      const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; if (repairs && repairs.cost > 0) addRepairs(save, yr, nr.round.id, repairs.cost); markDirty(); showCash();
-      const rows = leagueStandings(r.world, currentSeason(r.world), lid), me = rows.findIndex((x) => x.driverId === save.career.driver.id);
-      return `${repairs && (repairs.pits || repairs.cost) ? `Pit stops: ${repairs.pits}. Repairs ${money(repairs.cost)}, billed with the quarterly costs. ` : ''}Championship: ${rows[me].points} points, ${me + 1}${['st', 'nd', 'rd'][me] ?? 'th'} of ${rows.length}.${currentSeason(r.world).status === 'complete' ? ' That was the last round of the season.' : ''}`;
+      const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; if (repairs && repairs.cost > 0) addRepairs(save, yr, nr.round.id, repairs.cost);
+      const pay = sim ? payDay(save, nr.round.id, raceFacts(sim, me, grid || sim.cars.length), yr) : null; markDirty();
+      const rows = leagueStandings(r.world, currentSeason(r.world), lid), at = rows.findIndex((x) => x.driverId === me);
+      return `${pay ? `${reportLine(pay)} ` : ''}${repairs && (repairs.pits || repairs.cost) ? `Pit stops: ${repairs.pits}. Repairs ${money(repairs.cost)}, billed with the quarterly costs. ` : ''}Championship: ${rows[at].points} points, ${ord(at + 1)} of ${rows.length}.${currentSeason(r.world).status === 'complete' ? ' That was the last round of the season.' : ''}`;
     } } };
   }
   // ---- race weekend: garage approval, one flying qualifying lap, final approval, race. The championship fixes the order; the player chooses when to move on.
@@ -446,7 +467,8 @@ async function start() {
       } else {
         const offer = playerOffer(w), relegated = (tr.relegations[mine] ?? []).includes(meId), list = tr.offers.filter((o) => o.leagueId === mine).map((o) => `${o.rank}. ${nm(o.teamId)} (${o.pathway})`).join('; ');
         $('s-next').textContent = `Promotion sprints are done. ${offer ? `Your team has a promotion offer to ${upLg?.name ?? 'the next league'} (${offer.pathway}).` : relegated ? `Your team finished in the relegation places and drops to ${nextLg?.name ?? 'the next league'}. Your team and car stay with you.` : 'No promotion offer for your team this year, and no relegation: you stay.'}`;
-        $('s-note').textContent = `Offers in ${lg.name}: ${list || 'none'}. Main teams accept promotion; background teams never move.`;
+        const ending = endingDeals(save);
+        $('s-note').textContent = `Offers in ${lg.name}: ${list || 'none'}. Main teams accept promotion; background teams never move.${ending.names.length ? ` Deals that end when the new season starts: ${ending.names.join(', ')}.${ending.parts.length ? ` You will lose: ${ending.parts.join(', ')}.` : ''}` : ''}`;
         if (offer) { add(`Accept promotion to ${upLg?.name}`, () => go2(true), true); add(`Stay in ${lg.name}`, () => go2(false)); }
         else add('Begin the next season', () => go2(), true);
       }
@@ -466,8 +488,8 @@ async function start() {
       const t0 = performance.now();
       while (r.cars.some((c) => !c.finished) && r.time < cap && performance.now() - t0 < 14) step(r, r.cars.map((c, i) => ais[i](r, c, c.finished ? 'defensive' : rd.field.field[i].approach, STEP)));
       if (r.cars.some((c) => !c.finished) && r.time < cap) { note.textContent = `Simulating: ${Math.round(r.time)} s of race time`; setTimeout(pump, 0); return; }
-      const line = rd.season.onRace({ order: [...r.finishOrder], dnf: r.cars.filter((c) => !c.finished).map((c) => c.id), ...(me ? { repairs: { cost: me.repairCost + repairPlan(build(), me.dmg).cost + rebuildCost(build(), me.dmg), pits: me.pits }, dmg: me.dmg } : {}) }), pos = r.finishOrder.indexOf(save.career.driver.id) + 1;
-      simming = false; $<HTMLButtonElement>('stand-x').disabled = false; weekendUi(); renderSeason(); $('s-note').textContent = `Simulated: the AI drove your car to ${pos ? `${pos}${['st', 'nd', 'rd'][pos - 1] ?? 'th'} place` : 'a non-finish'}. ${line}`;
+      const line = rd.season.onRace({ order: [...r.finishOrder], dnf: r.cars.filter((c) => !c.finished).map((c) => c.id), sim: r, ...(me ? { repairs: { cost: me.repairCost + repairPlan(build(), me.dmg).cost + rebuildCost(build(), me.dmg), pits: me.pits }, dmg: me.dmg } : {}) }), pos = r.finishOrder.indexOf(save.career.driver.id) + 1;
+      simming = false; $<HTMLButtonElement>('stand-x').disabled = false; weekendUi(); renderSeason(); checkFolded(); $('s-note').textContent = `Simulated: the AI drove your car to ${pos ? `${pos}${['st', 'nd', 'rd'][pos - 1] ?? 'th'} place` : 'a non-finish'}. ${line}`;
     };
     pump();
   }
@@ -502,7 +524,7 @@ async function start() {
     drawRaceCard(qual); const at = performance.now(), mine = ++starting;
     requestAnimationFrame(() => requestAnimationFrame(() => { if (mine === starting) start(at); }));
   }
-  function leave() { if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show('workshop'); if (was) shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); }
+  function leave() { if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show('workshop'); if (was) shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); checkFolded(); }
   function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(renderScale()); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
@@ -544,14 +566,26 @@ async function start() {
   sceneBtn.onclick = () => { d3 = !d3; try { localStorage.setItem('hover.scene', d3 ? '3d' : '2d'); } catch { /* optional */ } if (!d3) { for (const [id, [x, y]] of Object.entries(hot0)) { $(id).style.setProperty('--x', x); $(id).style.setProperty('--y', y); } } sceneLabel(); modeUi(); sceneBtn.blur(); }; sceneLabel();
   $('buildinfo').textContent = `Hover Racing - ${typeof __BUILD__ === 'string' ? __BUILD__ : 'dev'}`;
   const backup = $<HTMLTextAreaElement>('backup'), note = (m: string) => ($('savemsg').textContent = m);
+  function newGame() {
+    clearScreen(); save = ensureWorld(newSave()); pendingRepair = null; unsaid = null; moneyNews = []; bubble.classList.remove('show');
+    refresh(); show('workshop'); modeUi(); setFocus(null); void doSave(); $('savestate').textContent = 'New game';
+  }
+  $('gameover-new').onclick = () => { $('gameover').hidden = true; newGame(); };
+  /** out of money with no lender left: the career is over. Shown once the player is back from the race. */
+  function checkFolded() {
+    const on = !!save.econ?.folded && !race && !simming;
+    if (on && $('gameover').hidden) { $('gameover-note').textContent = `The money has run out and the lender will not help again. ${save.career.team.name ?? 'The team'} folded in season ${save.world ? currentSeason(save.world).year : 1}.`; fin.close(); spons.close(); }
+    $('gameover').hidden = !on;
+  }
   async function doSave() { save.savedAt = Date.now(); dirty = false; backup.value = JSON.stringify(save); $('savestate').textContent = 'Saving…'; const m = await write(save); note(m); $('savestate').textContent = m.startsWith('Could not') ? 'Not saved' : 'Saved'; }
   $('savebtn').onclick = doSave;
   $('copy').onclick = async () => { backup.value = JSON.stringify(save); try { await navigator.clipboard.writeText(backup.value); note('Backup copied. Paste it into a text file to keep it.'); } catch { backup.select(); note('Copy is blocked here. The text is selected: press Ctrl+C or Cmd+C.'); } };
-  $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = ensureWorld(s); markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); };
+  $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = ensureWorld(s); moneyNews = []; markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); };
 
-  $('loading').hidden = true; show('workshop'); modeUi(); refresh(); backup.value = JSON.stringify(save);
+  $('loading').hidden = true; show('workshop'); modeUi(); moneyTick(); refresh(); backup.value = JSON.stringify(save); checkFolded();
+  if (!ensureEcon(save).contracts.length && !moneyNews.length) say({ text: 'We have no sponsors signed. The Sponsors button by the cash shows who is offering.', mood: 'focused', gesture: 'nod' }, { look: 'viewer' });
   $('savestate').textContent = save.savedAt ? 'Save loaded' : 'New game';
-  readCloud().then((s) => { if (s && s.savedAt > save.savedAt && !dirty) { save = ensureWorld(s); refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); } });
+  readCloud().then((s) => { if (s && s.savedAt > save.savedAt && !dirty) { save = ensureWorld(s); moneyNews = []; moneyTick(); refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); } });
 
   // frame-rate readout (switched in the debug panel): fps, frame time, draw calls and triangles of the last drawn frame
   let wkFps = fpsPref(), fpsN = 0, fpsT = 0;
@@ -567,7 +601,7 @@ async function start() {
   function clearScreen() {
     starting++; $('racecard').hidden = true; qualiOpen = false;
     if (race) { race.dispose(); race = null; $('race').hidden = true; seasonRace = false; }
-    setPause(false); closeStandings(true); fin.close(); if (homeOn) setHome(false);
+    setPause(false); closeStandings(true); fin.close(); spons.close(); if (homeOn) setHome(false);
     openPanel(null); confP = 0; awayAtHq = false;
   }
   const toHq = () => { clearScreen(); awayAtHq = atWeekend(); show('workshop'); modeUi(); setFocus(null); };
@@ -606,9 +640,7 @@ async function start() {
   resetBtn.onclick = () => {
     resetBtn.blur(); if (simming) return dbgNote('A simulation is running. Wait for it to finish.');
     if (!resetArm) { resetArm = window.setTimeout(resetIdle, 5000); resetBtn.textContent = 'Really? This wipes your save. Click again'; resetBtn.classList.add('armed'); return; }
-    clearTimeout(resetArm); resetIdle(); clearScreen(); dbgOpen(false);
-    save = ensureWorld(newSave()); pendingRepair = null; unsaid = null; bubble.classList.remove('show');
-    refresh(); show('workshop'); modeUi(); setFocus(null); void doSave(); $('savestate').textContent = 'New game';
+    clearTimeout(resetArm); resetIdle(); dbgOpen(false); $('gameover').hidden = true; newGame();
   };
 
   // ---- the configure view: a veil that rubs the room out to the page's backdrop, and a camera that closes on the car
