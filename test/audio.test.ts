@@ -9,20 +9,21 @@ test('engine stats decide the sound: heavy shove is muscle car, long legs are ra
   for (const id of ['stiletto', 'lance', 'zephyr', 'gale'] as const) assert.ok(m(id) < 0.3, `${id} ${m(id)}`);
 });
 
-test('revs answer the throttle and a hard corner, with no gears', () => {
+test('revs answer the throttle, and a corner eases them off a little, gradually', () => {
   const revs = createRevs(1), dt = 1 / 30, run = (throttle: number, cut: number, secs: number) => { let r = 0; for (let t = 0; t < secs; t += dt) r = revs(throttle, cut, dt); return r; };
-  const flat = run(1, 0, 1.5);
+  const flat = run(1, 0, 1.5), lock = cornerCut(1, 0);
   assert.ok(flat > 0.8, `${flat}`);
-  const corner = run(1, cornerCut(1, 0), 1.5);
-  assert.ok(corner < flat - 0.3 && corner > 0.3, `${corner}`);
-  assert.ok(run(0, 0, 1.5) < 0.2);
+  assert.ok(run(1, lock, 0.2) > flat - 0.06); // a tap on the stick hardly shows
+  const corner = run(1, lock, 2);
+  assert.ok(corner < flat - 0.1 && corner > flat - 0.25, `${corner}`); // a long hard corner: clearly eased, nowhere near idle
+  assert.ok(cornerCut(0.3, 0) < lock / 2);
+  assert.ok(run(0, 0, 2) < 0.2);
   assert.ok(run(-1, 0, 1) < 0.2); // braking is no more power than lifting
-  assert.equal(cornerCut(0.3, 0), 0); // a gentle turn costs nothing
 });
 
 test('car pitches stay low: high notes hurt', () => {
   assert.ok(firing(false, 1) < 280, `${firing(false, 1)}`); // the race V6 flat out
-  assert.ok(firing(true, 1) < 200);
+  assert.ok(firing(true, 1) < 230);
   assert.ok(thrusterNote(1, 1) < 300, `${thrusterNote(1, 1)}`);
-  assert.ok(firing(false, 0.88) > firing(true, 0.88) * 1.3); // the two still sit apart
+  assert.ok(firing(false, 0.88) > firing(true, 0.88) * 1.15); // the two still sit apart
 });

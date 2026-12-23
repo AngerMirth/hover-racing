@@ -23,21 +23,22 @@ export const carSound = (engines: EngineVoice[], top: number, emitter: EmitterMo
 
 /** Where the revs sit off the power and flat out, 0..1 of the engine's range. */
 const IDLE = 0.14, FULL = 0.88;
-/** How hard the car is leaning on its thrust control: a hard enough corner or a slide pulls power off the engines. 0..1. */
-export const cornerCut = (load: number, slide: number) => { const h = clamp01((Math.max(load, slide * 1.15) - 0.45) / 0.5); return h * h * (3 - 2 * h); };
+/** How much a corner or a slide asks the engines to ease off, 0..1: more the harder you lean, never all at once. */
+export const cornerCut = (load: number, slide: number) => clamp01(load * 0.75 + Math.max(0, slide - 0.2) * 0.8);
 
 /** The revs answer the throttle and nothing else (no gearbox, no road speed), kept apart from the sound so it can be checked. */
 export function createRevs(spool: number) {
-  let rpm = IDLE;
+  let rpm = IDLE, eased = 0;
   return (throttle: number, cut: number, dt: number) => {
-    const want = IDLE + (FULL - IDLE) * clamp01(throttle) * (1 - 0.55 * cut);
-    rpm += (want - rpm) * (1 - Math.exp(-dt * (want > rpm ? 5.5 * spool : 3.6))); // quick to rise if the engine spools quickly, a little slower to die away
+    eased += (cut - eased) * (1 - Math.exp(-dt * (cut > eased ? 1.8 : 4))); // a corner is felt as a gradual lift, so a tap on the stick hardly shows
+    const want = IDLE + (FULL - IDLE) * clamp01(throttle) * (1 - 0.3 * eased);
+    rpm += (want - rpm) * (1 - Math.exp(-dt * (want > rpm ? 5.5 * spool : 2.4))); // quick to rise if the engine spools quickly, slower to die away
     return rpm;
   };
 }
 
 /** Firing frequency, Hz, at a point in the rev range: the note you hear from a powerplant. */
-export const firing = (muscleKind: boolean, rpm: number) => (muscleKind ? 26 + 150 * rpm : 40 + 225 * rpm);
+export const firing = (muscleKind: boolean, rpm: number) => (muscleKind ? 30 + 190 * rpm : 40 + 225 * rpm);
 /** The thruster's note, Hz: speed as a share of flat out; `bright` is the maker's voice. */
 export const thrusterNote = (fast: number, bright: number) => (105 + 165 * fast ** 0.9) * (1 + bright * 0.1);
 /** The sharp end: above `SHELF` Hz the whole mix is held back by `SOFTEN` dB, with an extra dip where the ear is tenderest. */
@@ -147,11 +148,11 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
     drive({ speed, throttle, power, load, slide, rough, traffic = 0 }: DriveSound) {
       const now = ctx.currentTime, dt = Math.min(0.1, Math.max(0, now - then));
       then = now;
-      const cut = cornerCut(load, slide), on = clamp01(throttle) * (1 - 0.6 * cut); // how hard the powerplant is working
+      const cut = cornerCut(load, slide);
       const fast = clamp01(speed / Math.max(1, car.top)); // road speed as a share of flat out: all the thrusters listen to
       let revved = 0;
       for (const u of units) {
-        const rpm = u.revs(throttle, cut, dt); revved += rpm / units.length;
+        const rpm = u.revs(throttle, cut, dt), on = clamp01((rpm - IDLE) / (FULL - IDLE)); revved += rpm / units.length; // how hard it is working: the same easing as the revs
         if (now >= u.next) { u.next = now + 0.09 + Math.random() * 0.16; u.flutter = Math.random() * 2 - 1; } // held flat out it still never sits perfectly still
         const m = u.e.muscle;
         for (const k of u.kinds) k.src.playbackRate.setTargetAtTime((firing(k.kind === 'muscle', rpm) / REF[k.kind]) * u.tune * (1 + u.flutter * 0.012), now, 0.05);
