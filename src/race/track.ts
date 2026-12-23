@@ -3,7 +3,7 @@ export interface Jump { s: number; length: number; height: number; latMin: numbe
 /** Broken surface: a run of low humps that works the cushion. lat range gives a choice of line. */
 export interface Rough { s: number; length: number; height: number; wavelength: number; latMin: number; latMax: number }
 /** `half` is the narrowest half-width (m); the real width varies along the lap, see `halfAt`. */
-export interface Track { id: string; name: string; samples: Sample[]; length: number; step: number; half: number; widths: number[]; jumps: Jump[]; rough: Rough[]; /** road height above the flat datum at each sample (m): crests, dips, hills */ elev: number[]; /** half-width of the racing surface proper; the rest out to `halfAt` is runoff */ core: number }
+export interface Track { id: string; name: string; samples: Sample[]; length: number; step: number; half: number; widths: number[]; jumps: Jump[]; rough: Rough[]; /** a road with no pit lane */ noPit?: boolean; /** road height above the flat datum at each sample (m): crests, dips, hills */ elev: number[]; /** half-width of the racing surface proper; the rest out to `halfAt` is runoff */ core: number }
 /** Height of the road itself at distance `s` (smooth: crests and dips, not surface features). */
 export function elevAt(t: Track, s: number) {
   const n = t.elev.length, f = (((s / t.step) % n) + n) % n, i = Math.floor(f), u = f - i;
@@ -51,6 +51,8 @@ export interface Layout {
   runoff?: number;
   /** suggested sprint length */
   laps?: number;
+  /** a road with no pit lane (a country road) */
+  noPit?: boolean;
   /** (distance from the first control point, height in metres) keys for crests, dips and hills; features use the same distances */
   elevation?: [number, number][];
   features?: (t: Track, W: (s: number) => number, near: (x: number, z: number) => number) => void;
@@ -89,7 +91,7 @@ export function createTrack(layout: Layout = PROVING): Track {
   const samples: Sample[] = [];
   for (let i = 0; i < count; i++) { const s = i * step, a = at(s - 1), b = at(s + 1), c = at(s), len = Math.hypot(b[0] - a[0], b[1] - a[1]); samples.push({ x: c[0], z: c[1], s, tx: (b[0] - a[0]) / len, tz: (b[1] - a[1]) / len, k: 0 }); }
   for (let i = 0; i < count; i++) { const a = samples[(i - 3 + count) % count], b = samples[(i + 3) % count]; samples[i].k = Math.atan2(a.tz * b.tx - a.tx * b.tz, a.tx * b.tx + a.tz * b.tz) / (6 * step); } // + = left
-  const widths = widthProfile(samples, step, layout.baseHalf + (layout.runoff ?? 0), layout.widen), track: Track = { id: layout.id, name: layout.name, samples, length, step, half: Math.min(...widths), widths, jumps: [], rough: [], elev: elevationProfile((layout.elevation ?? []).map(([d, y]) => [d - offset, y] as [number, number]), length, count, step), core: layout.baseHalf };
+  const widths = widthProfile(samples, step, layout.baseHalf + (layout.runoff ?? 0), layout.widen), track: Track = { id: layout.id, name: layout.name, samples, length, step, half: Math.min(...widths), widths, jumps: [], rough: [], elev: elevationProfile((layout.elevation ?? []).map(([d, y]) => [d - offset, y] as [number, number]), length, count, step), core: layout.baseHalf, noPit: layout.noPit };
   const W = (s: number) => Math.ceil(halfAt(track, s)) + 1; // surface features span the whole width wherever they sit
   const near = (x: number, z: number) => project(track, x * SCALE, z * SCALE).s;
   layout.features?.(track, W, near);

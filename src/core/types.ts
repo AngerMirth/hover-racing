@@ -93,6 +93,8 @@ export interface SaveGame {
   home?: HomesSave;
   /** the player's avatar: hair, skin, eyes, build, clothes (the home's character creator) */
   look?: import('../art/people.ts').AvatarLook;
+  /** the opening of the career: how far through it this save is, what the driver raced it in, and what the rival looks like */
+  story?: { step: 'setup' | 'race' | 'done'; suit?: import('../art/wardrobe.ts').Wear; rivalLook?: import('../art/people.ts').AvatarLook };
   version: 1 | 2;
   savedAt: number;
   career: CareerState;

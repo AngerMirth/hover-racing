@@ -259,6 +259,58 @@ body { background:#0c0f14; }
 #rc-note { margin:8px 0 0; font-size:12px; color:#8c98ac; max-width:22ch; }
 #rc-skip { font:600 12px var(--display); letter-spacing:.16em; text-transform:uppercase; color:#8c98ac; margin-top:6px; }
 #racecard.ready #rc-skip { color:#fff3d6; }
+/* the opening race: black bars, key cards, captions */
+#story { position:absolute; inset:0; z-index:8; pointer-events:none; overflow:hidden; font-family:var(--display); }
+#story [hidden] { display:none !important; }
+.st-bars::before, .st-bars::after { content:''; position:absolute; left:0; right:0; height:9%; background:#05070b; transition:transform .6s cubic-bezier(.4,0,.2,1); }
+.st-bars::before { top:0; transform:translateY(-101%); } .st-bars::after { bottom:0; transform:translateY(101%); } .st-bars.on::before, .st-bars.on::after { transform:none; }
+.st-fade { position:absolute; inset:0; background:#05070b; opacity:0; transition:opacity 1.2s ease; } .st-fade.on { opacity:1; }
+.st-skip { position:absolute; right:14px; top:calc(9% + 12px); pointer-events:auto; font:600 12px var(--display); letter-spacing:.14em; text-transform:uppercase; color:#e7e9ee; background:rgba(10,13,20,.6); border:1px solid #4d586c; border-radius:3px; padding:8px 14px; }
+.st-keys { position:absolute; inset:9% 0; display:flex; flex-direction:column; align-items:center; justify-content:flex-start; padding-top:2vh; gap:clamp(10px,2.4vh,24px); animation:stin .45s ease-out both; }
+.st-board { display:grid; grid-template-areas:'. w .' 'a s d'; gap:clamp(8px,1.6vw,18px); }
+.st-key { width:clamp(60px,10vmin,112px); aspect-ratio:1; display:grid; place-items:center; font:800 clamp(30px,5.4vmin,58px) var(--display); color:#1a1d26; background:linear-gradient(#fdfbf4,#d9d5c8); border:4px solid #14121f; border-radius:14px; box-shadow:0 10px 0 #14121f, 0 10px 0 4px #7d7a70 inset; transition:transform .1s, box-shadow .1s, background .2s; }
+.st-key.on { background:linear-gradient(#ffd56a,#f2a900); animation:stpulse .75s ease-in-out infinite alternate; }
+.st-key.held { transform:translateY(7px); box-shadow:0 3px 0 #14121f; background:linear-gradient(#7ff0ea,#35c9c4); }
+.st-say { margin:0; font:italic 800 clamp(22px,3.6vw,40px) var(--display); letter-spacing:.04em; text-transform:uppercase; color:#fff3d6; paint-order:stroke fill; -webkit-text-stroke:8px #14121f; text-align:center; padding:0 12px; }
+.st-go { pointer-events:auto; font:800 18px var(--display); letter-spacing:.14em; text-transform:uppercase; padding:14px 38px; border:3px solid #14121f !important; border-radius:6px; box-shadow:0 6px 0 #14121f; }
+.st-go.ready { animation:stpulse .75s ease-in-out infinite alternate; }
+.st-talk { position:absolute; left:50%; bottom:calc(9% + 16px); transform:translateX(-50%); width:min(720px,92%); box-sizing:border-box; pointer-events:auto; display:grid; grid-template-columns:1fr auto; gap:6px 18px; align-items:end; padding:16px 20px; background:rgba(14,18,28,.94); border:3px solid #14121f; border-top:3px solid var(--k-accent,#e2a336); border-radius:6px; color:#f4f5f8; box-shadow:0 8px 24px rgba(0,0,0,.4); }
+.st-talk b { grid-column:1/-1; font:700 12px var(--display); letter-spacing:.2em; text-transform:uppercase; color:var(--k-accent,#e2a336); }
+.st-talk p { margin:0; font:500 clamp(16px,2.2vw,20px)/1.4 var(--body); }
+.st-talk button { font:700 12px var(--display); letter-spacing:.14em; text-transform:uppercase; padding:9px 18px; white-space:nowrap; }
+@keyframes stin { from { opacity:0; transform:translateY(16px); } } @keyframes stpulse { to { filter:brightness(1.12); transform:scale(1.07); } }
+#race.story .st-key.held { animation:none; }
+/* in the story there is no pit, no ride height, no AI driver, no leaderboard; in its cut-scenes there is no HUD at all */
+#race.story #lights, #race.story .hud.tr .seg:not(:last-child), #race.story #ridebar, #race.story #where-race, #race.story #tower, #race.story #times { display:none; }
+#race.story.cine .hud, #race.story.cine #banner { opacity:0 !important; pointer-events:none; }
+#racecard.plain #rc-cols { display:none; }
+
+/* a new career: the two of them, and the panel that makes them */
+#newcareer { position:fixed; inset:0; z-index:40; display:flex; background:#141a28; color:var(--k-text); font-family:var(--body); }
+#newcareer[hidden] { display:none; }
+.nc-wait { margin:auto; font:700 13px var(--display); letter-spacing:.2em; text-transform:uppercase; color:var(--k-dim); }
+.nc-stage { flex:1; min-width:0; position:relative; } .nc-stage canvas { position:absolute; inset:0; width:100%; height:100%; }
+.nc-panel { width:min(380px,44vw); display:flex; flex-direction:column; min-height:0; background:rgba(17,21,28,.97); border-left:3px solid var(--ink); box-shadow:-12px 0 34px rgba(0,0,0,.4); }
+.nc-panel header { padding:18px 20px 10px; border-bottom:1px solid var(--k-line); }
+.nc-panel header small { font:700 11px var(--display); letter-spacing:.2em; text-transform:uppercase; color:var(--k-accent); }
+.nc-panel h2 { margin:4px 0 6px; font:italic 800 30px var(--display); letter-spacing:.05em; text-transform:uppercase; color:#fff3d6; }
+.nc-panel header p { margin:0; font-size:13px; color:var(--k-dim); }
+.nc-body { flex:1; min-height:0; overflow:auto; padding:10px 20px 16px; display:flex; flex-direction:column; gap:6px; }
+.nc-body > * { flex:none; }
+.nc-body h4 { margin:10px 0 2px; font:700 11px var(--display); letter-spacing:.14em; text-transform:uppercase; color:var(--k-dim); }
+.nc-name { display:grid; gap:5px; font:700 11px var(--display); letter-spacing:.14em; text-transform:uppercase; color:var(--k-dim); }
+.nc-name input { font:600 20px var(--body); padding:9px 12px; color:#fff3d6; background:#0d1118; border:2px solid var(--k-line2); border-radius:4px; min-width:0; width:100%; box-sizing:border-box; }
+.nc-name input:focus { border-color:var(--k-accent); outline:none; }
+.nc-presets { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.nc-preset { display:grid; gap:2px; text-align:left; padding:9px 10px; } .nc-preset b { font:700 11px var(--display); letter-spacing:.08em; text-transform:uppercase; } .nc-preset span { font-size:12px; color:var(--k-dim); }
+.nc-preset.on { background:#3b2f19; border-color:var(--k-accent); color:#fff3d6; }
+.nc-change { margin-top:4px; font:600 11px var(--display); letter-spacing:.1em; text-transform:uppercase; }
+.nc-panel footer { border-top:1px solid var(--k-line); padding:12px 20px 14px; display:flex; flex-wrap:wrap; gap:8px; }
+.nc-panel footer button { font:700 13px var(--display); letter-spacing:.1em; text-transform:uppercase; padding:11px 16px; }
+.nc-panel footer button[hidden] { display:none; }
+.nc-panel footer .primary { flex:1; background:var(--k-accent); border-color:var(--k-accent); color:#16110a; }
+.nc-panel footer .nc-skip { flex-basis:100%; padding:2px; font-size:11px; background:none; border:0; color:var(--k-dim); text-decoration:underline; }
+@media (max-width:700px) { #newcareer { flex-direction:column; } .nc-stage { flex:0 0 36%; } .nc-panel { width:auto; flex:1; border-left:0; border-top:3px solid var(--ink); } }
 #dbg-tab { position:fixed; right:0; top:50%; translate:0 -50%; z-index:81; writing-mode:vertical-rl; padding:12px 5px; font:700 11px var(--display); letter-spacing:.2em; text-transform:uppercase; color:#e2a336; background:rgba(14,18,26,.88); border:1px solid #4a5468; border-right:0; border-radius:5px 0 0 5px; cursor:pointer; opacity:.75; }
 #dbg-tab:hover, #dbg-tab[aria-expanded=true] { opacity:1; }
 #debug { position:fixed; top:0; bottom:0; right:0; width:min(300px,86vw); box-sizing:border-box; z-index:82; overflow:auto; padding:12px 14px 24px; background:rgba(14,18,26,.97); border-left:2px solid #e2a336; box-shadow:-14px 0 34px rgba(0,0,0,.5); color:#e8ecf4; font:13px var(--body); transform:translateX(105%); visibility:hidden; transition:transform .25s ease, visibility 0s .25s; }
@@ -405,6 +457,8 @@ body:has(#standwin:not([hidden])) :is(#shop .hot, #roombar, #roomchips, #dock, #
       <div class="flow">
         <h2>Settings</h2>
         <div class="row"><button id="mute">Sound: on</button><button id="blur" title="A light speed blur toward the edges of the screen">Speed blur: on</button><button id="anime" title="Adds radial speed lines around the edges of the screen">Anime speed lines: on</button></div>
+        <h2>Opening race</h2>
+        <div class="row"><button id="hb-intro" title="Play the race that starts a career again. Nothing about your career changes">Watch the opening race again</button></div>
         <p id="buildinfo" class="muted" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.6"></p>
       </div>
       <div class="flow">
@@ -468,6 +522,7 @@ body:has(#standwin:not([hidden])) :is(#shop .hot, #roombar, #roomchips, #dock, #
   <div id="finishing" hidden><span>Finishing the race…</span></div>
   <div id="results" hidden><strong>Run complete</strong><ul id="laps"></ul><p id="total"></p><div class="row"><button id="again" class="primary">Run again</button><button id="leave">Leave the track</button></div></div>
 </div>
+<div id="newcareer" hidden></div>
 <div id="pause" hidden><strong>PAUSED</strong><button id="resume" class="primary">Resume (P)</button><button id="pausebook">Handbook</button><button id="quit" hidden>Leave the track</button></div>
 <script>
 // If startup stalls, say why on the page instead of leaving a dead "Building the car" line (script load failures, errors, slow starts).

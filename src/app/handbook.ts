@@ -7,7 +7,7 @@ import { knownTies, type How } from '../world/ties.ts';
 import { topics } from './tutorials.ts';
 import { paintPrefs } from './prefs.ts';
 
-export interface HandbookDeps { save(): SaveGame; write(): void; opened(): void; closed(): void }
+export interface HandbookDeps { save(): SaveGame; write(): void; opened(): void; closed(): void; replay(): void; racing(): boolean }
 const HOW: Record<How, string> = { public: 'Public knowledge', yours: 'You know first hand', rumour: 'Rumour' };
 
 export function createHandbook(d: HandbookDeps) {
@@ -58,13 +58,14 @@ export function createHandbook(d: HandbookDeps) {
     tab = next; stop();
     for (const b of tabs) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
     for (const p of panes) p.hidden = p.dataset.pane !== tab;
-    if (tab === 'tutorials') tutorials(); else if (tab === 'relationships') relationships(); else if (tab === 'game') paintPrefs();
+    if (tab === 'tutorials') tutorials(); else if (tab === 'relationships') relationships(); else if (tab === 'game') { paintPrefs(); const b = $<HTMLButtonElement>('hb-intro'); b.disabled = d.racing(); b.textContent = b.disabled ? 'Opening race: not while you are racing' : 'Watch the opening race again'; }
   }
   const isOpen = () => !wrap.hidden;
   function open(at: string = tab) { if (!isOpen()) { wrap.hidden = false; d.opened(); } show(at); $('hb-x').focus(); }
   function close() { if (!isOpen()) return; stop(); wrap.hidden = true; (document.activeElement as HTMLElement | null)?.blur(); d.closed(); }
   for (const b of tabs) b.onclick = () => show(b.dataset.tab!);
   $('hb-x').onclick = close;
+  $('hb-intro').onclick = () => { close(); d.replay(); };
   wrap.addEventListener('pointerdown', (e) => { if (e.target === wrap) close(); });
   const state = $('savestate'), mirror = () => ($('hb-state').textContent = state.textContent);
   new MutationObserver(mirror).observe(state, { childList: true, characterData: true, subtree: true }); mirror();

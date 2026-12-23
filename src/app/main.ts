@@ -18,6 +18,10 @@ import { defaultHome, readHomes, type HomeSave } from '../home/grid.ts';
 import { createDecor } from './decor.ts';
 import { createCreator } from './creator.ts';
 import { readLook } from '../art/people.ts';
+import { DEFAULT_WEAR } from '../art/wardrobe.ts';
+import { createStory, storyField } from './story.ts';
+import { OWNER_LOOK, RIVALS, createSetup, suitNamed, type SetupResult } from './newcareer.ts';
+import { BUSH } from '../race/bush.ts';
 import { createInput } from './input.ts';
 import { fpsPref, renderScale, setFpsPref, startRace } from './race.ts';
 import { type Broken, type Damage, brokenParts, mergeBroken, rebuildCost, repairPlan } from '../race/damage.ts';
@@ -66,7 +70,9 @@ import { fieldFromWorld } from '../world/field.ts';
 import { hash } from '../world/rng.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-let save: SaveGame = ensureWorld(readLocal() ?? newSave());
+/** nothing kept in this browser: this may be somebody's first time, so the opening is offered once the account has been checked too */
+const localAtStart = readLocal();
+let save: SaveGame = ensureWorld(localAtStart ?? newSave());
 let dirty = false, paused = false, inspect = false;
 const build = () => save.career.team.entries[0].build;
 
@@ -93,13 +99,13 @@ async function start() {
   const input = createInput({ ride: () => { if (race) return race.cycleRide(nextRide); save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused, pit: () => race?.togglePit() });
   // the Handbook holds the game still while it is open, and gives it back as it found it
   const book = createHandbook({
-    save: () => save, write: () => void doSave(),
+    save: () => save, write: () => void doSave(), replay: () => startStory(), racing: () => !!race,
     opened: () => { paused = true; race?.pause(true); input.clear(); homeKeys.clear(); },
     closed: () => { if ($('pause').hidden) { paused = false; race?.pause(false); } else $('resume').focus(); },
   });
   const drive = () => ({ ride: save.settings.rideHeight, ...input.read(), parked: !inspect });
 
-  function setPause(v: boolean) { paused = v; race?.pause(v); $('quit').hidden = !race; $('pause').hidden = !v; input.clear(); document.body.classList.toggle('paused', v); if (v) $('resume').focus(); else (document.activeElement as HTMLElement | null)?.blur(); }
+  function setPause(v: boolean) { if (v && !$('newcareer').hidden) return; paused = v; race?.pause(v); $('quit').hidden = !race; $('pause').hidden = !v; input.clear(); document.body.classList.toggle('paused', v); if (v) $('resume').focus(); else (document.activeElement as HTMLElement | null)?.blur(); }
   function markDirty() { dirty = true; $('savestate').textContent = 'Unsaved changes'; settleTerms(save); moneyTick(); showCash(); }
   // what has happened to the deals, until the Sponsors window has shown it
   let moneyNews: string[] = [];
@@ -505,7 +511,7 @@ async function start() {
     list('rc-standings', at.map((i) => [String(i + 1), i === mine ? 'You' : w.drivers[rows[i].driverId].name, String(rows[i].points), i === mine]));
     list('rc-points', (c.points.find((p) => p.id === lg.points)?.points ?? []).map((p, i) => [ord(i + 1), '', String(p), false]));
     $('rc-note').textContent = qual ? 'Qualifying sets the grid. Points are scored in the race.' : '';
-    $('rc-skip').textContent = 'Getting the circuit ready…'; const card = $('racecard'); card.classList.remove('ready'); card.hidden = false;
+    $('rc-skip').textContent = 'Getting the circuit ready…'; const card = $('racecard'); card.classList.remove('ready', 'plain'); card.hidden = false;
   }
   function go(ai: boolean, round = false, qual = false, practice = false) {
     race?.dispose(); lastAi = ai; setPause(false); seasonRace = round; qualiOpen = qual && !practice; $('again').hidden = round; $('leave').textContent = practice ? 'Leave' : qual ? 'Back to the garage' : round ? 'Back to HQ' : 'Leave the track'; $('quit').textContent = qual ? 'Abandon the lap (no time)' : 'Leave the track'; $('results').querySelector('strong')!.textContent = 'Run complete';
@@ -522,11 +528,45 @@ async function start() {
     drawRaceCard(qual); const at = performance.now(), mine = ++starting;
     requestAnimationFrame(() => requestAnimationFrame(() => { if (mine === starting) start(at); }));
   }
+  // ---- the opening of a career: who you are and who your rival is, then a race already under way on a country road
+  let story: ReturnType<typeof createStory> | null = null;
+  const setup = createSetup({ root: $('newcareer'), renderer, environment: scene.environment, el, done: (r) => { keepCast(r); if (r.skip) toHq(); else startStory(); } });
+  function keepCast({ player, rival, skip }: SetupResult) {
+    const w = save.world!, id = save.career.driver.id;
+    save.career.driver.name = player.name; if (w.drivers[id]) w.drivers[id].name = player.name;
+    if (w.rivalId && w.drivers[w.rivalId]) w.drivers[w.rivalId].name = rival.name;
+    save.look = { ...player.look, wear: DEFAULT_WEAR }; save.story = { step: skip ? 'done' : 'race', suit: player.look.wear, rivalLook: rival.look };
+    markDirty(); void doSave();
+  }
+  function openSetup() { clearScreen(); setup.open(); }
+  function startStory() {
+    clearScreen(); show();
+    const w = save.world!, me = save.career.driver, st = save.story;
+    const player = { name: me.name, look: { ...readLook(save.look), wear: st?.suit ?? suitNamed('gold') } };
+    const rival = { name: (w.rivalId && w.drivers[w.rivalId]?.name) || RIVALS[0].name, look: st?.rivalLook ? readLook(st.rivalLook) : RIVALS[0].look };
+    const { field, driver } = storyField(me.id, me.name, rival.name);
+    $('race').hidden = false; $('racecanvas').append(el); $('quit').textContent = 'Skip the intro';
+    const card = $('racecard'); $('rc-kind').textContent = 'Rural league  \u00B7  last round'; $('rc-name').textContent = 'Wattle Creek Sprint'; $('rc-skip').textContent = 'Getting the road ready\u2026'; card.classList.add('plain'); card.classList.remove('ready'); card.hidden = false;
+    const at = performance.now(), mine = ++starting;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (mine !== starting) return;
+      story = createStory({ player, rival, owner: OWNER_LOOK, root: $('race'), done: endStory });
+      race = startRace({ story, card: { at }, intro: false, layout: BUSH, laps: 1, seed: 20261223, field, renderer, environment: scene.environment, build: clone(field.field[0].entry.build), driver, ride: 'medium', ai: false, approach: 'balanced', read: input.read, onQuality: () => sizeRace() });
+      Object.assign((window as unknown as { __hover: object }).__hover, { race, story }); sizeRace();
+    }));
+  }
+  function endStory() {
+    starting++; story = null; race?.dispose(); race = null; $('racecard').hidden = true; $('race').hidden = true; setPause(false);
+    if (save.story) save.story.step = 'done'; else save.story = { step: 'done' };
+    markDirty(); void doSave(); toHq();
+  }
+  /** wherever this save had got to in the opening */
+  const resumeStory = () => { if (save.story?.step === 'setup') openSetup(); else if (save.story?.step === 'race') startStory(); };
   function leave() { if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(); if (was) shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); checkFolded(); }
   function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(renderScale()); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
-  press('pitbtn', () => race?.togglePit()); press('again', () => go(lastAi)); press('leave', leave); press('quit', () => { if (race?.playerHome()) { setPause(false); race.closeOut(); } else leave(); });
+  press('pitbtn', () => race?.togglePit()); press('again', () => go(lastAi)); press('leave', leave); press('quit', () => { if (story) return endStory(); if (race?.playerHome()) { setPause(false); race.closeOut(); } else leave(); });
   press('who-you', () => race?.setAi(false)); press('who-ai', () => race?.setAi(true)); press('mute', () => (race ? race.mute() : setPref('sound', !prefs.sound))); press('view', () => race?.cycleView()); press('anime', () => (race ? race.toggleAnime() : setPref('anime', !prefs.anime))); press('blur', () => (race ? race.toggleBlur() : setPref('blur', !prefs.blur))); press('racepause', () => setPause(true));
   document.querySelectorAll<HTMLButtonElement>('#approaches button').forEach((b) => (b.onclick = () => { race?.setApproach(b.dataset.a as 'balanced'); b.blur(); }));
   const stands = new THREE.Group(); scene.add(stands);
@@ -566,8 +606,8 @@ async function start() {
   $('buildinfo').textContent = `Hover Racing - ${typeof __BUILD__ === 'string' ? __BUILD__ : 'dev'}`;
   const backup = $<HTMLTextAreaElement>('backup'), note = (m: string) => ($('savemsg').textContent = m);
   function newGame() {
-    clearScreen(); save = ensureWorld(newSave()); pendingRepair = null; unsaid = null; moneyNews = []; bubble.classList.remove('show');
-    refresh(); show(); modeUi(); setFocus(null); void doSave(); $('savestate').textContent = 'New game';
+    clearScreen(); save = ensureWorld(newSave()); save.story = { step: 'setup' }; pendingRepair = null; unsaid = null; moneyNews = []; bubble.classList.remove('show');
+    refresh(); show(); modeUi(); setFocus(null); void doSave(); $('savestate').textContent = 'New game'; openSetup();
   }
   $('gameover-new').onclick = () => { $('gameover').hidden = true; newGame(); };
   /** out of money with no lender left: the career is over. Shown once the player is back from the race. */
@@ -584,7 +624,15 @@ async function start() {
   $('loading').hidden = true; show(); modeUi(); moneyTick(); refresh(); backup.value = JSON.stringify(save); checkFolded();
   if (!ensureEcon(save).contracts.length && !moneyNews.length) say({ text: 'We have no sponsors signed. The Sponsors button by the cash shows who is offering.', mood: 'focused', gesture: 'nod' }, { look: 'viewer' });
   $('savestate').textContent = save.savedAt ? 'Save loaded' : 'New game';
-  readCloud().then((s) => { if (s && s.savedAt > save.savedAt && !dirty) { save = ensureWorld(s); moneyNews = []; moneyTick(); refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); } });
+  // somebody with nothing kept here waits a moment, covered, while their account is checked
+  if (!localAtStart) { const p = document.createElement('p'); p.className = 'nc-wait'; p.textContent = 'Loading your career\u2026'; $('newcareer').replaceChildren(p); $('newcareer').hidden = false; } else resumeStory();
+  readCloud().then((s) => {
+    const waiting = !localAtStart && !setup.active() && !race && !$('newcareer').hidden;
+    if (s && (waiting || (s.savedAt > save.savedAt && !dirty))) { save = ensureWorld(s); moneyNews = []; moneyTick(); refresh(); $('savestate').textContent = 'Save loaded'; backup.value = JSON.stringify(s); }
+    if (!waiting) return;
+    $('newcareer').hidden = true;
+    if (!s) { save.story = { step: 'setup' }; openSetup(); } else resumeStory();
+  });
 
   // frame-rate readout (switched in the debug panel): fps, frame time, draw calls and triangles of the last drawn frame
   let wkFps = fpsPref(), fpsN = 0, fpsT = 0;
@@ -598,7 +646,7 @@ async function start() {
   addEventListener('keydown', (e) => { if (e.code === 'Backquote' && !e.repeat && !(e.target as HTMLElement).closest('textarea, input, select')) dbgOpen(!dbg.classList.contains('open')); });
   /** leaves whatever is on screen without recording anything, so a jump from the panel never costs a result */
   function clearScreen() {
-    starting++; $('racecard').hidden = true; qualiOpen = false;
+    starting++; $('racecard').hidden = true; qualiOpen = false; story = null; setup.close(); $('newcareer').hidden = true;
     if (race) { race.dispose(); race = null; $('race').hidden = true; seasonRace = false; }
     setPause(false); closeStandings(true); fin.close(); spons.close(); if (homeOn) setHome(false);
     openPanel(null); confP = 0; awayAtHq = false;
@@ -621,6 +669,7 @@ async function start() {
     ['Garage screens', [['Configure car', () => { toGarage(); openPanel('configure'); }], ['Standings', () => { toGarage(); openStandings(); }]]],
     ['Race weekend', [['Trackside garage', () => toTrack()], ['Practice qualifying', () => practice(true)], ['Practice race', () => practice(false)]]],
     ['Test runs', [['Drive: Kestrel Ridge', () => testRun(0)], ['Drive: Proving Loop', () => testRun(1)], ['AI drives: Kestrel', () => testRun(0, true)], ['AI drives: Proving', () => testRun(1, true)]]],
+    ['The opening', [['Create driver and rival', openSetup], ['Opening race', startStory]]],
     ['Other', [['Handbook', () => { dbgOpen(false); book.open(); }]]],
   ];
   for (const [title, list] of PLACES) {
@@ -691,6 +740,7 @@ async function start() {
   renderer.setAnimationLoop((now) => {
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
     drawWhere();
+    if (setup.active()) { setup.frame(dt); return; }
     if (race) { wasInGarage = false; wkLine.hidden = true; if (car) car.group.visible = true; race.frame(dt, paused); race.render(); return; }
     if (wkFps !== fpsPref()) { wkFps = fpsPref(); wkShow(); } // switched in a race
     if (wkFps) { fpsN++; fpsT += raw; if (fpsT > 0.5) { const i = renderer.info.render; wkLine.hidden = false; wkLine.textContent = `${Math.round(fpsN / fpsT)} fps  ·  ${((fpsT / fpsN) * 1000).toFixed(1)} ms  ·  ${i.calls} draws  ·  ${Math.round(i.triangles / 1000)}k tris`; fpsN = 0; fpsT = 0; } }

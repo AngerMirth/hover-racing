@@ -51,6 +51,8 @@ export function applyDamage(c: CarState) { const d = damagedStats(c.build, c.dmg
 export interface RaceState {
   track: Track; laps: number; flying: boolean; seed: number; time: number; countdown: number; cars: CarState[]; events: RaceEvent[];
   finishOrder: string[]; touch: Map<string, number>; profiles: Record<string, DriverProfile>; relations: Map<string, { regard: number; respect: number }>;
+  /** a staged race (the opening): nothing breaks, and there is no race control (no catch-up aid, no track limits) */
+  exhibition?: boolean;
 }
 /** How `from` feels about `to`. Neutral when nothing is known. */
 export const relation = (r: RaceState, from: string, to: string) => r.relations.get(`${from}>${to}`) ?? { regard: 0.5, respect: 0.5 };
@@ -106,6 +108,7 @@ export function createRace(entry: RaceEntry, track: Track): RaceState {
 // behind the leader and reaches the full 125% about 6.5 s back, so the rear of the field settles roughly 6-9 s behind (measured, Kestrel, 3 laps), the front still separates a little.
 export const ASSIST = { cap: 0.25, zone: 0.025, full: 0.11, rise: 0.2, fall: 0.2, grace: 12 };
 function assist(r: RaceState, dt: number) {
+  if (r.exhibition) return; // whoever stages the race sets each car's performance itself
   const lead = r.cars.reduce((m, c) => Math.max(m, c.progress), -Infinity), over = r.cars.some((c) => c.progress >= r.laps * r.track.length && c.finished);
   for (const c of r.cars) {
     const gap = (lead - c.progress) / r.track.length, u = Math.max(0, Math.min(1, (gap - ASSIST.zone) / (ASSIST.full - ASSIST.zone)));
@@ -170,7 +173,7 @@ const CONTACT_SLIDE_CAP = 0.6, LOSS_KICK = 1.2;
 const upset = (l: number) => 0.2 + 1.0 * Math.max(0, -l / 1.75) + 0.55 * Math.max(0, l / 1.35);
 /** roll for damage from a hard hit and apply it; each break is reported as a 'damage' event */
 function hurt(r: RaceState, c: CarState, hit: Hit) {
-  if (c.pit || c.finished) return; // qualifying included: a wall or a bad landing on the flying lap breaks things too
+  if (r.exhibition || c.pit || c.finished) return; // qualifying included: a wall or a bad landing on the flying lap breaks things too
   let k = 0; const base = 7000 + r.events.length * 31 + r.cars.indexOf(c) * 7, what = rollHit(c.dmg, hit, c.stats.mass, () => noise(r.seed, base + k++), c.stats.tough, aeroTough(c.build));
   if (!what.length) return; applyDamage(c);
   for (const w of what) r.events.push({ time: r.time, kind: 'damage', cars: [c.id], detail: w });
@@ -224,7 +227,7 @@ function collide(r: RaceState, dt: number) {
   }
   for (let n = 0; n < cs.length; n++) {
     const c = cs[n];
-    if (grindOn[n] && !c.pit) { grind(c.dmg, grindLat[n], grindLev[n], dt); applyDamage(c); }
+    if (grindOn[n] && !c.pit && !r.exhibition) { grind(c.dmg, grindLat[n], grindLev[n], dt); applyDamage(c); }
     if (!upsetYaw[n] && !upsetShake[n]) continue;
     const net = Math.abs(upsetYaw[n]), dir = Math.sign(upsetYaw[n]);
     c.shake = Math.min(1.2, c.shake + Math.min(0.6, upsetShake[n] * 0.5 + net * 0.4)); c.hit = 0;

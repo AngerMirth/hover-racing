@@ -31,7 +31,7 @@ export function pitGeo(t: Track): PitGeo {
 }
 const sm = (u: number) => { const x = Math.max(0, Math.min(1, u)); return x * x * (3 - 2 * x); };
 /** how far into the pit zone `s` is, or -1 outside it */
-export function zoneD(t: Track, s: number) { const g = pitGeo(t), d = (((s - g.sa) % t.length) + t.length) % t.length; return d <= g.span ? d : -1; }
+export function zoneD(t: Track, s: number) { if (t.noPit) return -1; const g = pitGeo(t), d = (((s - g.sa) % t.length) + t.length) % t.length; return d <= g.span ? d : -1; }
 /** signed distance from `a` along the lap to `b` (+ = b is ahead) */
 export const ahead = (t: Track, a: number, b: number) => ((((b - a) % t.length) + 1.5 * t.length) % t.length) - t.length / 2;
 /** Left barrier line: the track's own half-width, widened through the zone to the pit wall's line. */
@@ -144,7 +144,7 @@ export function pitPilot(r: RaceState, c: CarState, full: boolean): Pilot | null
   return { steer, throttle: Math.max(-1, Math.min(1, (vdes - vf) * 0.9)) };
 }
 /** On the run in to the pits: close enough for a car that wants to stop to be setting itself up for it. */
-export const pitNear = (t: Track, s: number) => zoneD(t, s) >= 0 || ahead(t, s, pitGeo(t).sa) < 1000;
+export const pitNear = (t: Track, s: number) => !t.noPit && (zoneD(t, s) >= 0 || ahead(t, s, pitGeo(t).sa) < 1000);
 /** For a rival still on the racing line well before the entry: where to be (a positive distance to the left) and the most speed it can carry to arrive at the limiter speed. */
 export function pitApproach(r: RaceState, c: CarState): { lat: number; vmax: number; w: number } | null {
   const t = r.track, g = pitGeo(t), toSa = ahead(t, c.s, g.sa);
