@@ -35,6 +35,20 @@ test('a pit stop is ordinary driving: no teleporting, no wall hits, and it never
     }
   }
 });
+test('a damaged car running at high ride height still makes the first box: it is run at mid height for the stop, then goes back', () => {
+  for (const [name, l] of [['kestrel', KESTREL], ['proving', PROVING]] as const) for (const out of [700, 450, 150]) {
+    const track = createTrack(l), g = pitGeo(track), r = createRace({ format: { kind: 'sprint', laps: 5, trackId: track.id }, cars: [{ teamId: 't', driverId: 'p', build: build(), adjustableRide: true }], drivers: [drv], seed: 9 }, track), ai = createAi(drv), c = r.cars[0];
+    let pressed = false, stopped = false, mid = false, back = false;
+    while (r.time < 500 && !back) {
+      const to = ahead(track, c.s, g.sa);
+      if (!pressed && c.lap === 2 && to < out && to > out - 40) { pressed = true; for (let k = 0; k < c.dmg.em.length; k += 2) c.dmg.em[k] = 0; for (const k of Object.keys(c.dmg.aero)) (c.dmg.aero as Record<string, number>)[k] = 0; applyDamage(c); }
+      step(r, [{ ...ai(r, c, 'balanced', STEP), ride: 'high' }]);
+      if (c.pit) { stopped = true; assert.equal(c.bay, 0); mid = c.ride === 'medium'; }
+      if (stopped && !c.pit && zoneD(track, c.s) < 0 && c.ride === 'high') back = true;
+    }
+    assert.ok(stopped, `${name}: pressed ${out} m out, the car missed its box`); assert.ok(mid, `${name}: not at mid height in the box`); assert.ok(back, `${name}: ride height not restored`);
+  }
+});
 test('the pit road is real road: you can drive it for no reason, the limiter holds you, and nothing is serviced', () => {
   const track = createTrack(KESTREL), g = pitGeo(track), r = createRace({ format: { kind: 'sprint', laps: 3, trackId: track.id }, cars: [{ teamId: 't', driverId: 'p', build: build() }], drivers: [drv], seed: 9 }, track), c = r.cars[0];
   const q0 = sampleAt(track, g.sa - 160); c.x = q0.x + q0.tz * -8; c.z = q0.z - q0.tx * -8; c.s = q0.s; c.index = Math.round(q0.s / track.step); c.lat = -8; c.heading = Math.atan2(q0.tx, q0.tz); c.vx = q0.tx * 50; c.vz = q0.tz * 50; c.y = c.ground + 3; r.countdown = 0;

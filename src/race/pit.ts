@@ -142,6 +142,8 @@ export function pitPilot(r: RaceState, c: CarState, full: boolean): Pilot | null
   const vf = c.vx * Math.sin(c.heading) + c.vz * Math.cos(c.heading);
   return { steer, throttle: Math.max(-1, Math.min(1, (vdes - vf) * 0.9)) };
 }
+/** On the run in to the pits: close enough for a car that wants to stop to be setting itself up for it. */
+export const pitNear = (t: Track, s: number) => zoneD(t, s) >= 0 || ahead(t, s, pitGeo(t).sa) < 1000;
 /** For a rival still on the racing line well before the entry: where to be (a positive distance to the left) and the most speed it can carry to arrive at the limiter speed. */
 export function pitApproach(r: RaceState, c: CarState): { lat: number; vmax: number; w: number } | null {
   const t = r.track, g = pitGeo(t), toSa = ahead(t, c.s, g.sa);

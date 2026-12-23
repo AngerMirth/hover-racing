@@ -4,7 +4,7 @@ import { GRAVITY, carStats, handlingAt, type CarStats } from '../core/stats.ts';
 import { RIDE } from '../core/build.ts';
 import type { CarBuild } from '../core/types.ts';
 import { type Damage, type Hit, damagedStats, grind, newDamage, repairPlan, rollHit } from './damage.ts';
-import { PIT, type PitState, lateralRange, pitOnRoad, pitService, zoneD } from './pit.ts';
+import { PIT, type PitState, lateralRange, pitNear, pitOnRoad, pitService, zoneD } from './pit.ts';
 import { type Track, groundHeight, halfAt, project, roughness, surfaceHeight, elevAt } from './track.ts';
 
 export const STEP = 1 / 60;
@@ -240,7 +240,9 @@ function stepCar(r: RaceState, c: CarState, command: Commands, dt: number) {
   if (live) pitService(r, c, dt, event);
 
   // ride height: a request waits, then the emitters travel, and the car's character follows their real position
-  if (c.adjustable && cmd.ride !== c.pending) { c.pending = cmd.ride; c.arm = cmd.ride === c.ride ? 0 : SWITCH_DELAY; }
+  // for a stop (from a kilometre out, and down the pit road) the car is run at mid height whatever was asked for: at high it cannot brake or hold the line well enough to make its box
+  const asked = !c.finished && (c.pit || (c.wantPit && (road || pitNear(t, c.s)))) ? 'medium' : cmd.ride;
+  if (c.adjustable && asked !== c.pending) { c.pending = asked; c.arm = asked === c.ride ? 0 : SWITCH_DELAY; }
   if (c.arm > 0) { c.arm -= dt; if (c.arm <= 0) { c.arm = 0; c.ride = c.pending; event('ride', c.ride); } }
   c.target += clamp(RIDE[c.ride] - c.target, -SWITCH_RATE * dt, SWITCH_RATE * dt);
   const h = handlingAt(c.target);
