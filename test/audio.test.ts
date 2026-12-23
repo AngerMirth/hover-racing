@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRevs, engineVoice } from '../src/app/audio.ts';
+import { cornerCut, createRevs, engineVoice } from '../src/app/audio.ts';
 import { ENGINE_MODELS } from '../src/core/models.ts';
 
 test('engine stats decide the sound: heavy shove is muscle car, long legs are race V6', () => {
@@ -9,12 +9,13 @@ test('engine stats decide the sound: heavy shove is muscle car, long legs are ra
   for (const id of ['stiletto', 'lance', 'zephyr', 'gale'] as const) assert.ok(m(id) < 0.3, `${id} ${m(id)}`);
 });
 
-test('revs climb through the gears and fall back when slowing', () => {
-  const revs = createRevs(0, 1, 80), dt = 1 / 30;
-  let gear = 0, ups = 0, high = 0;
-  for (let v = 0; v <= 78; v += 0.2) { const r = revs(v, 1, dt); if (r.gear > gear) ups++; gear = r.gear; high = Math.max(high, r.rpm); assert.ok(r.rpm >= 0 && r.rpm <= 1.001); }
-  assert.ok(ups >= 5 && gear >= 5, `${ups} shifts`);
-  assert.ok(high > 0.9);
-  for (let v = 78; v >= 0; v -= 0.5) gear = revs(v, 0, dt).gear;
-  assert.equal(gear, 0);
+test('revs answer the throttle and a hard corner, with no gears', () => {
+  const revs = createRevs(1), dt = 1 / 30, run = (throttle: number, cut: number, secs: number) => { let r = 0; for (let t = 0; t < secs; t += dt) r = revs(throttle, cut, dt); return r; };
+  const flat = run(1, 0, 1.5);
+  assert.ok(flat > 0.8, `${flat}`);
+  const corner = run(1, cornerCut(1, 0), 1.5);
+  assert.ok(corner < flat - 0.3 && corner > 0.3, `${corner}`);
+  assert.ok(run(0, 0, 1.5) < 0.2);
+  assert.ok(run(-1, 0, 1) < 0.2); // braking is no more power than lifting
+  assert.equal(cornerCut(0.3, 0), 0); // a gentle turn costs nothing
 });
