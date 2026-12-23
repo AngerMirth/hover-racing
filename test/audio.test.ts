@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cornerCut, createRevs, engineVoice } from '../src/app/audio.ts';
+import { cornerCut, createRevs, engineVoice, firing, thrusterNote } from '../src/app/audio.ts';
 import { ENGINE_MODELS } from '../src/core/models.ts';
 
 test('engine stats decide the sound: heavy shove is muscle car, long legs are race V6', () => {
@@ -18,4 +18,11 @@ test('revs answer the throttle and a hard corner, with no gears', () => {
   assert.ok(run(0, 0, 1.5) < 0.2);
   assert.ok(run(-1, 0, 1) < 0.2); // braking is no more power than lifting
   assert.equal(cornerCut(0.3, 0), 0); // a gentle turn costs nothing
+});
+
+test('car pitches stay low: high notes hurt', () => {
+  assert.ok(firing(false, 1) < 280, `${firing(false, 1)}`); // the race V6 flat out
+  assert.ok(firing(true, 1) < 200);
+  assert.ok(thrusterNote(1, 1) < 300, `${thrusterNote(1, 1)}`);
+  assert.ok(firing(false, 0.88) > firing(true, 0.88) * 1.3); // the two still sit apart
 });
