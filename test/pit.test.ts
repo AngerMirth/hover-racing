@@ -5,7 +5,7 @@ import { PROVING, createTrack, sampleAt, type Layout } from '../src/race/track.t
 import { KESTREL } from '../src/race/kestrel.ts';
 import { FAST } from './circuits.ts';
 import { STEP, applyDamage, createRace, step, wrapAngle } from '../src/race/sim.ts';
-import { PIT, ahead, pitGeo, pitPilot, zoneD } from '../src/race/pit.ts';
+import { PIT, ahead, pitGeo, pitPilot, stopTime, zoneD } from '../src/race/pit.ts';
 import { createAi } from '../src/race/ai.ts';
 import { GRIND_FLOOR, HARD, damagedStats, grind, lostParts, newDamage, repairPlan, rollHit } from '../src/race/damage.ts';
 
@@ -48,6 +48,14 @@ test('a damaged car running at high ride height still makes the first box: it is
     }
     assert.ok(stopped, `${name}: pressed ${out} m out, the car missed its box`); assert.ok(mid, `${name}: not at mid height in the box`); assert.ok(back, `${name}: ride height not restored`);
   }
+});
+test('time in the box follows how much is broken, within about a second from the lightest job to a wreck', () => {
+  const light = newDamage(build()); light.aero.frontWing = 0.8;
+  const wing = newDamage(build()); wing.aero.frontWing = 0;
+  const big = newDamage(build()); big.aero.frontWing = 0; big.em[0] = 0; big.em[1] = 0.4;
+  const wreck = newDamage(build()); wreck.em.fill(0); for (const k of Object.keys(wreck.aero)) (wreck.aero as Record<string, number>)[k] = 0; wreck.ctl = 0.5;
+  const ts = [light, wing, big, wreck].map(stopTime);
+  assert.ok(ts.every((v, i) => !i || v > ts[i - 1]), ts.join(' ')); assert.ok(ts[3] - ts[0] <= 1 && ts[3] - ts[0] > 0.8); assert.ok(ts[3] <= 1.7);
 });
 test('the pit road is real road: you can drive it for no reason, the limiter holds you, and nothing is serviced', () => {
   const track = createTrack(KESTREL), g = pitGeo(track), r = createRace({ format: { kind: 'sprint', laps: 3, trackId: track.id }, cars: [{ teamId: 't', driverId: 'p', build: build() }], drivers: [drv], seed: 9 }, track), c = r.cars[0];

@@ -1,7 +1,7 @@
 import type { CarState, RaceState } from './sim.ts';
 import { applyDamage, wrapAngle } from './sim.ts';
 import { halfAt, sampleAt, type Track } from './track.ts';
-import { repairAll, repairPlan } from './damage.ts';
+import { repairAll, type Damage, repairPlan } from './damage.ts';
 import { handlingAt } from '../core/stats.ts';
 
 /**
@@ -18,7 +18,8 @@ import { handlingAt } from '../core/stats.ts';
 export const PIT = { vlim: 66, limDecel: 40, boxes: 20, boxW: 14, boxD: 8, wall: 2, lane: 22, run: 110, start: -150, nose: 100, ease: 110, open: 60, fast: 6.5, col: 16, brake: 28, turnIn: 26 };
 export interface PitState { hold: number; stop: number; /** where it stands: the box's pad holds a car still while the crew works, so passing traffic cannot knock it out of its box */ x: number; z: number; h: number }
 /** how long the crew takes: quick, and parts are changed in parallel */
-export const stopTime = (parts: number) => (parts ? Math.min(1.6, 0.6 + 0.3 * parts) : 0);
+/** Seconds in the box: 0.7 for the lightest job up to 1.7 for a wreck. It follows how much is broken (every part's lost health added up; four parts' worth is the most). */
+export const stopTime = (d: Damage) => 0.7 + Math.min(1, [...d.em, ...Object.values(d.aero), d.ctl].reduce((a, h) => a + (1 - Math.max(0, h)), 0) / 4);
 
 export interface PitGeo { /** the widest the left half-width gets across the zone: the pit wall's line */ W: number; /** distance along the lap where the zone starts */ sa: number; /** length of the zone */ span: number }
 const cache = new WeakMap<Track, PitGeo>();
@@ -88,7 +89,7 @@ export function pitService(r: RaceState, c: CarState, dt: number, event: (kind: 
   if (Math.abs(off) > 3 || Math.abs(m - PIT.col) > 3) return; // properly inside its own box, not just somewhere alongside it
   const plan = repairPlan(c.build, c.dmg), n = plan.items.length;
   if (!n) { if (c.wantPit) { c.wantPit = false; event('pit', 'none'); } return; }
-  c.pit = { hold: stopTime(n), stop: stopTime(n), x: c.x, z: c.z, h: c.heading }; c.repairCost += plan.cost; c.pits++; c.wantPit = false; event('pit', `in:${n}:${Math.round(plan.cost)}`);
+  const hold = stopTime(c.dmg); c.pit = { hold, stop: hold, x: c.x, z: c.z, h: c.heading }; c.repairCost += plan.cost; c.pits++; c.wantPit = false; event('pit', `in:${n}:${Math.round(plan.cost)}`);
 }
 
 /** Where on the road a car heading for the pits wants to be (a positive distance to the left of the centre line) at `s`. */

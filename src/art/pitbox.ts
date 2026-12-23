@@ -5,7 +5,7 @@ import { type Track, elevAt, sampleAt } from '../race/track.ts';
 import { PIT, pitGeo } from '../race/pit.ts';
 
 /** Who stops where: one entry per car in the race. */
-export interface PitBox { bay: number; number: number; color: string; player: boolean }
+export interface PitBox { bay: number; number: number; player: boolean }
 export interface PitMarkState { /** a stop is wanted, or the player is on the pit road */ active: boolean; serving: boolean; /** metres along the lap from the player to their box */ dist: number; /** draw everything once, unseen, so showing it later never stalls a frame */ warm: boolean }
 export interface PitBoxes { group: THREE.Group; update(time: number, st: PitMarkState): void }
 
@@ -24,13 +24,13 @@ function strip(t: Track, a: number, b: number, ds: number, lift: number, edge: (
   return g;
 }
 
-/** The painted boxes: one per car in its own colour with its number. The player's is solid teal and says so. */
+/** The painted boxes: all alike (a dark pad, a cream frame, the car's number). Only the player's is solid teal and says so. */
 function atlas(boxes: PitBox[]) {
   const W = 128, H = 208, N = PIT.boxes;
   const tex = canvas(W * N, H, (c) => {
     for (let k = 0; k < N; k++) {
       const b = boxes.find((x) => x.bay % N === k), x = k * W;
-      if (b) { c.globalAlpha = b.player ? 0.92 : 0.62; c.fillStyle = b.player ? MINE : b.color; c.fillRect(x + 6, 6, W - 12, H - 12); c.globalAlpha = 1; }
+      c.globalAlpha = b?.player ? 0.92 : 0.45; c.fillStyle = b?.player ? MINE : INK; c.fillRect(x + 6, 6, W - 12, H - 12); c.globalAlpha = 1;
       c.strokeStyle = '#fff3d6'; c.lineWidth = 9; c.strokeRect(x + 7, 7, W - 14, H - 14);
       c.strokeStyle = INK; c.lineWidth = 3; c.strokeRect(x + 1.5, 1.5, W - 3, H - 3);
       if (!b) continue;

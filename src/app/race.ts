@@ -58,7 +58,7 @@ export function startRace(o: RaceOptions) {
   const approaches = field.map((f) => f.approach), names = new Map(entry.drivers.map((d) => [d.id, d.name])), byId = new Map(race.cars.map((c) => [c.id, c]));
   const pilots = entry.drivers.map((d) => createAi(d));
 
-  const built0 = performance.now(), view = buildTrackScene(TRACK, o.environment, o.qualifying ? [] : race.cars.map((c, i) => ({ bay: c.bay, number: entry.cars[i].build.number, color: LIVERIES[entry.cars[i].build.livery]?.base ?? '#888888', player: i === pi }))), farBake = bakeFarShadow(o.renderer, view.scene, TRACK, SUN); // the fixed scenery's shadows for the whole circuit, baked before any car exists
+  const built0 = performance.now(), view = buildTrackScene(TRACK, o.environment, o.qualifying ? [] : race.cars.map((c, i) => ({ bay: c.bay, number: entry.cars[i].build.number, player: i === pi }))), farBake = bakeFarShadow(o.renderer, view.scene, TRACK, SUN); // the fixed scenery's shadows for the whole circuit, baked before any car exists
   const models: { full: CarModel; proxy: CarModel["proxy"]; fs: FadeState; ps: FadeState; sig: string; body: boolean; fvis: boolean; pvis: boolean }[] = race.cars.map((c, i) => {
     const full = buildCar(entry.cars[i].build), proxy = full.proxy; view.scene.add(full.group, proxy.group); const fs: FadeState = { v: 1, dir: 1 }, ps: FadeState = { v: 0, dir: -1 }; attachFade(full.group, fs); attachFade(proxy.group, ps); return { full, proxy, fs, ps, sig: damageSig(c.dmg), body: true, fvis: true, pvis: false };
   });
