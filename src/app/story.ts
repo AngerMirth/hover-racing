@@ -531,9 +531,9 @@ export function createStory(o: StoryDeps): RaceScript & { skip(): void; jump(toB
 
     frame(dt: number, rig: number[], fov: number) {
       direct(dt, rig, fov);
-      // the streaks hang behind every car while the race is held, and blow away as it moves off
+      // wind lines hang about every car while the race is held, and blow away as it moves off
       const held = phase === 'load' || phase === 'sweep' || phase === 'keys';
-      fx.streaks(stage.race.cars, stage.camera, held ? 1 : phase === 'drive' ? clamp(1 - pt / (RAMP * 0.8), 0, 1) : 0, clockT);
+      fx.wind(stage.race.cars, held ? 1 : phase === 'drive' ? clamp(1 - pt / (RAMP * 0.8), 0, 1) : 0, phase === 'drive' ? dt * (0.08 + 0.92 * ease(pt / RAMP)) : 0);
     },
 
     lapline() { const toGo = Math.max(0, -car.progress), pos = stage.race.cars.filter((c) => c.progress > car.progress).length + 1; return `P${pos}/${stage.race.cars.length}  \u00B7  ${toGo >= 1000 ? `${(toGo / 1000).toFixed(1)} km` : `${Math.round(toGo / 10) * 10} m`} TO GO`; },

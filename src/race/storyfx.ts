@@ -1,54 +1,25 @@
 /**
- * The effects that belong to the opening only: the comic speed streaks that hang behind the cars while the race is held still,
+ * The effects that belong to the opening only: the wind lines that hang about the cars while the race is held still,
  * and everything thrown about by the crash (a rolling dust cloud, wreckage, water out of the holed tank and the puddle it makes).
  * Pure presentation. Times passed in are world time, so slow motion slows all of it together.
  */
 import * as THREE from 'three';
 import { canvas, rng } from '../art/kit.ts';
 import { outlineHull, toon } from '../art/toon.ts';
-import { INK } from '../art/tokens.ts';
+import { createWind } from './view.ts';
 
 export interface Mover { x: number; y: number; z: number; heading: number }
+
+const PACE = 44; // m/s the frozen cars are doing
 
 export function createStoryFx(scene: THREE.Scene) {
   const root = new THREE.Group(); scene.add(root);
   const r = rng(77), V = () => new THREE.Vector3();
 
-  // ---- speed streaks: tapered strokes trailing each car, turned to face the camera, redrawn "on twos" like hand-drawn ones
-  const PER = 16, MAXCARS = 5, N = PER * MAXCARS;
-  const strokes = (colour: string, opacity: number, order: number) => {
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 9), 3));
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
-    m.frustumCulled = false; m.renderOrder = order; m.visible = false; root.add(m); return m;
-  };
-  const ink = strokes(INK, 0.45, 4), white = strokes('#fffaf0', 0.92, 5);
-  // where each stroke sits about its car: to one side (+ left), up, and how far behind it starts; its length and weight
-  const lines = Array.from({ length: PER }, (_, i) => {
-    const side = i % 2 ? 1 : -1, over = i % 5 === 4;
-    return { lat: over ? (r() - 0.5) * 1.4 : side * (1.15 + r() * 1.15), up: over ? 0.95 + r() * 0.8 : -0.55 + r() * 1.35, back: -1.2 + r() * 3.4, len: 3 + r() * 5.4, w: 0.026 + r() * 0.046 };
-  });
-  const dir = V(), across = V(), head = V(), tail = V(), eye = V();
-  let strength = 0;
-  function streaks(cars: Mover[], camera: THREE.Camera, amount: number, time: number) {
-    strength = amount;
-    white.visible = ink.visible = amount > 0.02; if (!white.visible) return;
-    (white.material as THREE.MeshBasicMaterial).opacity = 0.92 * amount; (ink.material as THREE.MeshBasicMaterial).opacity = 0.45 * amount;
-    const frame = Math.floor(time * 12), wp = white.geometry.getAttribute('position') as THREE.BufferAttribute, ip = ink.geometry.getAttribute('position') as THREE.BufferAttribute;
-    eye.copy(camera.position);
-    for (let c = 0; c < MAXCARS; c++) for (let i = 0; i < PER; i++) {
-      const k = (c * PER + i) * 3, car = cars[c];
-      if (!car) { for (let j = 0; j < 3; j++) { wp.setXYZ(k + j, 0, -99, 0); ip.setXYZ(k + j, 0, -99, 0); } continue; }
-      const q = lines[i], j1 = Math.sin(frame * 12.9898 + i * 78.233 + c * 37.7) * 43758.5453, n = j1 - Math.floor(j1), j2 = n * 31.7 - Math.floor(n * 31.7);
-      dir.set(Math.sin(car.heading), 0, Math.cos(car.heading));
-      head.set(car.x - dir.x * (q.back + n * 0.7) + dir.z * q.lat, car.y + q.up + (j2 - 0.5) * 0.12, car.z - dir.z * (q.back + n * 0.7) - dir.x * q.lat);
-      tail.copy(head).addScaledVector(dir, -q.len * (0.65 + j2 * 0.7));
-      across.copy(eye).sub(head).cross(dir).normalize();
-      const w = q.w * (0.8 + n * 0.5) * Math.min(1, Math.max(0.0, (eye.distanceTo(head) - 1) / 9)); // thin away close to the lens, or one stroke fills the picture
-      wp.setXYZ(k, head.x + across.x * w, head.y + across.y * w, head.z + across.z * w); wp.setXYZ(k + 1, head.x - across.x * w, head.y - across.y * w, head.z - across.z * w); wp.setXYZ(k + 2, tail.x, tail.y, tail.z);
-      head.addScaledVector(dir, 0.14); tail.addScaledVector(dir, -0.3); const W = w * 2;
-      ip.setXYZ(k, head.x + across.x * W, head.y + across.y * W, head.z + across.z * W); ip.setXYZ(k + 1, head.x - across.x * W, head.y - across.y * W, head.z - across.z * W); ip.setXYZ(k + 2, tail.x, tail.y, tail.z);
-    }
-    wp.needsUpdate = true; ip.needsUpdate = true;
+  // ---- wind lines on every car while the race is held: the same ones the race itself draws, hanging still, then flowing and fading as time starts again
+  const MAXCARS = 5, winds = Array.from({ length: MAXCARS }, () => createWind(root, true));
+  function wind(cars: Mover[], amount: number, dt: number) {
+    cars.slice(0, MAXCARS).forEach((c, i) => winds[i](c.x, c.y, c.z, Math.sin(c.heading) * PACE, Math.cos(c.heading) * PACE, amount, dt));
   }
 
   // ---- the dust cloud: soft billows that boil out from the hit, hang, and thin away
@@ -146,6 +117,6 @@ export function createStoryFx(scene: THREE.Scene) {
     drops.instanceMatrix.needsUpdate = true;
   }
 
-  return { streaks, get streakStrength() { return strength; }, cloud, debris, gush, splash, tick, dispose() { root.removeFromParent(); } };
+  return { wind, cloud, debris, gush, splash, tick, dispose() { root.traverse((o) => { if (o instanceof THREE.LineSegments) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } }); root.removeFromParent(); } };
 }
 export type StoryFx = ReturnType<typeof createStoryFx>;

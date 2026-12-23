@@ -406,12 +406,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null, box
   const sparkMat = sparks.material as THREE.PointsMaterial, glintMat = new THREE.PointsMaterial({ map: glint, size: 0.85, transparent: true, alphaTest: 0.4, depthWrite: false, toneMapped: false });
   let anime = false;
   let next = 0;
-  // wind: long, faint streaks that flow past the car along its direction of travel, starting beside and above it (never far ahead)
-  const SN = 56, sp = new Float32Array(SN * 6), sc = new Float32Array(SN * 8), sx = Array.from({ length: SN }, () => ({ lat: 0, h: 0, ahead: -99, len: 1 }));
-  for (let i = 0; i < SN; i++) sc.set([1, 1, 1, 1, 1, 1, 1, 0], i * 8); // solid at the head, fading to nothing
-  const stg = new THREE.BufferGeometry(); stg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); stg.setAttribute('color', new THREE.BufferAttribute(sc, 4));
-  const streakMat = new THREE.LineBasicMaterial({ vertexColors: true, color: '#fffaf0', transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
-  const streaks = new THREE.LineSegments(stg, streakMat); streaks.frustumCulled = false; scene.add(streaks);
+  const wind = createWind(scene);
   // dust and smoke: flat soft discs that swell and fade. A tiny shader gives each puff its own size, colour and fade without sorting.
   const DN = 280, dp = new Float32Array(DN * 3).fill(-99), dcol = new Float32Array(DN * 3), dpf = new Float32Array(DN * 2), dv = Array.from({ length: DN }, () => ({ x: 0, y: 0, z: 0, age: 0, life: 0, size: 1, grow: 1 }));
   const dgeo = new THREE.BufferGeometry(); dgeo.setAttribute('position', new THREE.BufferAttribute(dp, 3)); dgeo.setAttribute('aColor', new THREE.BufferAttribute(dcol, 3)); dgeo.setAttribute('aPuff', new THREE.BufferAttribute(dpf, 2));
@@ -426,7 +421,6 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null, box
   const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.BufferAttribute(cp, 3));
   const chips = new THREE.Points(cg, new THREE.PointsMaterial({ color: '#2a2540', size: 0.55, toneMapped: false })); chips.frustumCulled = false; scene.add(chips);
   let cnext = 0;
-  let wdx = 0, wdz = 1;
   return {
     scene, key, gantries, pits,
     /** Keep the sky centred on the camera. */
@@ -439,20 +433,7 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null, box
     /** Switch the anime look for impacts (glint sparks, cartoon puffs). Only has an effect when the comic impacts are enabled. */
     setAnime(on: boolean, impacts = false) { anime = on; sparks.material = on && impacts ? glintMat : sparkMat; dustMat.uniforms.uAnime.value = on && impacts ? 1 : 0; },
     /** Wind streaks, flowing past the car. */
-    streak(x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false) {
-      streaks.visible = amount > 0.01;
-      streakMat.opacity = amount * 0.5; if (!streaks.visible) return;
-      const sp2 = Math.hypot(vx, vz) || 1, k = 1 - Math.exp(-9 * dt);
-      wdx += (vx / sp2 - wdx) * k; wdz += (vz / sp2 - wdz) * k; const wl = Math.hypot(wdx, wdz) || 1, dx = wdx / wl, dz = wdz / wl;
-      const len = Math.min(7, 1.2 + 0.07 * sp2) * (0.6 + 0.4 * amount);
-      for (let i = 0; i < SN; i++) {
-        const q = sx[i]; q.ahead -= sp2 * 0.8 * dt;
-        if (q.ahead < -18) { q.ahead = 2 + Math.random() * 8; q.lat = (Math.random() < 0.5 ? -1 : 1) * (1.7 + Math.random() * 4.6); q.h = (low ? 0.4 : 0.3) + Math.random() * (low ? 1.6 : 3.4); q.len = 0.6 + Math.random() * 0.8; }
-        const px = x + dx * q.ahead + dz * q.lat, pz = z + dz * q.ahead - dx * q.lat, L = len * q.len;
-        sp.set([px, y + q.h, pz, px + dx * L, y + q.h, pz + dz * L], i * 6);
-      }
-      stg.attributes.position.needsUpdate = true;
-    },
+    streak: wind,
     /** Sparks scale with the impact; hard ones also throw chips of debris and a puff of smoke. */
     burst(x: number, y: number, z: number, vx: number, vz: number, n: number) {
       for (let i = 0; i < n; i++) { const k = next++ % MAX; p.set([x, y, z], k * 3); v[k] = { x: vx * 0.6 + (Math.random() - 0.5) * 14, y: Math.random() * 7, z: vz * 0.6 + (Math.random() - 0.5) * 14, life: 0.3 + Math.random() * 0.4 }; }
@@ -471,7 +452,37 @@ export function buildTrackScene(t: Track, environment: THREE.Texture | null, box
       for (let k = 0; k < CN; k++) { const c = cv[k]; if (c.life <= 0) continue; c.life -= dt; c.y -= 22 * dt; cp[k * 3] += c.x * dt; cp[k * 3 + 2] += c.z * dt; let y = cp[k * 3 + 1] + c.y * dt; if (y < 0.08) { y = 0.08; c.y = Math.abs(c.y) * 0.35; c.x *= 0.6; c.z *= 0.6; } cp[k * 3 + 1] = c.life > 0 ? y : -99; }
       cg.attributes.position.needsUpdate = true;
       for (let k = 0; k < MAX; k++) { const s = v[k]; if (s.life <= 0) continue; s.life -= dt; s.y -= 20 * dt; p[k * 3] += s.x * dt; p[k * 3 + 1] = s.life > 0 ? Math.max(0.05, p[k * 3 + 1] + s.y * dt) : -99; p[k * 3 + 2] += s.z * dt; } sg.attributes.position.needsUpdate = true; },
-    dispose() { glintMat.map?.dispose(); glintMat.dispose(); scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { if (m === outlineMaterial) continue; (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); },
+    dispose() { glintMat.map?.dispose(); glintMat.dispose(); scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Points || o instanceof THREE.LineSegments) { o.geometry.dispose(); for (const m of [o.material].flat()) { if (m === outlineMaterial) continue; (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); } } }); },
+  };
+}
+
+/**
+ * Wind lines: long, faint streaks that flow past a car along its direction of travel, starting beside and above it (never far ahead).
+ * One set follows the player in a race; the opening hangs a set on every car while the race is held still.
+ * `spread` starts them already strung out along the car, so they look right on a frozen frame. Call with the car's position and velocity; amount is 0..1.
+ */
+export function createWind(scene: THREE.Object3D, spread = false) {
+  const SN = 56, sp = new Float32Array(SN * 6), sc = new Float32Array(SN * 8);
+  const place = (low: boolean) => ({ lat: (Math.random() < 0.5 ? -1 : 1) * (1.7 + Math.random() * 4.6), h: (low ? 0.4 : 0.3) + Math.random() * (low ? 1.6 : 3.4), len: 0.6 + Math.random() * 0.8 });
+  const sx = Array.from({ length: SN }, () => (spread ? { ...place(false), ahead: -18 + Math.random() * 26 } : { lat: 0, h: 0, ahead: -99, len: 1 }));
+  for (let i = 0; i < SN; i++) sc.set([1, 1, 1, 1, 1, 1, 1, 0], i * 8); // solid at the head, fading to nothing
+  const stg = new THREE.BufferGeometry(); stg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); stg.setAttribute('color', new THREE.BufferAttribute(sc, 4));
+  const streakMat = new THREE.LineBasicMaterial({ vertexColors: true, color: '#fffaf0', transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+  const streaks = new THREE.LineSegments(stg, streakMat); streaks.frustumCulled = false; scene.add(streaks);
+  let wdx = 0, wdz = 1, first = spread;
+  return (x: number, y: number, z: number, vx: number, vz: number, amount: number, dt: number, low = false) => {
+    streaks.visible = amount > 0.01;
+    streakMat.opacity = amount * 0.5; if (!streaks.visible) return;
+    const sp2 = Math.hypot(vx, vz) || 1, k = first ? 1 : 1 - Math.exp(-9 * dt); first = false;
+    wdx += (vx / sp2 - wdx) * k; wdz += (vz / sp2 - wdz) * k; const wl = Math.hypot(wdx, wdz) || 1, dx = wdx / wl, dz = wdz / wl;
+    const len = Math.min(7, 1.2 + 0.07 * sp2) * (0.6 + 0.4 * amount);
+    for (let i = 0; i < SN; i++) {
+      const q = sx[i]; q.ahead -= sp2 * 0.8 * dt;
+      if (q.ahead < -18) Object.assign(q, place(low), { ahead: 2 + Math.random() * 8 });
+      const px = x + dx * q.ahead + dz * q.lat, pz = z + dz * q.ahead - dx * q.lat, L = len * q.len;
+      sp.set([px, y + q.h, pz, px + dx * L, y + q.h, pz + dz * L], i * 6);
+    }
+    stg.attributes.position.needsUpdate = true;
   };
 }
 
