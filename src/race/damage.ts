@@ -1,6 +1,7 @@
 import type { CarBuild } from '../core/types.ts';
 import { carStats, type CarStats } from '../core/stats.ts';
-import { CATALOGUE, controlPart, emitterPart } from '../core/parts.ts';
+import { aeroPart, aeroStyle, controlPart, emitterPart, enginePart } from '../core/parts.ts';
+import { AERO_STYLES } from '../core/models.ts';
 
 /**
  * Race damage. Three kinds of part can be hurt (engines are never broken in a race: they are only serviced):
@@ -12,7 +13,13 @@ import { CATALOGUE, controlPart, emitterPart } from '../core/parts.ts';
  * Damage is repaired in a pit stop (or in the workshop afterwards); the cost of every repair is added up per race and billed at the quarterly tick (see world/finance.ts).
  */
 export const AERO_KEYS = ['frontWing', 'canards', 'fenders', 'rearWing', 'winglets', 'diffuser'] as const;
-export interface Damage { em: number[]; aero: Record<string, number>; ctl: number }
+/** `eng` is only there once an engine has given trouble (skimped maintenance; see parts.ts UPKEEP): 1 sound, FADED lost power, 0 failed */
+export interface Damage { em: number[]; aero: Record<string, number>; ctl: number; eng?: [number, number] }
+export const FADED = 0.5;
+const SEALS = 40_000;
+export const engineSide = (b: CarBuild, i: 0 | 1) => (b.mount === 'stacked' ? (i ? 'upper' : 'lower') : i ? 'right' : 'left');
+/** what rebuilding failed engines costs: it cannot be done in a pit stop, so it is billed after the race */
+export const rebuildCost = (b: CarBuild, d: Damage) => ([0, 1] as const).reduce<number>((t, i) => t + (d.eng?.[i] === 0 ? Math.round(enginePart(b, i).price * 0.12) : 0), 0);
 /** which side an emitter is on (-1 / +1 matching track `lat`; 0 = the middle one of an odd set) and which pair along the car (0 = the front pair) */
 export const emitterSide = (i: number, n: number) => (n % 2 && i === n - 1 ? 0 : i % 2 ? 1 : -1);
 export const emitterPair = (i: number) => i >> 1;
@@ -40,7 +47,14 @@ export function damagedStats(b: CarBuild, d: Damage): { stats: CarStats; pull: n
   const lf = Math.max(0.4, 1 - miss / n), imb = (mR - mL) / Math.max(1, n / 2);
   s.lift *= lf; s.topSpeed *= 0.85 + 0.15 * lf; s.grip *= 0.8 + 0.2 * lf;
   s.stability *= (1 - 0.5 * Math.abs(imb)) * (0.7 + 0.3 * d.ctl); s.turn *= 0.6 + 0.4 * d.ctl;
-  return { stats: s, pull: imb * PULL, lift: lf };
+  // engine trouble: a faded unit gives less, a failed one gives nothing and drags the car toward its side
+  let drive = 0;
+  d.eng?.forEach((h, i) => {
+    if (h >= 1) return;
+    s.thrust *= h > 0 ? 0.84 : 0.52; s.topSpeed *= h > 0 ? 0.95 : 0.8;
+    if (h <= 0 && b.mount !== 'stacked') drive += (i ? -1 : 1) * (b.mount === 'spaced' ? 0.12 : 0.07);
+  });
+  return { stats: s, pull: imb * PULL + drive, lift: lf };
 }
 
 /** how many parts are lost or badly hurt (what makes a rival come in) */
@@ -60,8 +74,8 @@ export function grind(d: Damage, lat: number, lever: number, dt: number) {
 }
 
 /** roll for damage from a hard hit. `u` are fresh random numbers 0..1. Returns what broke (empty most of the time). Mutates `d`. */
-export function rollHit(d: Damage, h: Hit, mass: number, u: () => number): string[] {
-  const H = HARD[h.kind], tough = 1 / Math.pow(Math.max(0.6, mass), 1.5), car = h.kind === 'car', s = Math.max(0, Math.min(1.3, (h.power - H.t) / H.w));
+export function rollHit(d: Damage, h: Hit, mass: number, u: () => number, strength = 1, pieces: Partial<Record<string, number>> = {}): string[] {
+  const H = HARD[h.kind], tough = 1 / Math.pow(Math.max(0.6, mass), 1.5) / Math.max(0.4, strength), car = h.kind === 'car', s = Math.max(0, Math.min(1.3, (h.power - H.t) / H.w));
   const chance = Math.pow(Math.min(1, s), car ? 2 : 1.3) * tough;
   if (u() >= chance) return [];
   // a car hit hurts more the harder it is: a kamikaze (s near 1 and beyond) takes several parts at once
@@ -79,36 +93,40 @@ export function rollHit(d: Damage, h: Hit, mass: number, u: () => number): strin
       const left = d.em[i] - (0.3 + 0.5 * u()) * deep; d.em[i] = left < 0.15 ? 0 : left; out.push(d.em[i] === 0 ? `emitter ${i + 1} lost` : `emitter ${i + 1} damaged`);
     } else if (what === 'control') { if (d.ctl > 0.4) { d.ctl = Math.max(0.4, d.ctl - 0.25); out.push('control surface bent'); } }
     else {
-      const left = (d.aero[what] ?? 1) - (0.3 + 0.5 * u()) * deep; d.aero[what] = left < 0.15 || h.power > snap ? 0 : left;
+      const own = pieces[what] ?? 1, left = (d.aero[what] ?? 1) - ((0.3 + 0.5 * u()) * deep) / own; d.aero[what] = left < 0.15 || h.power > snap * Math.max(1, own) ? 0 : left;
       out.push(d.aero[what] === 0 ? `${what} lost` : `${what} damaged`);
     }
   }
   return out;
 }
 
+/** how strong each aero piece's style is */
+export const aeroTough = (b: CarBuild): Record<string, number> => Object.fromEntries(AERO_KEYS.map((k) => [k, AERO_STYLES[aeroStyle(b, k)].tough]));
 export interface RepairItem { name: string; cost: number }
 const AERO_NAME: Record<string, string> = { frontWing: 'Front wing', canards: 'Canards', fenders: 'Fenders', rearWing: 'Rear wing', winglets: 'Winglets', diffuser: 'Diffuser' };
 /** what a repair would replace and what it costs: emitters and aero pieces below 85%, bent control surfaces (a share of a pair). Everything else is just serviced for nothing. */
 export function repairPlan(b: CarBuild, d: Damage): { items: RepairItem[]; cost: number } {
   const items: RepairItem[] = [], em = emitterPart(b), ctl = controlPart(b);
   const nEm = d.em.filter((h) => h < 0.85).length; if (nEm) items.push({ name: `${nEm} x ${em.name}`, cost: nEm * em.price });
-  for (const k of AERO_KEYS) if ((d.aero[k] ?? 1) < 0.85) items.push({ name: AERO_NAME[k], cost: CATALOGUE[`aero:${k}:std`].price });
+  for (const k of AERO_KEYS) if ((d.aero[k] ?? 1) < 0.85) items.push({ name: AERO_NAME[k], cost: aeroPart(b, k).price });
+  d.eng?.forEach((h, i) => { if (h > 0 && h < 1) items.push({ name: `Seals and filters, ${engineSide(b, i as 0 | 1)} engine`, cost: SEALS }); });
   if (d.ctl < 0.95) items.push({ name: `${ctl.name} repair`, cost: Math.round(ctl.price * 0.4) });
   return { items, cost: items.reduce((s, x) => s + x.cost, 0) };
 }
 /** what the garage has to put right after a session (same thresholds as `repairPlan`), for the mechanic to talk about */
-export interface Broken { emitters: number; lost: string[]; hurt: string[]; control: boolean }
+export interface Broken { emitters: number; lost: string[]; hurt: string[]; control: boolean; engines?: number }
 export function brokenParts(d: Damage): Broken {
   const name = (k: string) => AERO_NAME[k].toLowerCase();
-  return { emitters: d.em.filter((h) => h < 0.85).length, lost: AERO_KEYS.filter((k) => (d.aero[k] ?? 1) <= 0).map(name), hurt: AERO_KEYS.filter((k) => { const h = d.aero[k] ?? 1; return h > 0 && h < 0.85; }).map(name), control: d.ctl < 0.95 };
+  return { emitters: d.em.filter((h) => h < 0.85).length, lost: AERO_KEYS.filter((k) => (d.aero[k] ?? 1) <= 0).map(name), hurt: AERO_KEYS.filter((k) => { const h = d.aero[k] ?? 1; return h > 0 && h < 0.85; }).map(name), control: d.ctl < 0.95, engines: d.eng?.filter((h) => h < 1).length ?? 0 };
 }
 /** two sessions' repairs told as one (a simulated weekend) */
-export const mergeBroken = (a: Broken | null, b: Broken): Broken => (a ? { emitters: a.emitters + b.emitters, lost: [...new Set([...a.lost, ...b.lost])], hurt: [...new Set([...a.hurt, ...b.hurt])], control: a.control || b.control } : b);
-export function repairAll(b: CarBuild, d: Damage) { const n = newDamage(b); d.em = n.em; d.aero = n.aero; d.ctl = 1; }
+export const mergeBroken = (a: Broken | null, b: Broken): Broken => (a ? { emitters: a.emitters + b.emitters, lost: [...new Set([...a.lost, ...b.lost])], hurt: [...new Set([...a.hurt, ...b.hurt])], control: a.control || b.control, engines: (a.engines ?? 0) + (b.engines ?? 0) } : b);
+export function repairAll(b: CarBuild, d: Damage) { const n = newDamage(b); d.em = n.em; d.aero = n.aero; d.ctl = 1; d.eng?.forEach((h, i) => { if (h > 0) d.eng![i] = 1; }); } // a failed engine stays failed until the workshop
 /** a short readout of the damage for the HUD */
-export function describe(d: Damage): string[] {
+export function describe(d: Damage, b?: CarBuild): string[] {
   const out: string[] = []; const lost = d.em.filter((h) => h <= 0).length, weak = d.em.filter((h) => h > 0 && h < 0.85).length;
   if (lost) out.push(`${lost} emitter${lost > 1 ? 's' : ''} lost`); if (weak) out.push(`${weak} emitter${weak > 1 ? 's' : ''} weak`);
   for (const k of AERO_KEYS) { const h = d.aero[k] ?? 1; if (h <= 0) out.push(`${AERO_NAME[k]} lost`); else if (h < 0.85) out.push(`${AERO_NAME[k]} damaged`); }
+  d.eng?.forEach((h, i) => { if (h < 1) out.push(`${b ? `${engineSide(b, i as 0 | 1)} engine` : `engine ${i + 1}`} ${h > 0 ? 'faded' : 'failed'}`); });
   if (d.ctl < 0.95) out.push('control surface bent'); return out;
 }

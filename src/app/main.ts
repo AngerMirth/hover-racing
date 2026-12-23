@@ -4,7 +4,7 @@ import type { CarBuild, SaveGame } from '../core/types.ts';
 import { CHASSIS, CONTROLS, ENGINES, LIVERIES, MOUNTS, PANELS, PRESETS, clone, newSave, nextRide, parseSave } from '../core/build.ts';
 import { buildCar, type CarModel } from '../art/car.ts';
 import { toon } from '../art/toon.ts';
-import { buildGarage } from './garage.ts';
+import { buildGarage, lockText } from './garage.ts';
 import { createChatter, type Line } from './chatter.ts';
 import { createStage } from '../art/stage.ts';
 import { createBay } from '../art/bay.ts';
@@ -20,7 +20,7 @@ import { createCreator } from './creator.ts';
 import { readLook } from '../art/people.ts';
 import { createInput } from './input.ts';
 import { fpsPref, renderScale, setFpsPref, startRace } from './race.ts';
-import { type Broken, type Damage, brokenParts, mergeBroken, repairPlan } from '../race/damage.ts';
+import { type Broken, type Damage, brokenParts, mergeBroken, rebuildCost, repairPlan } from '../race/damage.ts';
 import { fieldEdge, paceIndex, updateIndex } from '../core/adaptive.ts';
 import { parLap } from '../race/par.ts';
 import { KESTREL } from '../race/kestrel.ts';
@@ -48,10 +48,11 @@ const WHERE_ICON: Record<WhereKind, string> = {
 };
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
-import { addRepairs, ensureAssets, nextBill, settleTerms } from '../world/finance.ts';
+import { addRepairs, ensureAssets, nextBill, settleTerms, accessOf } from '../world/finance.ts';
 import { createCompare, withPart } from './compare.ts';
 import { createFinance } from './financeWin.ts';
-import { CATALOGUE, TEST_CASH, required, buyMissing, buyOne, chassisPart, controlPart, costOf, emitterPart, enginePart, money, runningPerRace, shortfall } from '../core/parts.ts';
+import { ASSIST_MODELS, FRAME_MODELS } from '../core/models.ts';
+import { CATALOGUE, TEST_CASH, required, aeroPart, UPKEEP, buyMissing, buyOne, lockReason, chassisPart, controlPart, costOf, emitterPart, enginePart, money, runningPerRace, shortfall } from '../core/parts.ts';
 import { forfeitRound, playRound } from '../world/simulate.ts';
 import { completeTransition, playerOffer, prepareTransition } from '../world/transition.ts';
 import { advance, configOf, currentSeason, nextRound, playerLeague, startSeason, weekendOf } from '../world/advance.ts';
@@ -91,7 +92,7 @@ async function start() {
 
   function setPause(v: boolean) { paused = v; race?.pause(v); $('quit').hidden = !race; $('pause').hidden = !v; input.clear(); document.body.classList.toggle('paused', v); if (v) $('resume').focus(); else (document.activeElement as HTMLElement | null)?.blur(); }
   function markDirty() { dirty = true; $('savestate').textContent = 'Unsaved changes'; settleTerms(save); showCash(); }
-  const assets = () => ensureAssets(save), teu = (id: string) => ENGINES[id as keyof typeof ENGINES].teuPerEngine;
+  const assets = () => ensureAssets(save);
   const partsReady = () => shortfall(build(), assets().owned).length === 0;
   /** at a race weekend: the team has travelled and the round has not been run. The scene is then the trackside garage, at every stage of the weekend. */
   let awayAtHq = false; // testing: looking round the HQ during a weekend (nothing in the season changes)
@@ -105,10 +106,11 @@ async function start() {
     const b = build(), p = PANELS[b.mount];
     $('ride').textContent = save.settings.rideHeight === 'medium' ? 'mid' : save.settings.rideHeight; document.querySelectorAll<HTMLButtonElement>('#rides button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.r === save.settings.rideHeight)));
     $('facts').innerHTML = '';
-    const aeroOn = Object.entries(b.aero).filter(([, on]) => on).map(([k]) => k.replace(/([A-Z])/g, ' $1').toLowerCase());
+    const aeroOn = Object.entries(b.aero).filter(([, on]) => on).map(([k]) => k);
     for (const [k, v] of [
       ['Car', `#${b.number}, ${chassisPart(b).name} (${CHASSIS[b.chassis]})`], ['Finish', b.finish === 'league1' ? 'League One' : 'Feeder league'], ['Livery', LIVERIES[b.livery]?.name ?? b.livery], ['Engine mount', MOUNTS[b.mount]],
-      ['Engines', [enginePart(b, 0), enginePart(b, 1)].map((p) => p.name).join(' and ')], ['Emitters', `${b.emitters} x ${emitterPart(b).name}`], ['Control surfaces', controlPart(b).name], ['Aero', aeroOn.length ? aeroOn.join(', ') : 'None fitted'],
+      ['Engines', [enginePart(b, 0), enginePart(b, 1)].map((p) => p.name).join(' and ')], ['Emitters', `${b.emitters} x ${emitterPart(b).name}`], ['Control surfaces', controlPart(b).name], ['Aero', aeroOn.length ? aeroOn.map((k) => aeroPart(b, k as keyof typeof b.aero).name.toLowerCase()).join(', ') : 'None fitted'],
+      ['Construction', b.frame ? FRAME_MODELS[b.frame].name : 'Standard'], ['Driver assists', b.assist ? ASSIST_MODELS[b.assist].name : 'Built-in'], ['Maintenance', UPKEEP[b.upkeep ?? 'full'].name],
       ['Side protection', p.text], ['Cooling', `${ENGINES[b.engines[0]].teuPerEngine + ENGINES[b.engines[1]].teuPerEngine} Thermal Exchanger Units fitted`], ['Lift', `${b.emitters} matched emitters`],
     ]) {
       const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v; $('facts').append(dt, dd);
@@ -137,19 +139,23 @@ async function start() {
   }
   // race damage the garage has just put right, waiting for the player to be in the garage to hear about it
   let pendingRepair: Broken | null = null, seenFor = 0;
-  function noteRepair(d: Damage) { const b = brokenParts(d); if (b.emitters || b.lost.length || b.hurt.length || b.control) pendingRepair = mergeBroken(pendingRepair, b); }
-  const cmp = createCompare((b) => ({ cost: costOf(shortfall(b, assets().owned)), running: runningPerRace(b, teu) }));
-  const fin = createFinance({ assets, build: () => build(), teu, bill: () => nextBill(save) });
+  function noteRepair(d: Damage) { const b = brokenParts(d); if (b.emitters || b.lost.length || b.hurt.length || b.control || b.engines) pendingRepair = mergeBroken(pendingRepair, b); }
+  const cmp = createCompare((b) => ({ cost: costOf(shortfall(b, assets().owned)), running: runningPerRace(b) }));
+  const fin = createFinance({ assets, build: () => build(), bill: () => nextBill(save) });
   const garage = buildGarage($('garage'), {
     cmp, build,
+    access: () => accessOf(save), owned: () => assets().owned,
+    unlockAll(on) { save.unlockAll = on || undefined; markDirty(); refresh(); updateApprove(); },
     replace(b, label, id) { save.career.team.entries[0].build = b; markDirty(); refresh(); say(chatter.react('preset', label, id), { look: 'car' }); },
     changed(label, kind, value) { markDirty(); refresh(); say(chatter.react(kind, label, value), { look: 'car' }); },
     plan() {
       const a = assets(), list = shortfall(build(), a.owned);
-      return { lines: list.map((x) => ({ text: `${x.qty} x ${x.part.name}`, cost: x.part.price * x.qty })), cost: costOf(list), cash: a.cash, ready: list.length === 0, running: runningPerRace(build(), teu) };
+      const ac = accessOf(save);
+      return { lines: list.map((x) => { const why = lockReason(x.part, ac); return { text: `${x.qty} x ${x.part.name}`, cost: x.part.price * x.qty, locked: why ? lockText(x.part, why) : undefined }; }), cost: costOf(list), cash: a.cash, ready: list.length === 0, running: runningPerRace(build()) };
     },
     buy() {
-      const r = buyMissing(assets(), build(), save.world?.day ?? 0);
+      const r = buyMissing(assets(), build(), save.world?.day ?? 0, accessOf(save));
+      if (r.locked) return;
       if (!r.ok) { say({ text: `We are ${money(r.short)} short for that lot.`, mood: 'unimpressed', gesture: 'nod' }, { look: 'viewer' }); return; }
       markDirty(); refresh(); updateApprove(); if (r.bought) say({ text: 'Ordered and fitted. The car is ready to go.', mood: 'pleased', gesture: 'nod' }, { look: 'car' });
     },
@@ -177,19 +183,24 @@ async function start() {
   addEventListener('keydown', (e) => { if (e.code !== 'Escape' || !fin.isOpen()) return; e.stopImmediatePropagation(); e.preventDefault(); fin.close(); }, true);
 
   /** the parts store (inventory room): the whole catalogue with what the team owns and what each part costs; also the recent money log */
+  const storeOpen = new Set<string>(['chassis']);
   function renderStore() {
     const a = assets(), box = $('storebody'), b = build(), used = (id: string) => (id in required(b) ? required(b)[id] : 0); box.textContent = '';
     const mk = <K extends keyof HTMLElementTagNameMap>(t: K, c = '', x = '') => { const e = document.createElement(t); if (c) e.className = c; if (x) e.textContent = x; return e; };
-    const head = mk('p', 'cash', `Cash ${money(a.cash)}. Running cost about ${money(runningPerRace(b, teu))} per race, billed each quarter. `); const fb = mk('button', '', 'Open finances'); fb.onclick = () => fin.open(); head.append(fb); box.append(head);
-    const SLOTS: [string, string][] = [['chassis', 'Chassis'], ['engine', 'Engines'], ['control', 'Control surfaces'], ['emitter', 'Emitters'], ['aero', 'Aero']];
+    const head = mk('p', 'cash', `Cash ${money(a.cash)}. Running cost about ${money(runningPerRace(b))} per race, billed each quarter. `); const fb = mk('button', '', 'Open finances'); fb.onclick = () => fin.open(); head.append(fb); box.append(head);
+    const SLOTS: [string, string][] = [['chassis', 'Chassis'], ['frame', 'Construction'], ['engine', 'Engines'], ['control', 'Control surfaces'], ['emitter', 'Emitters'], ['aero', 'Aero'], ['assist', 'Driver assists']];
+    const ac = accessOf(save);
     for (const [slot, title] of SLOTS) {
-      box.append(mk('h3', '', title));
-      for (const p of Object.values(CATALOGUE).filter((x) => x.slot === slot)) {
-        const row = mk('div', 'prow'), nm = mk('span'), own = a.owned[p.id] ?? 0, fit = used(p.id);
-        nm.append(document.createTextNode(p.name)); const sm = mk('small', '', `${money(p.price)}${slot === 'emitter' ? ' each' : ''} \u00b7 owned ${own}${fit ? `, ${fit} on the car` : ''}${p.life ? ` \u00b7 lasts ${p.life} races` : ''}`); nm.append(sm);
-        const bt = mk('button', '', 'Buy 1'); bt.disabled = p.price > a.cash; bt.onclick = () => { if (buyOne(a, p.id, save.world?.day ?? 0)) { markDirty(); refresh(); updateApprove(); } bt.blur(); };
-        row.append(nm, mk('span'), bt); cmp.attach(row, () => { const cur = build(); return { title: p.name + (slot === 'engine' ? ' (as the left engine)' : ''), note: p.note, cur, cand: withPart(cur, p) }; }); box.append(row);
+      // each kind is a folding list: there are far too many parts to show at once
+      const all = Object.values(CATALOGUE).filter((x) => x.slot === slot), sec = mk('details'); sec.open = storeOpen.has(slot);
+      sec.append(mk('summary', '', `${title} (${all.filter((p) => !lockReason(p, ac)).length} of ${all.length} on sale to you)`)); sec.ontoggle = () => { if (sec.open) storeOpen.add(slot); else storeOpen.delete(slot); };
+      for (const p of all) {
+        const row = mk('div', 'prow'), nm = mk('span'), own = a.owned[p.id] ?? 0, fit = used(p.id), why = lockReason(p, ac);
+        nm.append(document.createTextNode(p.name)); const sm = mk('small', '', `${money(p.price)}${slot === 'emitter' ? ' each' : ''} \u00b7 owned ${own}${fit ? `, ${fit} on the car` : ''}${p.life ? ` \u00b7 lasts ${p.life} races` : ''}${why ? ` \u00b7 ${lockText(p, why)}` : ''}`); nm.append(sm);
+        const bt = mk('button', '', why ? 'Locked' : 'Buy 1'); bt.disabled = !!why || p.price > a.cash; bt.onclick = () => { if (buyOne(a, p.id, save.world?.day ?? 0, ac)) { markDirty(); refresh(); updateApprove(); } bt.blur(); };
+        row.append(nm, mk('span'), bt); cmp.attach(row, () => { const cur = build(); return { title: p.name + (slot === 'engine' ? ' (as the left engine)' : ''), note: p.note, cur, cand: withPart(cur, p) }; }); sec.append(row);
       }
+      box.append(sec);
     }
     box.append(mk('h3', '', 'Recent money'));
     const led = mk('div', 'ledger'); for (const l of a.ledger.slice(-6).reverse()) led.append(mk('span', '', `${l.text}: ${money(l.amount)}`)); if (!a.ledger.length) led.append(mk('span', '', 'Nothing yet.')); box.append(led);
@@ -455,7 +466,7 @@ async function start() {
       const t0 = performance.now();
       while (r.cars.some((c) => !c.finished) && r.time < cap && performance.now() - t0 < 14) step(r, r.cars.map((c, i) => ais[i](r, c, c.finished ? 'defensive' : rd.field.field[i].approach, STEP)));
       if (r.cars.some((c) => !c.finished) && r.time < cap) { note.textContent = `Simulating: ${Math.round(r.time)} s of race time`; setTimeout(pump, 0); return; }
-      const line = rd.season.onRace({ order: [...r.finishOrder], dnf: r.cars.filter((c) => !c.finished).map((c) => c.id), ...(me ? { repairs: { cost: me.repairCost + repairPlan(build(), me.dmg).cost, pits: me.pits }, dmg: me.dmg } : {}) }), pos = r.finishOrder.indexOf(save.career.driver.id) + 1;
+      const line = rd.season.onRace({ order: [...r.finishOrder], dnf: r.cars.filter((c) => !c.finished).map((c) => c.id), ...(me ? { repairs: { cost: me.repairCost + repairPlan(build(), me.dmg).cost + rebuildCost(build(), me.dmg), pits: me.pits }, dmg: me.dmg } : {}) }), pos = r.finishOrder.indexOf(save.career.driver.id) + 1;
       simming = false; $<HTMLButtonElement>('stand-x').disabled = false; weekendUi(); renderSeason(); $('s-note').textContent = `Simulated: the AI drove your car to ${pos ? `${pos}${['st', 'nd', 'rd'][pos - 1] ?? 'th'} place` : 'a non-finish'}. ${line}`;
     };
     pump();

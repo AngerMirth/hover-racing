@@ -1,9 +1,10 @@
+import { engineRisk } from '../core/parts.ts';
 // Deterministic race simulation. No graphics, no career access: RaceEntry in, RaceReport out.
 import type { DriverProfile, RaceEntry, RaceEvent, RaceReport, RideHeight, DriverAssistSpec } from '../core/types.ts';
 import { GRAVITY, carStats, handlingAt, type CarStats } from '../core/stats.ts';
 import { RIDE } from '../core/build.ts';
 import type { CarBuild } from '../core/types.ts';
-import { type Damage, type Hit, damagedStats, grind, newDamage, repairPlan, rollHit } from './damage.ts';
+import { FADED, engineSide, type Damage, type Hit, aeroTough, damagedStats, grind, newDamage, repairPlan, rollHit } from './damage.ts';
 import { PIT, type PitState, lateralRange, pitNear, pitOnRoad, pitService, zoneD } from './pit.ts';
 import { type Track, groundHeight, halfAt, project, roughness, surfaceHeight, elevAt } from './track.ts';
 
@@ -39,6 +40,8 @@ export interface CarState {
   shake: number;                          // composure lost to contact (0..1.2): momentum persists, the nose wobbles, control is dulled
   airborne: boolean; spinning: boolean; wrongWay: number; impactCooldown: number;
   progress: number; lap: number; lapStart: number; lapTimes: number[]; finished: boolean;
+  /** engine trouble rolled before the start (only with skimped maintenance): which unit, how bad, and the distance at which it happens */
+  faults?: { i: 0 | 1; to: number; at: number }[];
   build: CarBuild; dmg: Damage;           // the car as built, and what is hurt on it (see race/damage.ts); `stats` is always the damaged car
   pull: number;                           // yaw bias toward the weak side from lopsided emitter damage
   wantPit: boolean; pit: PitState | null; pits: number; repairCost: number; bay: number; road: boolean; // pit stops: asked for, being serviced, how many, what the repairs cost, which box, on the pit road (limiter on)
@@ -76,11 +79,18 @@ export function createRace(entry: RaceEntry, track: Track): RaceState {
   const cars = entry.cars.map((c, i): CarState => {
     const s = entry.format.kind === 'qualifying' ? track.length - QUALI_RUNUP : (track.length - 8 - (i >> 1) * 12 - (i % 2) * 5) % track.length, p = track.samples[Math.floor(s / track.step)], lat = entry.cars.length > 1 ? (i % 2 ? -4 : 4) : 0;
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
-    return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 },
+    return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 }, // set from the car's kit below
       x, z, y: elevAt(track, at.s) + RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: elevAt(track, at.s), index: at.index, s: at.s, lat: at.lat,
       pending: 'medium', arm: 0, boost: 0, hit: 99, latPrev: 0, edge: c.edge ?? 0, tainted: false, bestClean: Infinity, outside: 0, strikes: 0, malus: 0, penalty: 0, eff: null as unknown as CarStats, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false, build: c.build, dmg: newDamage(c.build), pull: 0, wantPit: false, pit: null, pits: 0, repairCost: 0, bay: boxOf.get(i) ?? 0, road: false };
   });
-  cars.forEach((c, i) => { c.eff = c.stats; setRide(c, entry.cars[i].ride ?? 'medium'); });
+  cars.forEach((c, i) => { c.eff = c.stats; c.assist = { response: c.stats.response, precision: c.stats.precision, stability: c.stats.steady }; setRide(c, entry.cars[i].ride ?? 'medium'); });
+  if (entry.format.kind !== 'qualifying') cars.forEach((c, n) => {
+    for (const i of [0, 1] as const) {
+      const risk = engineRisk(c.build, i), u = noise(entry.seed, 4100 + n * 10 + i);
+      if (u >= risk.fail + risk.fade) continue;
+      (c.faults ??= []).push({ i, to: u < risk.fail ? 0 : FADED, at: (0.1 + 0.75 * noise(entry.seed, 4600 + n * 10 + i)) * entry.format.laps * track.length });
+    }
+  });
   const relations = new Map((entry.relations ?? []).map((x) => [`${x.from}>${x.to}`, { regard: x.regard, respect: x.respect }] as const));
   return { flying: entry.format.kind === 'qualifying', track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3.2 + 0.8 * noise(entry.seed, 91), cars, events: [], finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
 }
@@ -136,6 +146,11 @@ function limits(r: RaceState, c: CarState, dt: number) {
 export function step(r: RaceState, commands: Commands[], dt = STEP) {
   if (r.countdown > 0) r.countdown = Math.max(0, r.countdown - dt); else { r.time += dt; assist(r, dt); }
   r.cars.forEach((c, i) => stepCar(r, c, commands[i], dt));
+  for (const c of r.cars) if (c.faults?.length && !c.pit && !c.finished) for (let n = c.faults.length - 1; n >= 0; n--) {
+    const f = c.faults[n]; if (c.progress < f.at) continue;
+    c.faults.splice(n, 1); (c.dmg.eng ??= [1, 1])[f.i] = f.to; applyDamage(c);
+    r.events.push({ time: r.time, kind: 'engine', cars: [c.id], detail: `${engineSide(c.build, f.i)} engine ${f.to > 0 ? 'losing power' : 'has failed'}` });
+  }
   collide(r, dt);
 }
 
@@ -156,7 +171,7 @@ const upset = (l: number) => 0.2 + 1.0 * Math.max(0, -l / 1.75) + 0.55 * Math.ma
 /** roll for damage from a hard hit and apply it; each break is reported as a 'damage' event */
 function hurt(r: RaceState, c: CarState, hit: Hit) {
   if (c.pit || c.finished) return; // qualifying included: a wall or a bad landing on the flying lap breaks things too
-  let k = 0; const base = 7000 + r.events.length * 31 + r.cars.indexOf(c) * 7, what = rollHit(c.dmg, hit, c.stats.mass, () => noise(r.seed, base + k++));
+  let k = 0; const base = 7000 + r.events.length * 31 + r.cars.indexOf(c) * 7, what = rollHit(c.dmg, hit, c.stats.mass, () => noise(r.seed, base + k++), c.stats.tough, aeroTough(c.build));
   if (!what.length) return; applyDamage(c);
   for (const w of what) r.events.push({ time: r.time, kind: 'damage', cars: [c.id], detail: w });
 }
@@ -247,11 +262,13 @@ function stepCar(r: RaceState, c: CarState, command: Commands, dt: number) {
   c.target += clamp(RIDE[c.ride] - c.target, -SWITCH_RATE * dt, SWITCH_RATE * dt);
   const h = handlingAt(c.target);
 
-  c.steer += (clamp(cmd.steer, -1, 1) - c.steer) * approach(h.steer * (0.75 + 0.35 * c.assist.response), dt);
+  // an imprecise kit never gives quite what was asked for
+  const slop = 1 + Math.max(0, 0.8 - c.assist.precision) * 0.55 * Math.sin(r.time * 6.3 + c.progress * 0.21);
+  c.steer += (clamp(cmd.steer * slop, -1, 1) - c.steer) * approach(h.steer * k.steer * (0.75 + 0.35 * c.assist.response), dt);
   c.throttle = live && (r.time >= c.launch || c.finished) ? (c.finished ? (Math.hypot(c.vx, c.vz) > 14 ? -0.35 : 0.2) : clamp(cmd.throttle, -1, 1)) : 0;
   // engine inertia: drive builds up, while lifting and braking answer faster
   const quick = c.throttle < 0 || c.throttle < c.power;
-  c.power += (c.throttle - c.power) * approach(h.spool * (quick ? 2.2 : 1), dt);
+  c.power += (c.throttle - c.power) * approach(h.spool * k.spool * (quick ? 2.2 : 1), dt);
   c.impactCooldown = Math.max(0, c.impactCooldown - dt);
   c.shake = Math.max(0, c.shake - 1.6 * dt); const sk = Math.min(1, c.shake);
 
@@ -294,7 +311,7 @@ function stepCar(r: RaceState, c: CarState, command: Commands, dt: number) {
   // sideways grip is limited, so cars slide when asked for more than they have
   if (grounded) {
     const maxLat = k.grip * h.grip * grip * (1 - 0.34 * c.slide) * (1 - 0.3 * sk) * (c.spinning ? 0.4 : 1);
-    vl += clamp(-vl * h.hold * (1 - 0.8 * sk), -maxLat, maxLat) * dt; // after a knock the momentum carries on
+    vl += clamp(-vl * h.hold * k.hold * (1 - 0.8 * sk), -maxLat, maxLat) * dt; // after a knock the momentum carries on
     vf *= 1 - Math.min(1, Math.abs(vl) / 40) * 0.25 * slideBleed(c.slide) * dt;
   }
 
@@ -343,7 +360,7 @@ function stepCar(r: RaceState, c: CarState, command: Commands, dt: number) {
   const rise = ground - c.ground, groundVel = Math.abs(rise) < 0.45 ? rise / dt : 0;
   c.ground = ground;
   const gap = c.y - ground, reach = c.target + 0.55;
-  const lift = gap < reach ? clamp(GRAVITY + h.spring * (c.target - gap) - 1.5 * Math.sqrt(h.spring) * (c.vy - groundVel), 0, k.lift) : 0;
+  const lift = gap < reach ? clamp(GRAVITY + h.spring * k.spring * (c.target - gap) - 1.5 * Math.sqrt(h.spring * k.spring) * (c.vy - groundVel), 0, k.lift) : 0;
   c.vy += (lift - GRAVITY) * dt; c.y += c.vy * dt;
   const wasAir = c.airborne;
   c.airborne = c.y - ground > reach;
@@ -355,12 +372,12 @@ function stepCar(r: RaceState, c: CarState, command: Commands, dt: number) {
       const loss = 1 - Math.min(0.22, hit * 0.025); c.vx *= loss; c.vz *= loss;
       c.yawRate += c.steer * hit * 0.12; // landing crooked unsettles the car
       if (Math.abs(c.steer) > 0.3 && !c.spinning) { c.slideDir = Math.sign(c.steer); c.slide = Math.min(0.9, c.slide + hit * 0.025); }
-      event('bottomed', hit.toFixed(1)); c.impactCooldown = 0.35; hurt(r, c, { kind: 'land', power: hit, fwd: 0, lat: 0, lever: 0 });
+      event('bottomed', hit.toFixed(1)); c.impactCooldown = 0.35; hurt(r, c, { kind: 'land', power: hit - k.travel * 14, fwd: 0, lat: 0, lever: 0 });
     }
   }
 
   // anything that eats into the cushion costs a little speed; a tall ride height has travel to spare
-  const travel = c.target - MIN_CLEARANCE, rough = c.airborne ? 0 : roughness(t, at.s, at.lat);
+  const travel = Math.max(0.15, c.target - MIN_CLEARANCE + k.travel), rough = c.airborne ? 0 : roughness(t, at.s, at.lat);
   // how much of the cushion's travel the surface is using: the bump height set against the room the emitters have
   c.compression = c.airborne ? 0 : clamp(Math.max((c.target - (c.y - ground)) / travel, rough > 0 ? surfaceHeight(t, at.s, at.lat) / travel : 0), 0, 1);
   const moving = Math.hypot(c.vx, c.vz), cost = Math.max(0, c.compression - CUSHION_FREE) * CUSHION_DRAG * dt;

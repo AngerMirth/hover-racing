@@ -6,7 +6,7 @@ import { CATALOGUE, money, required, runningBreakdown, runningPerRace, type Asse
  * spending by category and what stock the team holds. It only reads the assets; the caller decides when to open it and re-render it. There is no income yet: that panel says so.
  */
 export interface FinDeps {
-  assets(): Assets; build(): CarBuild; teu(id: string): number;
+  assets(): Assets; build(): CarBuild;
   bill(): { name: string; done: number; total: number; estimate: number; repairs: number } | null;
 }
 const KIND: Record<LedgerKind | 'other', string> = { parts: 'Parts', running: 'Running costs', repair: 'Repairs', test: 'Testing credit', other: 'Other' };
@@ -38,7 +38,7 @@ export function createFinance(d: FinDeps) {
   }
 
   function render() {
-    const a = d.assets(), b = d.build(), per = runningPerRace(b, d.teu), bill = d.bill(); box.textContent = '';
+    const a = d.assets(), b = d.build(), per = runningPerRace(b), bill = d.bill(); box.textContent = '';
     const head = mk('div', 'fh'); head.append(mk('h2', '', 'Finances')); const x = mk('button', '', 'Close'); x.id = 'fin-x'; x.onclick = close; head.append(x); box.append(head);
     const body = mk('div', 'fbody'); box.append(body);
     const k = mk('div', 'kpis');
@@ -56,7 +56,7 @@ export function createFinance(d: FinDeps) {
     if (!a.ledger.length) tbl.append(mk('p', 'dim', 'Nothing yet.'));
     log.append(tbl); L.append(log);
 
-    const rc = card('What a race costs to run'); rc.append(bars(runningBreakdown(b, d.teu).map((r) => ({ label: r.label, amount: r.amount, note: r.note })))); rc.append(mk('p', 'dim', 'Billed every quarter once the term’s races are done, including races you forfeit.')); R.append(rc);
+    const rc = card('What a race costs to run'); rc.append(bars(runningBreakdown(b).map((r) => ({ label: r.label, amount: r.amount, note: r.note })))); rc.append(mk('p', 'dim', 'Billed every quarter once the term’s races are done, including races you forfeit.')); R.append(rc);
     const cat = new Map<string, number>(); for (const l of a.ledger) cat.set(KIND[l.kind ?? 'other'], (cat.get(KIND[l.kind ?? 'other']) ?? 0) + l.amount);
     const sp = card('Money in and out (log)'); sp.append(cat.size ? bars([...cat].map(([label, amount]) => ({ label, amount, cls: amount < 0 ? 'dn' : 'up' }))) : mk('p', 'dim', 'Nothing yet.')); R.append(sp);
     const need = required(b); let onCar = 0, spare = 0; const spares: { name: string; qty: number; value: number }[] = [];

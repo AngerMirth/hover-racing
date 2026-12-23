@@ -1,12 +1,11 @@
 // Career-first data contracts. Racing code receives a RaceEntry and returns a RaceReport;
 // it never reads or writes career state directly.
 
-import type { Assets, Grades } from './parts.ts';
+import type { Assets, Grades, Upkeep } from './parts.ts';
+import type { AeroStyle, AssistId, ChassisId, ControlId, EmitterId, EngineId, FrameId, MakerId } from './models.ts';
 
 export type Mount = 'stacked' | 'central' | 'spaced';
-export type ChassisId = 'needle' | 'maul' | 'warden';
-export type EngineId = 'cyclone' | 'lance';
-export type ControlId = 'blade' | 'delta' | 'plank';
+export type { ChassisId, EngineId, ControlId };
 export type Finish = 'feeder' | 'league1';
 export type RideHeight = 'low' | 'medium' | 'high';
 export type PanelClass = 'full' | 'slim' | 'none';
@@ -26,6 +25,16 @@ export interface CarBuild {
   finish: Finish;
   /** purchasable grade of each part (absent = standard); see core/parts.ts */
   grades?: Grades;
+  /** emitter model (absent = the standard unit, whose quality is `grades.emitter`) */
+  emitterModel?: EmitterId;
+  /** which style each aero piece is (absent = standard) */
+  aeroStyles?: Partial<Record<keyof Aero, AeroStyle>>;
+  /** lightweight or reinforced construction (absent = standard) */
+  frame?: FrameId;
+  /** driver-assist kit (absent = what the car came with) */
+  assist?: AssistId;
+  /** engine maintenance spend (absent = full service) */
+  upkeep?: Upkeep;
   livery: string;
   number: number;
 }
@@ -88,6 +97,10 @@ export interface SaveGame {
   settings: { rideHeight: RideHeight };
   /** the persistent sporting world (added in version 2; older saves get one on load, see world/save.ts) */
   world?: import('../world/types.ts').World;
+  /** makers sponsoring the team (sponsor-only parts open to them); the deals themselves come with the sponsorship system */
+  sponsors?: MakerId[];
+  /** testing only: every part can be bought */
+  unlockAll?: boolean;
   /** the team's money and parts stock (added with the parts system; older saves get one seeded from their car) */
   assets?: Assets;
 }

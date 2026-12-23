@@ -1,7 +1,14 @@
 import type { SaveGame } from '../core/types.ts';
-import { ENGINES } from '../core/build.ts';
-import { newAssets, runningPerRace, type Assets } from '../core/parts.ts';
+import { newAssets, runningPerRace, type Access, type Assets } from '../core/parts.ts';
+import { DEFAULT_CONFIG, leagueOf } from './config.ts';
+import { playerLeague } from './advance.ts';
 import { configOf } from './advance.ts';
+
+/** what the team may buy: the league it races in, the makers sponsoring it, and the testing switch */
+export function accessOf(save: SaveGame): Access {
+  const id = save.world ? playerLeague(save.world) : save.career.league, lg = DEFAULT_CONFIG.leagues.find((l) => l.id === id) ?? leagueOf(DEFAULT_CONFIG, 'feeder');
+  return { lvl: Math.max(0, 4 - lg.tier), sponsors: save.sponsors ?? [], all: save.unlockAll };
+}
 
 /** a save always carries assets: older saves get them seeded from the current car */
 export function ensureAssets(save: SaveGame): Assets {
@@ -20,7 +27,7 @@ export function ensureAssets(save: SaveGame): Assets {
  */
 export function settleTerms(save: SaveGame): number {
   const w = save.world; if (!w) return 0;
-  const a = ensureAssets(save), b = save.career.team.entries[0].build, per = runningPerRace(b, (id) => ENGINES[id as keyof typeof ENGINES].teuPerEngine);
+  const a = ensureAssets(save), b = save.career.team.entries[0].build, per = runningPerRace(b);
   let n = 0;
   for (const s of w.seasons) {
     const c = configOf(w, s);
@@ -39,7 +46,7 @@ export function settleTerms(save: SaveGame): number {
 
 /** the next quarterly bill: the first term not yet charged, how many of its rounds are done, and what it will cost at the car's current spec */
 export function nextBill(save: SaveGame): { name: string; done: number; total: number; estimate: number; repairs: number } | null {
-  const w = save.world; if (!w) return null; const a = ensureAssets(save), per = runningPerRace(save.career.team.entries[0].build, (id) => ENGINES[id as keyof typeof ENGINES].teuPerEngine);
+  const w = save.world; if (!w) return null; const a = ensureAssets(save), per = runningPerRace(save.career.team.entries[0].build);
   for (const s of w.seasons) for (const t of configOf(w, s).terms) { if (a.charged.includes(`${s.year}:${t.id}`)) continue; { const rep = t.rounds.reduce((x, r) => x + (a.repairs?.[`${s.year}:${r}`] ?? 0), 0); return { name: `Season ${s.year} ${t.name}`, done: t.rounds.filter((r) => s.results[r]).length, total: t.rounds.length, estimate: per * t.rounds.length + rep, repairs: rep }; } }
   return null;
 }

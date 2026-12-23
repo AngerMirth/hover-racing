@@ -1,9 +1,13 @@
-import type { CarBuild, ChassisId, ControlId, EngineId, RideHeight } from './types.ts';
+import type { CarBuild, RideHeight } from './types.ts';
 import { PANELS, RIDE } from './build.ts';
-import { modsOf } from './parts.ts';
+import { aeroStyle, chassisPart, controlPart, emitterPart, enginePart } from './parts.ts';
+import { AERO_STYLES, ASSIST_MODELS, CHASSIS_MODELS, CONTROL_MODELS, EMITTER_MODELS, ENGINE_MODELS, FRAME_MODELS, STOCK_ASSIST } from './models.ts';
 
 // Every component effect lives here and is calculated once (one level only). All numbers are tunable placeholders.
-export interface CarStats { cg: number; shield: number; ideal: RideHeight; mass: number; thrust: number; topSpeed: number; drag: number; grip: number; brake: number; turn: number; stability: number; lift: number }
+export interface CarStats { cg: number; shield: number; ideal: RideHeight; mass: number; thrust: number; topSpeed: number; drag: number; grip: number; brake: number; turn: number; stability: number; lift: number;
+  /** how well it stands up to hits */ tough: number; /** power delivery */ spool: number; /** steering response of the control pair */ steer: number;
+  /** emitter stiffness, extra travel (m) and sideways hold */ spring: number; travel: number; hold: number;
+  /** driver-assist kit */ response: number; precision: number; steady: number }
 export const GRAVITY = 15;
 
 /** Ride height changes how the same car behaves. The car's own parts decide how good it is; this decides its character. */
@@ -36,24 +40,31 @@ export function handlingAt(height: number): Handling {
   return out;
 }
 
-/** cg: how far the centre of gravity sits ahead of the middle of the car (m). Heavier forward = harder to swing the nose, easier to swing the tail. */
-const CHASSIS: Record<ChassisId, { mass: number; drag: number; stability: number; cg: number }> = { needle: { mass: 0.92, drag: 0.93, stability: -0.15, cg: 0.1 }, warden: { mass: 1, drag: 1, stability: 0, cg: 0.2 }, maul: { mass: 1.14, drag: 1.08, stability: 0.35, cg: 0.32 } };
-const ENGINE: Record<EngineId, { thrust: number; top: number; mass: number }> = { cyclone: { thrust: 13.5, top: 70, mass: 0.03 }, lance: { thrust: 11, top: 79, mass: 0.01 } };
-const CONTROL: Record<ControlId, { turn: number; stability: number; drag: number }> = { blade: { turn: 1, stability: 1.7, drag: 1 }, delta: { turn: 0.93, stability: 2.2, drag: 0.96 }, plank: { turn: 1.08, stability: 1.35, drag: 1.05 } };
 const AERO = { frontWing: { grip: 1.2, turn: 0.04, stability: 0, drag: 0.016 }, canards: { grip: 0.6, turn: 0.035, stability: 0, drag: 0.01 }, fenders: { grip: 0.4, turn: 0, stability: 0.05, drag: -0.006 }, rearWing: { grip: 1.8, turn: 0, stability: 0.25, drag: 0.026 }, winglets: { grip: 0.4, turn: 0.01, stability: 0.12, drag: 0.006 }, diffuser: { grip: 1.2, turn: 0, stability: 0.08, drag: 0.004 } };
 
 export function carStats(b: CarBuild): CarStats {
-  const ch = CHASSIS[b.chassis], ctl = CONTROL[b.control], engines = b.engines.map((e) => ENGINE[e]), pm = modsOf(b);
-  const mass = ch.mass * pm.massMul + engines[0].mass + engines[1].mass + pm.engineMass + (b.emitters - 4) * 0.012;
-  let grip = 0, turn = ctl.turn * pm.turn, stability = ctl.stability + ch.stability + pm.stab, drag = ctl.drag * ch.drag * pm.drag;
-  for (const k of Object.keys(AERO) as (keyof typeof AERO)[]) if (b.aero[k]) { grip += AERO[k].grip; turn += AERO[k].turn; stability += AERO[k].stability; drag += AERO[k].drag; }
+  const ch = CHASSIS_MODELS[b.chassis], ctl = CONTROL_MODELS[b.control], em = EMITTER_MODELS[b.emitterModel ?? 'emitter'], frame = b.frame ? FRAME_MODELS[b.frame] : null, kit = b.assist ? ASSIST_MODELS[b.assist] : null;
+  const engines = b.engines.map((e) => ENGINE_MODELS[e]);
+  const cm = chassisPart(b).mods, km = controlPart(b).mods, mm = emitterPart(b).mods, eg = [enginePart(b, 0).mods, enginePart(b, 1).mods];
+  let mass = ch.mass * (cm.massMul ?? 1) * (frame?.massMul ?? 1) + ctl.mass + (kit?.mass ?? 0) + (b.emitters - 4) * 0.012 + b.emitters * em.mass;
+  engines.forEach((e, i) => (mass += e.mass + (eg[i].massAdd ?? 0)));
+  let grip = ch.grip, turn = ctl.turn * (km.turn ?? 1) * ch.turn, stability = ctl.stability + ch.stability + (km.stab ?? 0), drag = ctl.drag * ch.drag * em.drag * (cm.drag ?? 1) * (km.drag ?? 1) * Math.sqrt(engines[0].drag * engines[1].drag);
+  for (const k of Object.keys(AERO) as (keyof typeof AERO)[]) if (b.aero[k]) {
+    const a = AERO[k], s = AERO_STYLES[aeroStyle(b, k)];
+    grip += a.grip * s.grip; turn += a.turn * s.turn; stability += a.stability * s.stability; drag += a.drag * (a.drag < 0 ? 2 - s.drag : s.drag); mass += s.mass;
+  }
+  const assist = kit ?? STOCK_ASSIST;
   return {
-    cg: ch.cg, shield: PANELS[b.mount].sideProtection, ideal: 'medium' as RideHeight, // the ride height the car's parts are designed around; manufacturers may favour others later
+    cg: ch.cg, shield: Math.min(1, PANELS[b.mount].sideProtection + (frame?.shield ?? 0)), ideal: 'medium' as RideHeight,
     mass, drag, turn, stability,
-    thrust: (engines[0].thrust * pm.thrust0 + engines[1].thrust * pm.thrust1) / mass,
-    topSpeed: (engines[0].top * pm.top0 + engines[1].top * pm.top1) / 2 / Math.sqrt(drag),
+    thrust: (engines[0].thrust * (eg[0].thrust ?? 1) + engines[1].thrust * (eg[1].thrust ?? 1)) / mass,
+    topSpeed: (engines[0].top * (eg[0].top ?? 1) + engines[1].top * (eg[1].top ?? 1)) / 2 / Math.sqrt(drag),
     grip: 29 / mass ** 0.4 + grip,
     brake: 34 / Math.sqrt(mass),
-    lift: (GRAVITY * (3.5 + (b.emitters - 4) * 0.16) * pm.lift) / mass,
+    lift: (GRAVITY * (3.5 + (b.emitters - 4) * 0.16) * em.lift * (mm.lift ?? 1)) / mass,
+    tough: ch.tough * ctl.tough ** 0.3 * em.tough ** 0.4 * (frame?.tough ?? 1),
+    spool: (engines[0].spool + engines[1].spool) / 2, steer: ctl.steer,
+    spring: em.spring * (mm.spring ?? 1), travel: em.travel + (mm.travel ?? 0), hold: em.hold * (mm.hold ?? 1),
+    response: assist.response, precision: assist.precision, steady: assist.stability,
   };
 }

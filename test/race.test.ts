@@ -305,9 +305,10 @@ test('race control assistance keeps an objectively slow car in the race instead 
     const save = ASSIST.cap; ASSIST.cap = cap;
     const { entry, field } = makeField({ teamId: 'player-team', driverId: 'player', build: PRESETS[0].build }, driver, 7);
     const r = createRace({ format: { kind: 'sprint', laps: 4, trackId: kestrel.id }, ...entry, seed: 7 }, kestrel);
-    const slow = r.cars[5]; slow.stats = { ...slow.stats, thrust: slow.stats.thrust * 0.5, topSpeed: slow.stats.topSpeed * 0.7, grip: slow.stats.grip * 0.7 }; slow.eff = slow.stats;
+    const slow = r.cars[5], weak = { ...slow.stats, thrust: slow.stats.thrust * 0.5, topSpeed: slow.stats.topSpeed * 0.7, grip: slow.stats.grip * 0.7 }; slow.stats = slow.eff = weak;
     const ais = entry.drivers.map((d) => createAi(d));
-    while (r.cars.some((c) => !c.finished) && r.time < 400) step(r, r.cars.map((c, i) => ais[i](r, c, field[i].approach, STEP)));
+    // wear from contact rebuilds a car's stats from its parts, so the handicap is put back before every step
+    while (r.cars.some((c) => !c.finished) && r.time < 400) { slow.stats = weak; step(r, r.cars.map((c, i) => ais[i](r, c, field[i].approach, STEP))); }
     ASSIST.cap = save; const lead = Math.max(...r.cars.map((c) => c.progress));
     return { behind: (lead - slow.progress) / kestrel.length, order: r.cars.filter((c) => c.finished).length, assisted: r.events.filter((e) => e.kind === 'assist' && e.detail === 'on' && e.cars[0] === slow.id).length, boostedCars: new Set(r.events.filter((e) => e.kind === 'assist' && e.detail === 'on').map((e) => e.cars[0])).size };
   };

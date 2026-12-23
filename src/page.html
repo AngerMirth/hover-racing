@@ -82,6 +82,15 @@ body { background:#0c0f14; }
 .tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
 .pane[hidden] { display:none; } .pane { display:grid; gap:14px; }
 .field { display:grid; gap:6px; }
+.field[hidden] { display:none; }
+.partlist { display:grid; gap:6px; }
+.partcard { display:grid; grid-template-columns:8px 1fr auto; gap:1px 8px; align-items:center; text-align:left; padding:7px 9px; }
+.partcard i { width:8px; height:8px; border-radius:50%; } .partcard b { font-size:.95em; } .partcard em { font-style:normal; font-size:.82em; color:var(--k-dim); text-align:right; }
+.partcard small { grid-column:2 / -1; font-size:.8em; line-height:1.35; color:var(--k-dim); text-transform:none; letter-spacing:0; font-weight:400; }
+#garage button[aria-disabled=true] { opacity:.45; cursor:help; }
+.risk.warn { color:var(--k-accent); }
+.testing { font-size:.8em; color:var(--k-dim); }
+#storebody summary { cursor:pointer; margin:.8em 0 .3em; font-size:.8em; letter-spacing:.12em; text-transform:uppercase; color:var(--k-accent); }
 .cards { display:grid; gap:10px; } .cards .card { display:grid; gap:2px; text-align:left; width:100%; padding:9px 12px; text-transform:none; } .cards .card b { font:700 16px var(--display); } .cards .card span { font:500 13px var(--body); letter-spacing:0; opacity:.8; }
 .swatches { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; } .swatch { display:grid; gap:5px; padding:6px; text-transform:none; } .swatch .bars { display:flex; height:28px; border:1px solid var(--k-line2); overflow:hidden; } .swatch .bars i { flex:1; } .swatch .nm { font:600 12px var(--display); letter-spacing:.04em; text-align:center; }
 .panel dl { margin:0; } .panel dt { color:var(--k-accent); } .panel dd { color:var(--k-text); }

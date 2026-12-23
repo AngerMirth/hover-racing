@@ -1,15 +1,12 @@
 import * as THREE from 'three';
-import type { CarBuild, ChassisId, ControlId, EngineId, RideHeight } from '../core/types.ts';
+import type { Aero, CarBuild, EngineId, RideHeight } from '../core/types.ts';
+import { aeroStyle } from '../core/parts.ts';
+import { AERO_STYLES, ASSIST_MODELS, EMITTER_MODELS, MAKERS } from '../core/models.ts';
+import { EMITTER_LOOKS, ENGINE_LOOKS, HULLS, controlShape, emitterExtras, engineShape, makerPaint, type ShapeKit } from './carshapes.ts';
 import { ENGINES, LIVERIES, PANELS, RIDE, emitterLayout } from '../core/build.ts';
 import { type Station, canvas, cyl, loft, mesh, plate, rng, tube } from './kit.ts';
 import { hullTexture, panelTexture } from './livery.ts';
 import { bake, lowDetail, toon } from './toon.ts';
-
-const HULLS: Record<ChassisId, { st: Station[]; cockpit: number; deck: number; halfW: number; nose: number }> = {
-  needle: { cockpit: 0.35, deck: 0.4, halfW: 0.55, nose: 3.35, st: [[-2.3, 0.14, 0.22, 0, 2.6], [-1.7, 0.32, 0.3, -0.08, 2.8], [-0.7, 0.53, 0.38, -0.14, 3], [0.2, 0.55, 0.42, -0.14, 2.8], [1.2, 0.36, 0.27, -0.1, 2.6], [2.35, 0.17, 0.12, -0.05, 2.4], [3.35, 0.025, 0.04, 0.0, 2]] },
-  maul: { cockpit: 0.55, deck: 0.45, halfW: 0.72, nose: 2.65, st: [[-2.2, 0.3, 0.26, -0.02, 3.5], [-1.4, 0.62, 0.42, -0.16, 4], [0, 0.72, 0.46, -0.19, 4], [1.2, 0.74, 0.34, -0.18, 4.5], [2.1, 0.66, 0.2, -0.14, 5], [2.5, 0.5, 0.09, -0.1, 4], [2.65, 0.3, 0.02, -0.07, 3]] },
-  warden: { cockpit: 0.15, deck: 0.53, halfW: 0.58, nose: 2.8, st: [[-2.2, 0.18, 0.26, 0, 3], [-1.4, 0.44, 0.4, -0.12, 3.2], [-0.2, 0.58, 0.55, -0.16, 3], [0.8, 0.46, 0.38, -0.15, 3.2], [1.5, 0.27, 0.19, -0.1, 3], [2.25, 0.36, 0.14, -0.07, 4], [2.8, 0.2, 0.08, -0.03, 3]] },
-};
 
 let glowTex: THREE.Texture | null = null;
 const radial = () => (glowTex ??= canvas(128, 128, (c) => { const g = c.createRadialGradient(64, 64, 4, 64, 64, 64); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,.45)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 128, 128); }));
@@ -124,6 +121,22 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
     const holder = new THREE.Group(), inner = new THREE.Group(); holder.userData.doll = lastKey; holder.position.set(...pivot); inner.position.set(-pivot[0], -pivot[1], -pivot[2]); holder.add(inner);
     const prev = sink; sink = inner; make(S); sink = prev;
     const k = S / 4; holder.rotation.set(tilt[0] * k, tilt[1] * k, tilt[2] * k); holder.scale.x = 1 - shrink * Math.max(0, S - 1) / 3; body.add(holder);
+    styled(aeroStyle(b, lastKey as keyof Aero), holder, inner, pivot, S);
+  }
+  /** a maker's version of a piece: the same outline, reshaped */
+  function styled(style: keyof typeof AERO_STYLES, holder: THREE.Group, inner: THREE.Group, pivot: [number, number, number], S: number) {
+    if (style === 'std') return;
+    const made = [...inner.children];
+    const copy = (dy: number, sx: number, dz: number, m?: THREE.Material) => { const g = new THREE.Group(); g.position.set(pivot[0] * (1 - sx), dy, dz); g.scale.x = sx; for (const o of made) { const c = o.clone() as THREE.Mesh; c.geometry = c.geometry.clone(); if (m) c.material = m; g.add(c); } inner.add(g); };
+    if (style === 'bodge') { // primer and tape
+      const primer = toon({ color: '#8d8878', spec: 0.1, size: 0.95, side: THREE.DoubleSide });
+      made.forEach((o, i) => { if (i % 2 === 0) (o as THREE.Mesh).material = primer; });
+      const bb = new THREE.Box3().setFromObject(inner), c = bb.getCenter(new THREE.Vector3()), size = bb.getSize(new THREE.Vector3());
+      for (const u of [-0.24, 0.3]) { const t = box(0.11, 0.02, Math.min(0.7, size.z * 0.8), M.teu, c.x + u * size.x, bb.max.y + 0.01, c.z); t.rotation.y = u; inner.add(t); }
+    } else if (style === 'guard') { holder.scale.y = 1.55; copy(0, 1.04, 0.05, M.metal); }
+    else if (style === 'sliver') { holder.scale.x *= 0.72; holder.scale.y = 0.7; holder.position.x = pivot[0]; }
+    else if (style === 'stack') { copy(0.17, 0.86, -0.08, M.accent); }
+    else if (style === 'cathedral' && S < 4) { copy(0.3, 0.92, -0.1, M.accent); copy(0.58, 0.78, -0.22); }
   }
   const box = (w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0, z = 0) => mesh(new THREE.BoxGeometry(w, h, d), m, x, y, z);
   const flames: THREE.Mesh[] = [], controls: THREE.Group[] = [], halos: THREE.Mesh[] = [];
@@ -148,38 +161,34 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
   add(tube([[0.1, dk - 0.1, cz + 1.0], [0.12, dk + 0.12, cz + 0.9], [0.12, dk + 0.34, cz + 0.72]], 0.008, M.dark));
   for (const s of [-1, 1]) add(box(0.025, 0.035, 0.45, M.glow, s * (b.chassis === 'maul' ? 0.45 : 0.17), 0.075, H.nose - 0.75));
 
+  const shapes: ShapeKit = { M, add: (...o) => add(...o), feeder };
+  H.extras?.(shapes);
+  if (b.frame === 'reinforced') { // bracing on the outside
+    for (const s of [-1, 1]) add(tube([[s * (H.halfW + 0.05), -0.02, -1.6], [s * (H.halfW + 0.09), 0.1, 0.1], [s * (H.halfW * 0.7), 0.06, 1.5]], 0.045, M.metal));
+    add(tube([[-0.42, dk - 0.12, cz - 0.72], [-0.3, dk + 0.34, cz - 0.7], [0, dk + 0.48, cz - 0.68], [0.3, dk + 0.34, cz - 0.7], [0.42, dk - 0.12, cz - 0.72]], 0.052, M.metal));
+  } else if (b.frame === 'light') for (const s of [-1, 1]) for (let i = 0; i < 4; i++) { const hole = mesh(new THREE.TorusGeometry(0.055 - i * 0.006, 0.015, 6, 16), M.dark, s * (H.halfW * 0.93), 0.06, -0.55 + i * 0.3); hole.rotation.y = Math.PI / 2; add(hole); }
+  if (b.assist) { // the kit's sensor, behind the cockpit
+    const tint = makerPaint(MAKERS[ASSIST_MODELS[b.assist].maker].accent), n = b.assist === 'livewire' || b.assist === 'gyro' || b.assist === 'concierge' ? 2 : 1;
+    for (let i = 0; i < n; i++) { const x = n === 1 ? 0.14 : (i ? -0.16 : 0.16); add(tube([[x, dk - 0.06, cz - 0.8], [x * 1.15, dk + 0.34, cz - 1.02]], 0.012, M.dark)); add(mesh(b.assist === 'gyro' || b.assist === 'anchor' ? new THREE.CylinderGeometry(0.07, 0.07, 0.05, 14) : new THREE.SphereGeometry(0.048, 12, 8), tint, x * 1.15, dk + 0.36, cz - 1.02)); }
+  }
+
   // ---- propulsion: two independently chosen engines
-  const wide = b.engines.includes('cyclone') ? 0.38 : 0.3;
+  const wide = Math.max(0.3, Math.min(0.42, Math.max(...b.engines.map((id) => ENGINE_LOOKS[id].rad)) + 0.01));
   const spots: [number, number, number][] = b.mount === 'stacked' ? [[0, 0.27, -1.8], [0, 1.0, -1.7]]
     : b.mount === 'central' ? [[wide + 0.05, 0.36, -1.75], [-wide - 0.05, 0.36, -1.75]]
     : [[1.32, 0.14, -0.9], [-1.32, 0.14, -0.9]];
 
   const engine = (id: EngineId, [x, y, z]: [number, number, number], index: number) => {
     const e = new THREE.Group(); e.position.set(x, y, z); body.add(e);
-    const fat = id === 'cyclone', rad = fat ? 0.37 : 0.27, half = fat ? 0.85 : 1.1;
-    const lathe = (pts: number[][], m: THREE.Material) => { const g = new THREE.LatheGeometry(pts.map(([a, c]) => new THREE.Vector2(a, c)), 28); g.rotateX(Math.PI / 2); return mesh(g, m); };
-    const casing: number[][] = fat ? [[0.25, -0.85], [0.32, -0.66], [0.365, -0.3], [0.38, 0.25], [0.405, 0.6], [0.39, 0.85]]
-      : [[0.16, -1.1], [0.23, -0.82], [0.28, -0.2], [0.265, 0.45], [0.295, 0.9], [0.285, 1.1]];
-    e.add(lathe(casing, M.metal));
-    // painted collar identifies the engine family
-    e.add(lathe(fat ? [[0.384, 0.16], [0.408, 0.52]] : [[0.278, -0.52], [0.286, -0.05]], fat ? M.second : M.accent));
-    const lip = mesh(new THREE.TorusGeometry(rad, fat ? 0.045 : 0.03, 8, 26), M.chrome, 0, 0, half); e.add(lip);
-    e.add(mesh(new THREE.CircleGeometry(rad - 0.03, 24), M.dark, 0, 0, half - 0.2));
-    for (let i = 0; i < (fat ? 13 : 9); i++) { const blade = box(rad * 0.82, 0.05, 0.015, M.metal); const a = (i / (fat ? 13 : 9)) * Math.PI * 2; blade.position.set(Math.cos(a) * rad * 0.48, Math.sin(a) * rad * 0.48, half - 0.14); blade.rotation.set(0.55, 0, a, 'ZXY'); e.add(blade); }
-    const spike = mesh(new THREE.ConeGeometry(fat ? 0.12 : 0.1, fat ? 0.26 : 0.62, 24), M.chrome, 0, 0, half + (fat ? -0.03 : 0.17)); spike.rotation.x = Math.PI / 2; e.add(spike);
-    for (const zz of fat ? [-0.55, -0.25, 0.0] : [0.25, 0.65]) e.add(mesh(new THREE.TorusGeometry(fat ? 0.372 : 0.272, 0.017, 5, 26), M.chrome, 0, 0, zz));
-    if (!fat) for (let i = 0; i < 3; i++) { const a = Math.PI / 2 + (i - 1) * 1.9; const f = box(0.19, 0.022, 0.55, M.second, Math.cos(a) * 0.33, Math.sin(a) * 0.33, -0.65); f.rotation.z = a; e.add(f); }
-    const nz = cyl(fat ? 0.26 : 0.18, fat ? 0.21 : 0.14, 0.24, M.dark, 'z', true); nz.position.z = -half - 0.08; e.add(nz);
-    e.add(mesh(new THREE.TorusGeometry(fat ? 0.215 : 0.145, 0.022, 5, 19), M.copper, 0, 0, -half - 0.2));
-    const disc = mesh(new THREE.CircleGeometry(fat ? 0.18 : 0.12, 28), M.hot, 0, 0, -half - 0.08); disc.rotation.y = Math.PI; e.add(disc);
-    const cone = new THREE.ConeGeometry(fat ? 0.17 : 0.11, 1, 24, 1, true); cone.rotateX(-Math.PI / 2); cone.translate(0, 0, -0.5);
+    const { rad, half } = engineShape(id, e, M), look = ENGINE_LOOKS[id];
+    const cone = new THREE.ConeGeometry(look.nozzle * 0.65, 1, 24, 1, true); cone.rotateX(-Math.PI / 2); cone.translate(0, 0, -0.5);
     const fl = new THREE.Mesh(cone, M.flame); fl.position.z = -half - 0.15; e.add(fl); flames.push(fl);
 
     // Thermal Exchanger Units: briefcase-sized cassettes slotted beside the intake end
     const n = ENGINES[id].teuPerEngine, tilt = b.mount === 'stacked' ? 1.15 : b.mount === 'spaced' ? 1.32 : 0.95;
     for (let i = 0; i < n; i++) {
       const s = i % 2 ? -1 : 1, row = Math.floor(i / 2), a = Math.PI / 2 + s * tilt, u = new THREE.Group();
-      u.position.set(Math.cos(a) * (rad + 0.055), Math.sin(a) * (rad + 0.055), half - 0.36 - row * 0.4); u.rotation.z = a - Math.PI / 2;
+      u.position.set(Math.cos(a) * (rad + 0.055), Math.sin(a) * (rad + 0.055), half - 0.36 - row * (n > 4 ? 0.37 : 0.4)); u.rotation.z = a - Math.PI / 2;
       u.add(box(0.2, 0.09, 0.33, M.teu), box(0.205, 0.025, 0.06, M.teuMark, 0, 0.04, 0.09), box(0.09, 0.03, 0.025, M.dark, 0, 0.06, -0.1));
       for (let k = -2; k <= 2; k++) u.add(box(0.012, 0.03, 0.19, M.dark, k * 0.036, 0.052, -0.04));
       e.add(u);
@@ -219,7 +228,7 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
   // ---- side protection, set by the engine layout
   if (P.panels !== 'none') for (const s of [-1, 1]) {
     if (damaged && s === 1) continue;
-    const x = b.mount === 'stacked' ? s * (H.halfW + 0.17) : s * (wide * 2 + 0.17);
+    const x = b.mount === 'stacked' ? s * (H.halfW + 0.17) : s * Math.max(wide * 2 + 0.17, H.halfW + 0.1);
     if (!feeder) { // sidepod deck closes the gap between hull and panel
       const w = Math.abs(x) * 0.36, top = P.panels === 'full' ? 0.3 : 0.17;
       add(mesh(loft([[-2.25, 0.05, 0.06, -0.08, 2.4], [-1.6, w, top, -0.15, 3.4], [-0.55, w, top * 0.9, -0.15, 3.4], [0.35, w * 0.65, 0.07, -0.13, 2.8], [0.95, 0.02, -0.03, -0.08, 2]]), M.base, x - s * (w + 0.01), 0, 0));
@@ -247,7 +256,8 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
   }
 
   // ---- emitters: one matching model, symmetrical layout
-  const reach = b.mount === 'spaced' ? 1.32 : b.chassis === 'maul' ? 1.15 : 1.08;
+  const reach = b.mount === 'spaced' ? 1.32 : H.halfW > 0.66 ? Math.max(1.15, H.halfW + 0.34) : 1.08;
+  const emModel = b.emitterModel ?? 'emitter', emLook = EMITTER_LOOKS[emModel], emPaint = makerPaint(MAKERS[EMITTER_MODELS[emModel].maker].accent);
   // hurt emitters: the car settles toward the weak corner, and from the third step on they spit sparks and flicker on the ground
   const sparkers: { x: number; z: number; S: number; i: number; halo: THREE.Mesh }[] = [], lean = { z: 0, x: 0 }, nEm = emitterLayout(b.emitters).length;
   emitterLayout(b.emitters).forEach(([sx, z], i) => {
@@ -267,11 +277,12 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
     unit.rotation.set(0.1 * sag * (z > 0 ? 1 : -1), 0, side * 0.13 * sag); body.add(unit);
     const prev = sink; sink = unit;
     const housing = S >= 2 ? M.scorch : M.dark, ringM = feeder ? M.metal : S >= 3 ? M.scorch : S >= 1 ? M.scuff : M.accent, lamp = S >= 4 ? M.dead : S >= 2 ? M.hot : M.glow;
-    add(mesh(new THREE.CylinderGeometry(0.2, 0.27, 0.15, 24), housing, 0, 0, 0));
-    add(mesh(new THREE.CylinderGeometry(0.13, 0.18, 0.09, 24), S >= 3 ? M.scuff : feeder ? M.metal : M.chrome, 0, 0.1, 0));
-    const ring = mesh(new THREE.TorusGeometry(0.265, 0.024, 6, 24), ringM, 0, -0.05, 0); ring.rotation.x = Math.PI / 2; add(ring);
+    add(mesh(new THREE.CylinderGeometry(0.2 * emLook.r, 0.27 * emLook.r, 0.15, emLook.sides), housing, 0, 0, 0));
+    add(mesh(new THREE.CylinderGeometry(0.13 * emLook.r, 0.18 * emLook.r, 0.09, emLook.sides), S >= 3 ? M.scuff : feeder ? M.metal : M.chrome, 0, 0.1, 0));
+    const ring = mesh(new THREE.TorusGeometry(0.265 * emLook.r, 0.024, 6, emLook.sides), emModel !== 'emitter' && S === 0 ? emPaint : ringM, 0, -0.05, 0); ring.rotation.x = Math.PI / 2; add(ring);
     const lit = mesh(new THREE.TorusGeometry(0.17, 0.026, 6, S >= 3 ? 14 : 24, S >= 3 ? Math.PI * 1.3 : Math.PI * 2), lamp, 0, -0.085, 0); lit.rotation.x = Math.PI / 2; add(lit);
-    for (let k = 0; k < 6; k++) { if (S >= 3 && k % 2) continue; const a = (k / 6) * Math.PI * 2; add(box(0.035, 0.12, 0.035, S >= 2 ? M.scuff : M.chrome, Math.cos(a) * 0.235, 0.01, Math.sin(a) * 0.235)); }
+    for (let k = 0; k < emLook.posts; k++) { if (S >= 3 && k % 2) continue; const a = (k / emLook.posts) * Math.PI * 2; add(box(0.035, 0.12, 0.035, S >= 2 ? M.scuff : M.chrome, Math.cos(a) * 0.235 * emLook.r, 0.01, Math.sin(a) * 0.235 * emLook.r)); }
+    if (S < 4) emitterExtras(emLook, shapes, S >= 2 ? M.scorch : emPaint);
     if (S >= 3) for (let k = 0; k < S - 2; k++) add(tube([[0.05 * k, -0.1, 0.05], [0.12 + 0.05 * k, -0.2, 0.1 - 0.06 * k], [0.18 + 0.08 * k, -0.3 - 0.03 * k, 0.1 - 0.12 * k]], 0.011, k % 2 ? M.copper : M.hose));
     if (S === 4) add(mesh(new THREE.SphereGeometry(0.03, 8, 6), M.hot, 0.1, -0.12, 0.08));
     sink = prev;
@@ -279,8 +290,8 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
   });
 
   // ---- control system: two matched units that actually deflect
-  const ctrlX = b.mount === 'spaced' ? 2.08 : b.mount === 'stacked' ? H.halfW + 0.6 : wide * 2 + 0.55;
-  const control = (id: ControlId, s: number) => {
+  const ctrlX = b.mount === 'spaced' ? 2.08 : b.mount === 'stacked' ? H.halfW + 0.6 : Math.max(wide * 2 + 0.55, H.halfW + 0.55);
+  const control = (id: CarBuild['control'], s: number) => {
     const root = new THREE.Group(); root.userData.doll = 'ctl'; root.position.set(s * ctrlX, 0.2, -1.8); body.add(root); controls.push(root);
     // the control surfaces can only be bent, never lost: scorched and scuffed, then leaning over and shorter
     const CS = dv ? ctlStage(dv.ctl) : 0;
@@ -288,20 +299,7 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false): Car
     root.rotation.z = s * 0.11 * CS; root.rotation.x = -0.07 * CS; root.scale.set(1, 1 - 0.07 * CS, 1 - 0.05 * CS);
     const from = b.mount === 'spaced' ? 1.55 : ctrlX - 0.5;
     add(plate([[s * (from - 0.25), -2.12], [s * ctrlX, -1.98], [s * ctrlX, -1.62], [s * (from - 0.25), -1.2]], 0.12, 'flat', feeder ? M.metal : M.second)).position.y = 0.19;
-    if (id === 'blade') {
-      root.add(plate([[0.55, -0.22], [-0.18, 0.92], [-0.62, 0.95], [-0.5, 0.2], [-0.6, -0.3], [0.1, -0.34]], 0.07, 'side', mb));
-      root.add(plate([[-0.2, 0.9], [-0.64, 0.93], [-0.6, 0.75], [-0.12, 0.74]], 0.085, 'side', ma));
-      root.add(plate([[0, 0.28], [s * 0.38, -0.12], [s * 0.38, -0.34], [0, -0.28]], 0.045, 'flat', m2));
-    } else if (id === 'delta') {
-      root.add(plate([[0, 0.75], [s * 0.7, -0.22], [s * 0.72, -0.5], [0, -0.42]], 0.07, 'flat', mb));
-      root.add(plate([[0, 0.5], [s * 0.45, -0.12], [s * 0.36, -0.2], [0, 0.2]], 0.085, 'flat', ma));
-      const tip = plate([[-0.02, -0.12], [-0.38, 0.52], [-0.62, 0.52], [-0.52, -0.14]], 0.055, 'side', m2); tip.position.x = s * 0.71; root.add(tip);
-      root.add(plate([[-0.1, 0], [-0.3, -0.38], [-0.48, -0.36], [-0.46, 0]], 0.05, 'side', m2));
-    } else {
-      for (const [y, m] of [[0.42, mb], [-0.16, ma]] as const) { const w = box(0.62, 0.05, 0.5, m, s * 0.18, y, -0.1); w.rotation.z = s * 0.05; root.add(w); }
-      for (const dx of [0, 0.48]) root.add(plate([[0.14, -0.24], [0.1, 0.5], [-0.34, 0.5], [-0.38, -0.24]], 0.045, 'side', m2).translateX(s * dx));
-      root.add(tube([[0, 0.42, 0.1], [s * 0.48, -0.16, -0.3]], 0.016, M.chrome), tube([[s * 0.48, 0.42, 0.1], [0, -0.16, -0.3]], 0.016, M.chrome));
-    }
+    controlShape(id, s, root, mb, ma, m2, M);
   };
   control(b.control, 1); control(b.control, -1);
 
