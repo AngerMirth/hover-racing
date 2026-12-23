@@ -71,7 +71,7 @@ body { background:#0c0f14; }
 .wrap #savestate { color:var(--k-dim); }
 .panel { background:rgba(17,21,28,.96); border:1px solid var(--k-line); border-radius:2px; box-shadow:0 10px 30px rgba(0,0,0,.45); padding:16px; min-width:0; color:var(--k-text); }
 .panel h2 { display:block; margin:0 0 12px; padding:1px 0 1px 10px; background:none; border:0; border-left:3px solid var(--k-accent); box-shadow:none; transform:none; color:var(--k-text); font:700 14px var(--display); letter-spacing:.18em; text-transform:uppercase; }
-#track, #saves { padding:6px 18px 24px; }
+#saves { padding:6px 18px 24px; }
 #ink { position:fixed; top:0; bottom:0; left:-25%; width:150%; z-index:60; pointer-events:none; transform:translateX(-120%) skewX(-14deg); background:linear-gradient(90deg,#f2a900 0 2.5%,#14121f 2.5% 97.5%,#f2a900 97.5%); }
 #shop.focus .hot { opacity:0 !important; pointer-events:none; } #shop .hot { transition:opacity .3s; }
 #shop .layer { transition:opacity .45s; } #shop.inspect .layer { opacity:0; }
@@ -154,8 +154,8 @@ body { background:#0c0f14; }
 
 /* ---- Step 5: the page and the race HUD follow the car's language: dark graphite panels, a hard ink edge, amber accent, inked lettering ---- */
 :root { --ink:#14121f; }
-#track[hidden], #saves[hidden] { display:none; }
-#track, #saves { max-width:1180px; margin:0 auto; padding:6px 0 24px; display:grid; gap:16px; }
+#saves[hidden] { display:none; }
+#saves { max-width:1180px; margin:0 auto; padding:6px 0 24px; display:grid; gap:16px; }
 .cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; align-items:start; } @media (max-width:860px) { .cols { grid-template-columns:minmax(0,1fr); } }
 .flow { display:grid; gap:12px; align-content:start; } .flow > * { margin:0; } .flow .row { margin:2px 0 0; } .flow .note { max-width:none; color:var(--k-dim); font-size:14px; } .flow .note b { color:var(--k-text); }
 .flow h2:not(:first-child) { margin-top:8px; }
@@ -292,20 +292,29 @@ body:has(#standwin:not([hidden])) :is(#shop .hot, #roombar, #roomchips, #dock, #
 @media (max-width:700px){#decor,#creator{width:200px}} #shop.home #bubble{display:none}
 #wkgrp{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 #wkleave.armed{background:#7a2a22;border-color:#e0604f;color:#fff}
+
+/* where you are: a place name in the top centre of every scene (a badge for the kind of place, a small line for where, a large one for which) */
+.wrap header { display:grid; grid-template-columns:1fr auto 1fr; } .hdr-r { justify-self:end; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:10px; }
+.where { --wc:#e2a336; display:flex; align-items:center; gap:14px; pointer-events:none; font-family:var(--display); color:#f4f5f8; white-space:nowrap; }
+.where > i { width:30px; height:30px; margin:0 3px; transform:rotate(45deg); background:var(--wc); border:3px solid #10131a; box-shadow:0 0 0 2px var(--wc); border-radius:4px; display:grid; place-items:center; flex:none; }
+.where > i svg { width:20px; height:20px; transform:rotate(-45deg); fill:none; stroke:#10131a; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round; }
+.where span { display:grid; line-height:1.05; } .where small { font:700 10px var(--display); letter-spacing:.3em; text-transform:uppercase; color:var(--wc); } .where strong { font:italic 700 24px var(--display); letter-spacing:.06em; text-transform:uppercase; }
+.where.hud { position:absolute; left:50%; top:10px; transform:translateX(-50%); z-index:2; text-shadow:0 1px 0 #000,0 0 8px rgba(0,0,0,.85); }
+@keyframes wherein { from { opacity:0; translate:0 -6px; } } .where.in span, .where.in i { animation:wherein .35s ease-out; }
+.hdr-l { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; min-width:0; }
+@media (max-width:1150px) { .wrap header { display:flex; flex-wrap:wrap; justify-content:center; } .hdr-r { justify-content:center; } .where:not(.hud) { order:3; width:100%; justify-content:center; } .where strong { font-size:19px; } }
+#roomtitle, #hometitle { display:none !important; }
 </style>
 <div class="wrap">
 <header>
-  <h1>Hover <em>Racing</em></h1>
-  <nav role="tablist">
-    <button id="tab-workshop" role="tab">Workshop</button>
-    <button id="tab-track" role="tab">Test track</button>
-    <button id="tab-saves" role="tab">Saves and controls</button>
-  </nav>
-  <span class="grow"></span>
-  <span id="savestate" aria-live="polite"></span>
-  <button id="savebtn" class="primary">Save</button>
-  <button id="pausebtn">Pause (P)</button>
-  <button id="full">Fullscreen</button>
+  <div class="hdr-l"><h1>Hover <em>Racing</em></h1><span id="savestate" aria-live="polite"></span></div>
+  <div class="where" id="where-top" role="status" aria-live="polite"><i></i><span><small></small><strong></strong></span></div>
+  <div class="hdr-r">
+    <button id="tab-saves" aria-pressed="false">Saves and controls</button>
+    <button id="savebtn" class="primary">Save</button>
+    <button id="pausebtn">Pause (P)</button>
+    <button id="full">Fullscreen</button>
+  </div>
 </header>
 <div id="ink" aria-hidden="true"></div>
 <p id="loading" class="note">Building the car&hellip;</p>
@@ -343,35 +352,18 @@ body:has(#standwin:not([hidden])) :is(#shop .hot, #roombar, #roomchips, #dock, #
 </section>
   </div>
 </section>
-<section id="track" hidden>
-  <div class="cols">
-    <div class="panel flow">
-      <h2>Circuit</h2>
-      <div class="field"><label class="lab" for="circuit">Venue</label><select id="circuit"><option value="0">Kestrel Ridge: the first proper circuit, 3.7 km, three laps</option><option value="1">Proving Loop: the short test circuit, 2 km, four laps</option></select></div>
-      <p class="note">A sprint of about three minutes on a grid of 20 in your workshop build, starting 12th. Rivals race each other and you: they give way, defend, and dive on you depending on their approach, personality and how they feel about you (those feelings are placeholders until the relationship system exists). Ramps and broken ground vary by circuit. Saving is off until you leave the track.</p>
-      <p id="carline" class="carline"></p>
-      <div class="row"><button id="go-you" class="primary">Drive it yourself</button><button id="go-ai">Watch the AI drive</button></div>
-    </div>
-    <div class="panel flow">
-      <h2>Controls</h2>
-      <div class="keymap"><div><span class="k"><kbd>W</kbd></span>Thrust</div><div><span class="k"><kbd>S</kbd></span>Brake, then reverse</div><div><span class="k"><kbd>A</kbd><kbd>D</kbd></span>Steer</div><div><span class="k"><kbd>Space</kbd></span>Ride height</div><div><span class="k"><kbd>P</kbd></span>Pause</div></div>
-      <p class="note">Use the mouse to hand over to the AI at any moment.</p>
-      <h2>Camera</h2>
-      <p class="note"><b>Camera:</b> Hold C (or the Look back button) to look directly behind the car, same height and angle. Every session starts in Follow Cam (low, close in); the button beside it switches to Race Cam (about 40°, elevated). It looks a little around corners and relaxes back quickly. Mouse wheel zooms. Hold the left mouse button and drag to orbit the camera around the car; let go and it eases back.</p>
-    </div>
-  </div>
-  <div class="panel flow wide">
-    <h2>Ride height</h2>
-    <p class="note"><b>Ride height</b> (changes wait half a second, then the emitters travel, so decide early): <b>low</b> turns in sharply and accelerates and brakes hardest, but the rear can step out if you hold full steering with the power on, bumps slow you and ramps slam you. <b>Mid</b> is the balance. <b>High</b> is very stable and soaks up bumps and landings, but steers late and floaty and is slower to accelerate and brake. Rough sections are marked on the map and by yellow boards.</p>
-    <p class="note"><b>Ride height:</b> only your team can change height during a race (a family-developed system nobody else has). Every rival commits to one before the start; the letter beside each name in the timing tower (L, M, H) is the height they chose. No height is simply best: low is sharp and quick to respond, high is stable and sheds drag, and the broken sections and ramps favour high.</p>
-  </div>
-</section>
 <section id="saves" hidden>
   <div class="cols">
     <div class="panel flow">
       <h2>Controls</h2>
       <div class="keymap"><div><span class="k"><kbd>W</kbd></span>Forward</div><div><span class="k"><kbd>S</kbd></span>Reverse</div><div><span class="k"><kbd>A</kbd><kbd>D</kbd></span>Steer</div><div><span class="k"><kbd>Space</kbd></span>Cycles ride height</div><div><span class="k"><kbd>P</kbd><kbd>Esc</kbd></span>Pauses</div></div>
-      <p class="note">On the test track they drive the car.</p>
+      <p class="note">While racing, use the mouse to hand over to the AI at any moment.</p>
+      <h2>Camera</h2>
+      <p class="note"><b>Camera:</b> Hold C (or the Look back button) to look directly behind the car, same height and angle. Every session starts in Follow Cam (low, close in); the button beside it switches to Race Cam (about 40°, elevated). It looks a little around corners and relaxes back quickly. Mouse wheel zooms. Hold the left mouse button and drag to orbit the camera around the car; let go and it eases back.</p>
+      <h2>Ride height</h2>
+      <p class="note"><b>Ride height</b> (changes wait half a second, then the emitters travel, so decide early): <b>low</b> turns in sharply and accelerates and brakes hardest, but the rear can step out if you hold full steering with the power on, bumps slow you and ramps slam you. <b>Mid</b> is the balance. <b>High</b> is very stable and soaks up bumps and landings, but steers late and floaty and is slower to accelerate and brake. Rough sections are marked on the map and by yellow boards.</p>
+      <p class="note"><b>Ride height:</b> only your team can change height during a race (a family-developed system nobody else has). Every rival commits to one before the start; the letter beside each name in the timing tower (L, M, H) is the height they chose. No height is simply best: low is sharp and quick to respond, high is stable and sheds drag, and the broken sections and ramps favour high.</p>
+      <p class="note">Press B in a race to pit: the car drives itself in from there.</p>
     </div>
     <div class="panel flow">
       <h2>Save backup</h2>
@@ -409,6 +401,7 @@ body:has(#standwin:not([hidden])) :is(#shop .hot, #roombar, #roomchips, #dock, #
 </aside>
 <div id="race" hidden>
   <div id="racecanvas"></div>
+  <div class="where hud" id="where-race"><i></i><span><small></small><strong></strong></span></div>
   <div class="hud tl"><div id="lapline"></div><div id="assist" hidden></div><div id="dmgline" hidden></div><div id="times"></div><div id="fpsline" hidden></div><div id="tower"></div></div>
   <div class="hud tr">
     <div class="seg" role="group" aria-label="Who is driving"><button id="who-you">You</button><button id="who-ai">AI driver</button></div>

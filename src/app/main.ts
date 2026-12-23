@@ -28,6 +28,24 @@ import { PROVING, createTrack } from '../race/track.ts';
 import { STEP, createRace, setRide, step } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
 const CIRCUITS = [KESTREL, PROVING];
+type WhereKind = 'hq' | 'garage' | 'staff' | 'inventory' | 'office' | 'lab' | 'setup' | 'trackside' | 'home' | 'person' | 'quali' | 'race' | 'saves';
+// each kind of place has its own colour and sign, so it reads at a glance before the words do
+const WHERE_COLOUR: Record<WhereKind, string> = { hq: '#e2a336', garage: '#ff8a3d', staff: '#7fd86a', inventory: '#c9a36b', office: '#7aa7ff', lab: '#b98cff', setup: '#ff8a3d', trackside: '#19d3c5', home: '#ff86ad', person: '#ff86ad', quali: '#ffd23d', race: '#ff5a48', saves: '#aab4c6' };
+const WHERE_ICON: Record<WhereKind, string> = {
+  hq: '<path d="M4 20V9l8-5 8 5v11M9 20v-6h6v6"/>',
+  garage: '<path d="M14.5 6.5a4 4 0 0 0 5 5L10 21a2.1 2.1 0 0 1-3-3l9.5-9.5M14.5 6.5a4 4 0 0 1 4-3.5l-2.3 2.6 2.2 2.2L21 5.5a4 4 0 0 1-1.5 6"/>',
+  staff: '<path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5zM16 10h2a2.5 2.5 0 0 1 0 5h-2M8 3v3M12 3v3"/>',
+  inventory: '<path d="M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/>',
+  office: '<path d="M4 8h16v11H4zM9 8V5h6v3M4 13h16"/>',
+  lab: '<path d="M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M8 3h8M8 15h8"/>',
+  setup: '<path d="M5 4v16M12 4v16M19 4v16M2.5 9h5M9.5 15h5M16.5 8h5"/>',
+  trackside: '<path d="M3 20V10l9-5 9 5v10M7 20v-7h10v7M7 16h10"/>',
+  home: '<path d="M3 11l9-8 9 8M6 9.5V20h12V9.5M10 20v-5h4v5"/>',
+  person: '<path d="M12 4a4 4 0 1 0 0 8 4 4 0 1 0 0-8M4 21a8 8 0 0 1 16 0"/>',
+  quali: '<path d="M12 6a7.5 7.5 0 1 0 0 15 7.5 7.5 0 1 0 0-15M12 9.5v4l2.5 2M9 2.5h6"/>',
+  race: '<path d="M5 22V3M5 4h14l-3 4.5 3 4.5H5M9.5 4v9M14 4v9M5 8.5h11"/>',
+  saves: '<path d="M4 4h13l3 3v13H4zM8 4v5h7V4M7 20v-6h10v6"/>',
+};
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
 import { addRepairs, ensureAssets, nextBill, settleTerms } from '../world/finance.ts';
@@ -45,7 +63,7 @@ import { hash } from '../world/rng.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 let save: SaveGame = ensureWorld(readLocal() ?? newSave());
-let dirty = false, paused = false, inspect = false, view: 'workshop' | 'track' | 'saves' = 'workshop';
+let dirty = false, paused = false, inspect = false, view: 'workshop' | 'saves' = 'workshop';
 const build = () => save.career.team.entries[0].build;
 
 async function start() {
@@ -259,10 +277,10 @@ async function start() {
   // ---- views
   function show(v: typeof view) {
     const entering = v === 'workshop' && view !== 'workshop'; view = v;
-    for (const id of ['workshop', 'track', 'saves'] as const) { $(id).hidden = id !== v; $(`tab-${id}`).setAttribute('aria-selected', String(id === v)); }
+    for (const id of ['workshop', 'saves'] as const) $(id).hidden = id !== v;
+    const sb = $('tab-saves'); sb.setAttribute('aria-pressed', String(v === 'saves')); sb.textContent = v === 'saves' ? '\u25C2 Back to the game' : 'Saves and controls';
     if (v === 'workshop') { $('shopcar').prepend(el); weekendUi(); }
     if (entering) shop.newVisit((Math.random() * 1e9) | 0, t);
-    if (v === 'track') { const b = build(); $('carline').textContent = `Your car: #${b.number}, ${CHASSIS[b.chassis]}, ${MOUNTS[b.mount]}, ${b.emitters} emitters.`; }
     resize();
   }
   // scene changes cover the screen with an ink sweep (a plain cut under reduced motion); the swap happens while it is covered
@@ -278,7 +296,7 @@ async function start() {
     setTimeout(() => { swap(); ink.animate([{ transform: at('0%') }, { transform: at('120%') }], { duration: 270, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' }); }, 240);
     setTimeout(() => { ink.getAnimations().forEach((a) => a.cancel()); routing = false; }, 540);
   }
-  for (const id of ['workshop', 'track', 'saves'] as const) $(`tab-${id}`).onclick = () => route(id);
+  $('tab-saves').onclick = () => { $('tab-saves').blur(); route(view === 'saves' ? 'workshop' : 'saves'); };
 
   // ---- season: the championship decides the order of events; the player decides when to move on
   function seasonRound() {
@@ -444,7 +462,7 @@ async function start() {
   }
 
   // ---- test track
-  let lastAi = false;
+  let lastAi = false, testCircuit = 0, raceWhere: [WhereKind, string, string] = ['race', '', 'Race'];
   let seasonRace = false, starting = 0;
   /** The card before a championship session: the circuit, the championship as it stands, and the points on offer. */
   function drawRaceCard(qual: boolean) {
@@ -462,9 +480,10 @@ async function start() {
     race?.dispose(); lastAi = ai; setPause(false); seasonRace = round; qualiOpen = qual && !practice; $('again').hidden = round; $('leave').textContent = practice ? 'Leave' : qual ? 'Back to the garage' : round ? 'Back to HQ' : 'Leave the track'; $('quit').textContent = qual ? 'Abandon the lap (no time)' : 'Leave the track'; $('results').querySelector('strong')!.textContent = 'Run complete';
     const rd = round ? seasonRound() : null, solo = qual && rd ? (() => { const me = rd.field.field.find((f) => f.name === 'You')!; return { entry: { cars: [me.entry], drivers: [me.driver], relations: [] }, field: [me] }; })() : null;
     $('race').hidden = false; $('racecanvas').append(el);
+    raceWhere = [qual ? 'quali' : 'race', (rd ? rd.layout : CIRCUITS[testCircuit] ?? KESTREL).name, practice ? (qual ? 'Practice qualifying' : 'Practice race') : qual ? 'Qualifying' : round ? 'Race' : 'Test run'];
     const intro = !(window as unknown as { __hover?: { noIntro?: boolean } }).__hover?.noIntro, carded = intro && !!rd;
     const start = (at?: number) => {
-      race = startRace({ intro, ...(at ? { card: { at } } : {}), onQuality: () => sizeRace(), edge: rd ? rd.edge : fieldEdge(save.career.adapt?.index ?? 0, save.career.league), onResult: ({ bestClean, build, track }) => { if (practice) return; const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: rd ? rd.layout : CIRCUITS[Number(($('circuit') as HTMLSelectElement).value) || 0], ...(rd ? { laps: rd.laps, seed: rd.seed, field: solo ?? rd.field, season: qual || practice ? undefined : rd.season } : {}), ...(qual ? { qualifying: { onLap: (t: number, cost: number, dmg: Damage) => { if (practice) return 'Practice lap: nothing is recorded.'; noteRepair(dmg); return recordQuali(t, cost); } } } : {}), renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
+      race = startRace({ intro, ...(at ? { card: { at } } : {}), onQuality: () => sizeRace(), edge: rd ? rd.edge : fieldEdge(save.career.adapt?.index ?? 0, save.career.league), onResult: ({ bestClean, build, track }) => { if (practice) return; const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: rd ? rd.layout : CIRCUITS[testCircuit] ?? KESTREL, ...(rd ? { laps: rd.laps, seed: rd.seed, field: solo ?? rd.field, season: qual || practice ? undefined : rd.season } : {}), ...(qual ? { qualifying: { onLap: (t: number, cost: number, dmg: Damage) => { if (practice) return 'Practice lap: nothing is recorded.'; noteRepair(dmg); return recordQuali(t, cost); } } } : {}), renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
       (window as unknown as { __hover: { race?: unknown } }).__hover.race = race; sizeRace();
     };
     if (!carded) { $('racecard').hidden = true; start(); return; }
@@ -472,11 +491,11 @@ async function start() {
     drawRaceCard(qual); const at = performance.now(), mine = ++starting;
     requestAnimationFrame(() => requestAnimationFrame(() => { if (mine === starting) start(at); }));
   }
-  function leave() { if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(was ? 'workshop' : 'track'); if (was) { shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); } }
+  function leave() { if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show('workshop'); if (was) shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); }
   function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(renderScale()); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
-  press('pitbtn', () => race?.togglePit()); press('go-you', () => go(false)); press('go-ai', () => go(true)); press('again', () => go(lastAi)); press('leave', leave); press('quit', () => { if (race?.playerHome()) { setPause(false); race.closeOut(); } else leave(); });
+  press('pitbtn', () => race?.togglePit()); press('again', () => go(lastAi)); press('leave', leave); press('quit', () => { if (race?.playerHome()) { setPause(false); race.closeOut(); } else leave(); });
   press('who-you', () => race?.setAi(false)); press('who-ai', () => race?.setAi(true)); press('mute', () => race?.mute()); press('view', () => race?.cycleView()); press('anime', () => race?.toggleAnime()); press('blur', () => race?.toggleBlur()); press('racepause', () => setPause(true));
   document.querySelectorAll<HTMLButtonElement>('#approaches button').forEach((b) => (b.onclick = () => { race?.setApproach(b.dataset.a as 'balanced'); b.blur(); }));
   const stands = new THREE.Group(); scene.add(stands);
@@ -552,12 +571,13 @@ async function start() {
     return true;
   }
   const practice = (qual: boolean) => { clearScreen(); if (!nextRound(save.world!)) { dbgNote('The season is over: there is no next round.'); return; } show('workshop'); go(false, true, qual, true); };
-  const testRun = (circuit: number) => { clearScreen(); show('track'); $<HTMLSelectElement>('circuit').value = String(circuit); go(false); };
+  const testRun = (circuit: number, ai = false) => { clearScreen(); show('workshop'); modeUi(); testCircuit = circuit; go(ai); };
   const PLACES: [string, [string, () => void][]][] = [
     ['HQ', [['Whole HQ', toHq], ['Garage', () => toRoom('garage')], ['Staff room', () => toRoom('staff')], ['Inventory', () => toRoom('inventory')], ['Office', () => toRoom('office')], ['R&D lab', () => toRoom('lab')], ['Home', () => { toHq(); setHome(true); }]]],
     ['Garage screens', [['Configure car', () => { toGarage(); openPanel('configure'); }], ['Standings', () => { toGarage(); openStandings(); }]]],
     ['Race weekend', [['Trackside garage', () => toTrack()], ['Practice qualifying', () => practice(true)], ['Practice race', () => practice(false)]]],
-    ['Other', [['Run: Kestrel Ridge', () => testRun(0)], ['Run: Proving Loop', () => testRun(1)], ['Test track page', () => { clearScreen(); show('track'); }], ['Saves page', () => { clearScreen(); show('saves'); }]]],
+    ['Test runs', [['Drive: Kestrel Ridge', () => testRun(0)], ['Drive: Proving Loop', () => testRun(1)], ['AI drives: Kestrel', () => testRun(0, true)], ['AI drives: Proving', () => testRun(1, true)]]],
+    ['Other', [['Saves page', () => { clearScreen(); show('saves'); }]]],
   ];
   for (const [title, list] of PLACES) {
     const h = document.createElement('h4'), grid = document.createElement('div'); h.textContent = title; grid.className = 'dbg-grid';
@@ -610,9 +630,26 @@ async function start() {
     dio.show(false); stands.visible = false; bay.group.visible = false; car!.group.visible = true; stage.catcher.visible = first; shade.opacity = 0.4 * cover; renderer.render(scene, camera);
     renderer.autoClear = true; dio.show(true); stands.visible = !inspect;
   }
+  // ---- where you are: worked out from the game's own state every frame, so no screen change can leave it stale
+  let whereKey = '';
+  function whereNow(): [WhereKind, string, string] {
+    if (!$('race').hidden) return raceWhere;
+    const w = save.world!, team = w.teams[w.drivers[save.career.driver.id]?.teamId ?? '']?.name ?? 'Your team', nr = nextRound(w), away = nr ? circuitName(nr.round.circuit) : team;
+    if (view === 'saves') return ['saves', team, 'Saves and controls'];
+    if (homeOn) return creator.active() ? ['person', 'Home', 'Your character'] : decor.active() ? ['home', home.plan.name, 'Decorating'] : ['home', home.plan.name, 'Home'];
+    if (inspect) return ['setup', atEvent() ? away : 'Headquarters', panel === 'report' ? 'Build report' : 'Car setup'];
+    if (atEvent()) return ['trackside', away, 'Trackside garage'];
+    const room = d3 && roomNow ? dio.rooms().find((r) => r.id === roomNow) : null;
+    return room ? [room.id as WhereKind, 'Headquarters', room.name] : ['hq', team, 'Headquarters'];
+  }
+  function drawWhere() {
+    const [kind, over, name] = whereNow(), key = `${kind}|${over}|${name}`; if (key === whereKey) return; whereKey = key;
+    for (const id of ['where-top', 'where-race']) { const e = $(id); e.style.setProperty('--wc', WHERE_COLOUR[kind]); e.querySelector('i')!.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${WHERE_ICON[kind]}</svg>`; e.querySelector('small')!.textContent = over; e.querySelector('strong')!.textContent = name; e.classList.remove('in'); void e.offsetWidth; e.classList.add('in'); }
+  }
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
+    drawWhere();
     if (race) { wasInGarage = false; wkLine.hidden = true; if (car) car.group.visible = true; race.frame(dt, paused); race.render(); return; }
     if (wkFps !== fpsPref()) { wkFps = fpsPref(); wkShow(); } // switched in a race
     if (wkFps) { fpsN++; fpsT += raw; if (fpsT > 0.5) { const i = renderer.info.render; wkLine.hidden = false; wkLine.textContent = `${Math.round(fpsN / fpsT)} fps  ·  ${((fpsT / fpsN) * 1000).toFixed(1)} ms  ·  ${i.calls} draws  ·  ${Math.round(i.triangles / 1000)}k tris`; fpsN = 0; fpsT = 0; } }
