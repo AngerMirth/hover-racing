@@ -14,7 +14,7 @@
  */
 import type { EmitterModel, EngineModel } from '../core/models.ts';
 
-export interface DriveSound { speed: number; throttle: number; power: number; load: number; slide: number; rough: number; traffic?: number; airborne?: boolean; /** cushion squashed, 0..1 */ compression?: number; /** close to the edge of the road, where there are things to echo off, 0..1 */ edge?: number; rivals?: RivalSound[]; /** which layer answers the throttle: the turbine (the engines then follow road speed) or, the other way about, the engines */ turbineLeads?: boolean }
+export interface DriveSound { speed: number; throttle: number; power: number; load: number; slide: number; rough: number; traffic?: number; airborne?: boolean; /** cushion squashed, 0..1 */ compression?: number; /** close to the edge of the road, where there are things to echo off, 0..1 */ edge?: number; rivals?: RivalSound[]; /** which layer answers the throttle: the turbine (the engines then follow road speed) or, the other way about, the engines */ turbineLeads?: boolean; /** waiting for the lights: everyone is revving */ grid?: boolean }
 /** Another car, as heard from this one. */
 export interface RivalSound { id: string; muscle: number; dist: number; /** -1 left, 1 right */ pan: number; /** m/s, positive while the gap is shrinking */ closing: number; /** metres in front, negative behind */ ahead: number; throttle: number; /** road speed as a share of the player's flat out */ fast: number }
 /** Pitch bend of a passing car: well past what real air does, because the real amount hardly reads. */
@@ -52,6 +52,14 @@ export const thrusterNote = (fast: number, bright: number) => (105 + 165 * fast 
 export const roadRevs = (fast: number) => IDLE + (FULL - IDLE) * clamp01(fast) ** 0.65;
 /** The turbine's pitch when it follows the throttle: `spin` 0 (closed) to about 1 (wide open), a little higher the faster the car is going. */
 export const spoolNote = (spin: number, fast: number, bright: number) => (85 + 130 * Math.max(0, Math.min(1.1, spin)) + 30 * clamp01(fast)) * (1 + bright * 0.1);
+/**
+ * The engines' revs when they follow road speed. Standing or barely moving the pedal still revs them (the grid, the launch), and that
+ * hands over to the road as the car gathers speed, so a corner taken at pace never sags.
+ */
+export function launchRevs(free: number, road: number, speed: number) {
+  const t = clamp01(speed / 22), ceiling = 0.58 + 0.34 * (1 - t * t * (3 - 2 * t));
+  return Math.max(road, Math.min(free, ceiling));
+}
 /** The sharp end: above `SHELF` Hz the whole mix is held back by `SOFTEN` dB, with an extra dip where the ear is tenderest. */
 const SHELF = 2600, SOFTEN = -9;
 const REF = { muscle: 100, pull: 100, v6: 200 };
@@ -70,11 +78,12 @@ function pulseLoop(ctx: BaseAudioContext, kind: keyof typeof REF) {
   for (let k = 0; k < per * cycles; k++) {
     const turn = (6.2832 * k) / (per * cycles), drift = 1 + 0.09 * Math.sin(turn * 5) + 0.06 * Math.sin(turn * 13 + 1.7) + 0.04 * Math.sin(turn * 31 + 0.6); // swells and fades that join up end to start
     const at = Math.round((k + late[k % per] + (r() - 0.5) * (big ? 0.025 : 0.016)) * step), a = weight[k % per] * (0.91 + 0.18 * r()) * drift, grit = big ? 0.85 : 0.6;
-    const len = Math.round(sr * (kind === 'muscle' ? 0.045 : kind === 'pull' ? 0.03 : 0.016)); let soft = 0;
+    const len = Math.round(sr * (kind === 'muscle' ? 0.05 : kind === 'pull' ? 0.038 : 0.022)), blast = kind === 'muscle' ? 0.013 : kind === 'pull' ? 0.009 : 0.0055; let soft = 0, roar = 0;
     for (let i = 0; i < len; i++) {
       const t = i / sr; let v = 0;
       for (const [hz, amp, decay] of tones) v += amp * Math.sin(6.2832 * hz * t) * Math.exp(-t / decay);
-      soft += ((r() * 2 - 1) - soft) * 0.55; v += soft * grit * Math.exp(-t / 0.003);
+      const w = r() * 2 - 1; soft += (w - soft) * 0.55; v += soft * grit * Math.exp(-t / 0.003);
+      roar += (w - roar) * 0.09; v += roar * 2.1 * Math.exp(-t / blast); // the gas tearing out behind the bang: what stops it sounding like a tone
       d[(((at + i) % n) + n) % n] += v * a * Math.min(1, i / (sr * 0.0006)); // wraps round, so the loop has no seam
     }
   }
@@ -88,8 +97,8 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   let ctx: BaseAudioContext;
   try { ctx = context ?? new AudioContext(); } catch { return null; }
   const live = ctx as AudioContext; // suspend, resume and close only exist on the real one
-  const out = ctx.createGain(); out.gain.value = 0.5;
-  const limiter = ctx.createDynamicsCompressor(); limiter.threshold.value = -14; limiter.knee.value = 12; limiter.ratio.value = 6; limiter.attack.value = 0.004; limiter.release.value = 0.25; limiter.connect(ctx.destination); // heavy impacts hit hard without clipping
+  const out = ctx.createGain(); out.gain.value = 0.64;
+  const limiter = ctx.createDynamicsCompressor(); limiter.threshold.value = -10; limiter.knee.value = 12; limiter.ratio.value = 6; limiter.attack.value = 0.004; limiter.release.value = 0.25; limiter.connect(ctx.destination); // heavy impacts hit hard without clipping
   const tender = ctx.createBiquadFilter(), shelf = ctx.createBiquadFilter(), top = ctx.createBiquadFilter(); tender.type = 'peaking'; tender.frequency.value = 3200; tender.Q.value = 0.9; tender.gain.value = -5; shelf.type = 'highshelf'; shelf.frequency.value = SHELF; shelf.gain.value = SOFTEN; top.type = 'lowpass'; top.frequency.value = 7000; top.Q.value = 0.5;
   out.connect(tender); tender.connect(shelf); shelf.connect(top); top.connect(limiter);
   const gain = (v = 0, to: AudioNode = out) => { const g = ctx.createGain(); g.gain.value = v; g.connect(to); return g; };
@@ -110,7 +119,26 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   const buffers: Partial<Record<keyof typeof REF, AudioBuffer>> = {};
   const curve = new Float32Array(1024); for (let i = 0; i < 1024; i++) curve[i] = Math.tanh(2.4 * (i / 511.5 - 1)) / Math.tanh(2.4); // a gentle overdrive for growl
   const v12 = ctx.createPeriodicWave(new Float32Array(7), new Float32Array([0, 1, 0.6, 0.4, 0.22, 0.12, 0.06]));
-  const mixdown = gain(1, engine);
+  const bottom = ctx.createBiquadFilter(); bottom.type = 'lowshelf'; bottom.frequency.value = 170; bottom.gain.value = 5; bottom.connect(engine);
+  const mixdown = gain(1, bottom);
+  { // chest: the bottom of the engines is folded back on itself, so the weight is heard even from small speakers that cannot play the lowest notes
+    const low = ctx.createBiquadFilter(), bend = ctx.createWaveShaper(), keep = ctx.createBiquadFilter(), round = ctx.createBiquadFilter(), shape = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; shape[i] = Math.tanh(5 * x + 0.7) - Math.tanh(0.7); }
+    low.type = 'lowpass'; low.frequency.value = 160; bend.curve = shape; keep.type = 'highpass'; keep.frequency.value = 45; round.type = 'lowpass'; round.frequency.value = 380;
+    mixdown.connect(low); low.connect(bend); bend.connect(keep); keep.connect(round); round.connect(gain(0.36, engine));
+  }
+  // space: a short dark echo of open air and grandstands, made up here rather than recorded
+  const room = ctx.createConvolver(), roomSend = ctx.createGain(); roomSend.gain.value = 0.2;
+  {
+    const n = Math.round(ctx.sampleRate * 1.5), ir = ctx.createBuffer(2, n, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c); let soft = 0;
+      for (let i = 0; i < n; i++) { const t = i / ctx.sampleRate; soft += ((Math.random() * 2 - 1) - soft) * 0.22; d[i] = soft * Math.exp(-t / 0.36) * Math.min(1, t / 0.02); }
+      for (const [at, amp] of [[0.043, 0.5], [0.071, 0.4], [0.113, 0.3], [0.19, 0.2]]) { const i = Math.round((at + c * 0.006) * ctx.sampleRate); for (let k = 0; k < 90; k++) d[i + k] += amp * (1 - k / 90) * (k % 2 ? 0.4 : 0.6); }
+    }
+    room.buffer = ir;
+  }
+  mixdown.connect(roomSend); roomSend.connect(room); room.connect(engine);
   const delay = (secs: number) => { const n = ctx.createDelay(0.1); n.delayTime.value = secs; return n; };
   { // the exhaust pipe: each pulse rings on for a moment, which is most of what gives it a hollow, deep body
     const tube = delay(0.0086), damp = ctx.createBiquadFilter(); damp.type = 'lowpass'; damp.frequency.value = 1500; damp.Q.value = 0.3;
@@ -125,7 +153,10 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
     const body = ctx.createBiquadFilter(); body.type = 'peaking'; body.frequency.value = 650 - 530 * e.muscle; body.Q.value = 1.1; body.gain.value = 5 + 2 * e.muscle; body.connect(bus);
     const presence = ctx.createBiquadFilter(); presence.type = 'highshelf'; presence.frequency.value = 750; presence.gain.value = 9; presence.connect(body); // the bite of the exhaust: clarity without a higher note
     const tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 1400; tone.Q.value = 0.6; tone.connect(presence);
-    const drive = ctx.createWaveShaper(); drive.curve = curve; drive.connect(tone);
+    // the throat: two resonances that climb as the pedal goes down, the "aaaRGH" of the thing opening its mouth
+    const snarl = ctx.createBiquadFilter(); snarl.type = 'peaking'; snarl.frequency.value = 500; snarl.Q.value = 2.2; snarl.gain.value = 2; snarl.connect(tone);
+    const throat = ctx.createBiquadFilter(); throat.type = 'peaking'; throat.frequency.value = 220; throat.Q.value = 1.8; throat.gain.value = 3; throat.connect(snarl);
+    const drive = ctx.createWaveShaper(); drive.curve = curve; drive.connect(throat);
     const push = gain(1, drive); // driven harder, the growl breaks up into grit
     const mix = smooth(e.muscle, 0.3, 0.7); // mostly one kind or the other: a half-and-half sounds like two engines fighting
     const kinds = ([['muscle', mix], ['pull', mix], ['v6', 1 - mix]] as const).filter(([, w]) => w > 0.02).map(([kind, w]) => {
@@ -133,14 +164,22 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       return { kind, src, g, w: w * 0.8 };
     });
     // under the big block: a chest note an octave below the firing
-    const subGain = gain(0, bus), sub = osc('sine', 40, subGain);
+    const subGain = gain(0, bus), sub = osc('triangle', 40, subGain);
     const intake = loop('bandpass', 500, 1.4, noise, bus, i * 0.6);
+    // growl: the loudness shudders at half the firing rate, which puts a second, lower voice under the first
+    const growl = osc('sine', 50, ctx.createGain()), growlDepth = ctx.createGain(); growlDepth.gain.value = 0; growl.disconnect(); growl.connect(growlDepth); growlDepth.connect(bus.gain);
+    // roar: low noise let out in gulps, one per firing
+    const roarOut = pan(car.engines.length > 1 ? (i ? 0.35 : -0.35) : 0, mixdown), gulp = gain(0, roarOut), roar = loop('bandpass', 300, 0.7, air, gulp, i * 1.7 + 0.2); roar.g.gain.value = 1;
+    const beat = osc('sawtooth', 100, ctx.createGain()), beatDepth = ctx.createGain(); beatDepth.gain.value = 0; beat.disconnect(); beat.connect(beatDepth); beatDepth.connect(gulp.gain);
+    // rattle: loose bodywork buzzing along
+    const chop = gain(0, roarOut), clank = loop('bandpass', i ? 340 : 275, 11, noise, chop, i * 0.8 + 0.5); clank.g.gain.value = 1;
+    const buzz = osc('square', 30, ctx.createGain()), buzzDepth = ctx.createGain(); buzzDepth.gain.value = 0; buzz.disconnect(); buzz.connect(buzzDepth); buzzDepth.connect(chop.gain);
     // the nozzle behind it: two slightly parted voices (the V12 shimmer) with the sharp top taken off, plus a thread of rushing gas
     const jet = gain(0, pan(car.engines.length > 1 ? (i ? 0.45 : -0.45) : 0)), soft = ctx.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 1400; soft.Q.value = 0.4; soft.connect(jet);
     const whine = [-6, 7].map((cents) => { const o = ctx.createOscillator(); o.setPeriodicWave(v12); o.detune.value = cents + (i ? 4 : -4); o.frequency.value = 110; o.connect(soft); o.start(); return o; });
     const shimmer = ctx.createOscillator(), depth = ctx.createGain(); shimmer.frequency.value = i ? 6.3 : 5.4; depth.gain.value = 5; shimmer.connect(depth); depth.connect(whine[0].detune); shimmer.start();
     const gas = loop('bandpass', 400, 2.2, noise, jet, i * 0.9 + 0.3);
-    return { e, bus, body, tone, push, rough, kinds, sub, subGain, intake, jet, soft, whine, gas, revs: createRevs(e.spool), turbine: createRevs(e.spool * 1.25, 4), road: IDLE, tune: i ? 1.011 : 1, flutter: 0, next: 0 };
+    return { e, bus, body, tone, push, throat, snarl, growl, growlDepth, roar, gulp, beat, beatDepth, chop, buzz, buzzDepth, rough, kinds, sub, subGain, intake, jet, soft, whine, gas, revs: createRevs(e.spool), turbine: createRevs(e.spool * 1.25, 4), free: createRevs(e.spool * 1.7, 3.2), road: IDLE, tune: i ? 1.011 : 1, flutter: 0, next: 0 };
   });
   const muscle = car.engines.reduce((t, e) => t + e.muscle, 0) / Math.max(1, car.engines.length);
 
@@ -167,11 +206,15 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   }
 
   // ---- the other cars: a few voices, handed to whoever is nearest
-  const voices = [0, 1, 2].map((i) => {
+  const voices = [0, 1, 2, 3, 4, 5, 6].map((i) => {
     const out2 = pan(0), level = gain(0, out2), far = ctx.createBiquadFilter(); far.type = 'lowpass'; far.frequency.value = 900; far.connect(level);
     const kinds = (['pull', 'v6'] as const).map((kind) => { const src = ctx.createBufferSource(); src.buffer = buffers[kind] ??= pulseLoop(ctx, kind); src.loop = true; const g = gain(0, far); src.connect(g); src.start(0, 0.23 + i * 0.41); return { kind, src, g }; });
-    return { id: '', level, far, out: out2, kinds, rpm: IDLE };
+    out2.connect(roomSend);
+    const nozzle = gain(0, out2), dull = ctx.createBiquadFilter(); dull.type = 'lowpass'; dull.frequency.value = 640; dull.connect(nozzle);
+    const whistle = ctx.createOscillator(); whistle.setPeriodicWave(v12); whistle.frequency.value = 110; whistle.connect(dull); whistle.start();
+    return { id: '', level, far, out: out2, kinds, nozzle, whistle, rpm: IDLE };
   });
+  const tempers = new Map<string, { want: number; until: number }>(); // each driver on the grid blipping to their own nerves
   const sides2 = new Map<string, number>(); // whether each car was in front or behind, to hear it go by
   /** one rush of noise from one side */
   function whoosh(now: number, from: number, strength: number, top: number, dur: number) {
@@ -180,16 +223,22 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
     g.gain.setValueAtTime(0.0001, now); g.gain.linearRampToValueAtTime(strength, now + dur * 0.3); g.gain.linearRampToValueAtTime(0, now + dur);
     p.pan.value = Math.max(-1, Math.min(1, from * 1.4)); src.connect(f); f.connect(g); g.connect(p); p.connect(engine); src.start(now, Math.random() * 3); src.stop(now + dur + 0.05);
   }
-  function others(now: number, dt: number, rivals: RivalSound[], byRoad: boolean) {
+  function others(now: number, dt: number, rivals: RivalSound[], byRoad: boolean, grid: boolean) {
     const near = rivals.filter((r) => r.dist < 55).sort((a, b) => a.dist - b.dist).slice(0, voices.length);
-    for (const v of voices) if (v.id && !near.some((r) => r.id === v.id)) { v.id = ''; v.level.gain.setTargetAtTime(0, now, 0.12); }
+    for (const v of voices) if (v.id && !near.some((r) => r.id === v.id)) { v.id = ''; v.level.gain.setTargetAtTime(0, now, 0.12); v.nozzle.gain.setTargetAtTime(0, now, 0.12); }
     for (const r of near) {
       let v = voices.find((x) => x.id === r.id);
       if (!v) { v = voices.find((x) => !x.id); if (!v) continue; v.id = r.id; }
-      v.rpm += ((byRoad ? roadRevs(r.fast) : IDLE + (FULL - IDLE) * clamp01(r.throttle)) - v.rpm) * (1 - Math.exp(-4 * dt));
+      let t = tempers.get(r.id); if (!t) tempers.set(r.id, (t = { want: IDLE, until: now + Math.random() * 0.6 }));
+      if (grid && now >= t.until) { const stab = t.want < 0.4; t.want = stab ? 0.5 + Math.random() * 0.46 : IDLE + Math.random() * 0.14; t.until = now + (stab ? 0.14 + Math.random() * 0.45 : 0.1 + Math.random() * 0.7); }
+      const want = grid ? t.want : byRoad ? launchRevs(IDLE + (FULL - IDLE) * clamp01(r.throttle), roadRevs(r.fast), r.fast * car.top) : IDLE + (FULL - IDLE) * clamp01(r.throttle);
+      v.rpm += (want - v.rpm) * (1 - Math.exp(-(want > v.rpm ? 9 : 4) * dt));
       const big = r.muscle > 0.5, bend = doppler(r.closing);
       for (const k of v.kinds) { k.src.playbackRate.setTargetAtTime((firing(big, v.rpm) / REF[k.kind]) * bend, now, 0.04); k.g.gain.setTargetAtTime((k.kind === 'pull') === big ? 1 : 0, now, 0.05); }
-      v.level.gain.setTargetAtTime((0.14 / (1 + (r.dist / 8) ** 2)) * (0.65 + 0.35 * clamp01(r.throttle)), now, 0.08);
+      const reach = 1 / (1 + (r.dist / (grid ? 15 : 8)) ** 2), spin = clamp01((v.rpm - IDLE) / (FULL - IDLE));
+      v.level.gain.setTargetAtTime(reach * (grid ? 0.14 + 0.2 * spin : 0.14 * (0.65 + 0.35 * clamp01(r.throttle))), now, grid ? 0.05 : 0.08);
+      v.whistle.frequency.setTargetAtTime(spoolNote(grid ? spin : clamp01(r.throttle), r.fast, 0) * bend, now, 0.06);
+      v.nozzle.gain.setTargetAtTime(0.03 * reach * (0.2 + 0.8 * (grid ? spin : clamp01(r.throttle))), now, 0.07);
       v.far.frequency.setTargetAtTime(350 + 2200 / (1 + r.dist / 10), now, 0.1); // distance takes the edge off
       v.out.pan.setTargetAtTime(Math.max(-1, Math.min(1, r.pan)), now, 0.06);
     }
@@ -202,7 +251,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
 
   const hiss = loop('bandpass', 950, 0.6), rumble = loop('lowpass', 140, 0.7);
   let muted = false, held = false, then = ctx.currentTime, lifted = 0, popAt = 0, was = 0;
-  let before = 0, strain = 0, kick = 0, flare = 0, offFor = 9, onFor = 0, airtime = 0, landed = 0;
+  let before = 0, strain = 0, kick = 0, flare = 0, offFor = 9, onFor = 0, airtime = 0, landed = 0, waiting = false;
   /** a short shaped breath of noise (the intake gulping, the exhaust letting go) */
   function breath(now: number, f0: number, f1: number, peak: number, dur: number) {
     const src = ctx.createBufferSource(); src.buffer = noise; src.loop = true; const f = ctx.createBiquadFilter(), g = gain(0, engine); f.type = 'bandpass'; f.Q.value = 1.3;
@@ -216,7 +265,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   }
 
   return {
-    drive({ speed, throttle, power, load, slide, rough, traffic = 0, airborne = false, compression = 0, edge = 0, rivals = [], turbineLeads = true }: DriveSound) {
+    drive({ speed, throttle, power, load, slide, rough, traffic = 0, airborne = false, compression = 0, edge = 0, rivals = [], turbineLeads = true, grid = false }: DriveSound) {
       const now = ctx.currentTime, dt = Math.min(0.1, Math.max(0, now - then));
       then = now;
       const cut = cornerCut(load, slide);
@@ -234,13 +283,19 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       airtime = airborne ? airtime + dt : 0; landed *= Math.exp(-4 * dt);
       const flying = airtime > 0.1; // a skip over a crest does not count
       flare += ((flying && throttle > 0.3 ? 0.14 : 0) - flare) * (1 - Math.exp(-9 * dt)); // nothing under it: the engines run free
+      if (waiting && !grid && speed < 8) { strain = 1; thud(now, 84, 36, 0.42, 0.55); breath(now, 140, 520, 0.3, 0.6); } // the leash comes off
+      waiting = grid;
+      roomSend.gain.setTargetAtTime(grid ? 0.55 : 0.18 + 0.2 * edge * smooth(speed, 10, 40), now, grid ? 0.1 : 0.7);
       for (const g of echoes) g.gain.setTargetAtTime(0.08 + 0.2 * edge * smooth(speed, 10, 40), now, 0.12);
       let revved = 0;
       for (const u of units) {
         const pedal = u.revs(throttle, cut, dt), quick = u.turbine(throttle, cut, dt); revved += pedal / units.length;
         u.road += (roadRevs(fast) - u.road) * (1 - Math.exp(-7 * dt));
+        const free = u.free(throttle, 0, dt), surge = u.flutter * (grid || speed < 6 ? 0.028 : 0.009); // straining: it never quite holds still
+        const byRoad = launchRevs(Math.min(1.05, free + kick), u.road, speed);
         // whichever layer leads takes the throttle's revs, blip and free-running; the other one reads the road
-        const base = turbineLeads ? u.road : pedal, rpm = Math.min(1.05, turbineLeads ? u.road : pedal + kick + flare);
+        const base = turbineLeads ? byRoad : pedal, rpm = Math.max(IDLE * 0.9, Math.min(1.05, (turbineLeads ? byRoad : pedal + kick + flare) + surge));
+        const floored = clamp01((pedal - IDLE) / (FULL - IDLE)); // how far the pedal is down, however fast the car is going
         const on = clamp01((base - IDLE) / (FULL - IDLE)), brush = turbineLeads ? 0.86 + 0.14 * clamp01((pedal - IDLE) / (FULL - IDLE)) : 1;
         const spin = (Math.min(1.05, quick + kick + flare) - IDLE) / (FULL - IDLE);
         if (now >= u.next) { u.next = now + 0.09 + Math.random() * 0.16; u.flutter = Math.random() * 2 - 1; } // held flat out it still never sits perfectly still
@@ -254,10 +309,21 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
         u.tone.frequency.setTargetAtTime(1100 + on * (2600 - 800 * m) + rpm * (1000 - 400 * m) + strain * 700, now, 0.1);
         u.push.gain.setTargetAtTime(0.85 + 0.35 * on + (turbineLeads ? 0.3 : 0.65) * strain, now, 0.15);
         const level = (0.019 + 0.03 * on + 0.014 * rpm) * (1.05 + 0.1 * m) * (1 - 0.22 * m * go) * (1 + 0.08 * strain) * (1 - 0.14 * smooth(fast, 0.75, 1)) / Math.sqrt(units.length); // flat out the engine steps back and lets the air come forward
-        u.bus.gain.setTargetAtTime(level * brush * (1 + u.flutter * 0.04), now, 0.07);
+        u.bus.gain.setTargetAtTime(level * brush * (1 + u.flutter * 0.07), now, 0.07);
+        const fire = firing(m > 0.5, rpm), weight = level * brush;
+        u.throat.frequency.setTargetAtTime(190 + 250 * floored + 90 * rpm, now, 0.09); u.throat.gain.setTargetAtTime(2 + 6 * floored + 2 * strain, now, 0.09);
+        u.snarl.frequency.setTargetAtTime(430 + 330 * floored + 120 * rpm, now, 0.09); u.snarl.gain.setTargetAtTime(1 + 4.5 * floored + 2 * strain, now, 0.09);
+        u.growl.frequency.setTargetAtTime(fire / 2, now, 0.04); u.growlDepth.gain.setTargetAtTime(weight * (0.14 + 0.28 * floored), now, 0.09);
+        const bellow = (0.02 + 0.075 * floored + 0.03 * rpm + 0.04 * strain) / Math.sqrt(units.length);
+        u.beat.frequency.setTargetAtTime(fire, now, 0.04); u.gulp.gain.setTargetAtTime(bellow, now, 0.08); u.beatDepth.gain.setTargetAtTime(bellow * 0.9, now, 0.08);
+        u.roar.f.frequency.setTargetAtTime(200 + 260 * floored + 120 * rpm, now, 0.1);
+        // the rattle is worst when all that power has nowhere to go
+        const caged = (1 - smooth(speed, 2, 30)) * (0.45 + 0.55 * floored) + 0.35 * strain + 0.25 * rough + 0.5 * landed;
+        const shake = (0.13 * caged) / Math.sqrt(units.length);
+        u.buzz.frequency.setTargetAtTime(fire / 4, now, 0.04); u.chop.gain.setTargetAtTime(shake, now, 0.08); u.buzzDepth.gain.setTargetAtTime(shake, now, 0.08);
         u.rough.gain.setTargetAtTime(level * (3.5 + 4 * (1 - on)), now, 0.1); // lumpier off the power than on it
         u.sub.frequency.setTargetAtTime(Math.max(28, firing(true, rpm) / 2), now, 0.05);
-        u.subGain.gain.setTargetAtTime(m * m * (0.25 + 0.35 * on) * (1 - 0.2 * go) * (1 + 0.6 * strain), now, 0.08); // the deep note eases a little as it pulls
+        u.subGain.gain.setTargetAtTime((0.3 + 0.55 * m * m) * (0.35 + 0.5 * on) * (0.65 + 0.35 * floored) * (1 - 0.15 * go) * (1 + 0.6 * strain), now, 0.08); // the deep note eases a little as it pulls
         u.intake.f.frequency.setTargetAtTime(firing(m > 0.5, rpm) * (m > 0.5 ? 3 : 2), now, 0.05);
         u.intake.g.gain.setTargetAtTime(on * on * rpm * 0.35, now, 0.07);
         // the turbine: either quick on the throttle, or (the other way about) weight and pitch from speed, only brushed by it
@@ -292,7 +358,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       if (speed > 18 && now >= passAt) { passAt = now + 0.9 + Math.random() * 2.6; buffet(now, s * (0.09 + 0.24 * Math.random())); }
       hiss.g.gain.setTargetAtTime(Math.max(0, slide - 0.2) * 0.16, now, 0.06);     // rear stepping out
       rumble.g.gain.setTargetAtTime(rough * Math.min(1, speed / 30) * 0.32, now, 0.08); // bumps through the cushion
-      others(now, dt, rivals, turbineLeads);
+      others(now, dt, rivals, turbineLeads, grid);
       void traffic; void power;
     },
     /**

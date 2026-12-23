@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cornerCut, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
+import { cornerCut, launchRevs, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
 import { ENGINE_MODELS } from '../src/core/models.ts';
 
 test('engine stats decide the sound: heavy shove is muscle car, long legs are race V6', () => {
@@ -41,4 +41,11 @@ test('flipped: the turbine stays low however hard it is revved, and road revs cl
   assert.ok(spoolNote(5, 1, 1) < 320);
   assert.ok(spoolNote(1, 0.5, 0) > spoolNote(0, 0.5, 0) * 1.6);
   assert.ok(roadRevs(0) < 0.2 && roadRevs(0.3) > 0.4 && roadRevs(1) <= 0.9);
+});
+
+test('engines on road speed still rev on the line, and a corner at pace does not sag', () => {
+  assert.ok(launchRevs(0.88, 0.14, 0) > 0.85);
+  assert.equal(launchRevs(0.88, 0.75, 55), 0.75);
+  assert.equal(launchRevs(0.2, 0.75, 55), 0.75);
+  assert.equal(launchRevs(0.14, 0.14, 0), 0.14);
 });

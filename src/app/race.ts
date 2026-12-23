@@ -455,7 +455,8 @@ export function startRace(o: RaceOptions) {
       for (let i = 0; i < N; i++) if (i !== pi) placeCar(i, a, wdt, paused, false);
       if (!paused) {
         const load = Math.abs(car.steer) * Math.min(1, Math.max(0, (speed - 9) / 17));
-        audio?.drive({ speed: wdt > 0 ? speed : 0, throttle: wdt > 0 ? car.throttle : 0, power: car.power, load, slide: car.slide, rough: roughness(TRACK, car.s, car.lat) * (car.airborne ? 0 : 1), airborne: car.airborne, compression: car.compression, edge: Math.max(0, Math.min(1, (Math.abs(car.lat) - halfAt(TRACK, car.s) + 5) / 4)), rivals: wdt > 0 ? around() : [], turbineLeads: prefs.turbine });
+        const grid = race.countdown > 0; // held on the line: the pedal revs the car though it cannot move it
+        audio?.drive({ speed: wdt > 0 ? speed : 0, grid: grid && wdt > 0, throttle: wdt > 0 ? (grid ? Math.max(0, o.read().throttle) : car.throttle) : 0, power: car.power, load, slide: car.slide, rough: roughness(TRACK, car.s, car.lat) * (car.airborne ? 0 : 1), airborne: car.airborne, compression: car.compression, edge: Math.max(0, Math.min(1, (Math.abs(car.lat) - halfAt(TRACK, car.s) + 5) / 4)), rivals: wdt > 0 ? around() : [], turbineLeads: prefs.turbine });
         const order = standings(), pos = order.indexOf(car) + 1;
         $('speed').textContent = String(Math.round(speed * 3.6)); doll.update(car.dmg);
         boardClock -= dt; if (boardClock <= 0) { boardClock = 0.5; boardInfo = { lap: `LAP ${Math.max(1, order[0].lap)}/${LAPS}`, rows: order.slice(0, 6).map((c, i) => `${String(i + 1).padStart(2)}  ${c === car ? 'YOU' : (names.get(c.id) ?? '').toUpperCase().slice(0, 13)}`) }; }
