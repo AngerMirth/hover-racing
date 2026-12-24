@@ -17,14 +17,17 @@ import { createHome } from '../art/home.ts';
 import { defaultHome, readHomes, type HomeSave } from '../home/grid.ts';
 import { createDecor } from './decor.ts';
 import { createCreator } from './creator.ts';
-import { readLook } from '../art/people.ts';
+import { HAIR_COLOURS, SKIN_TONES, readLook } from '../art/people.ts';
 import { DEFAULT_WEAR } from '../art/wardrobe.ts';
 import { createStory, storyField } from './story.ts';
 import { OWNER_LOOK, RIVALS, createSetup, suitNamed, type SetupResult } from './newcareer.ts';
 import { BUSH } from '../race/bush.ts';
 import { createInput } from './input.ts';
 import { fpsPref, renderScale, setFpsPref, startRace } from './race.ts';
-import { type Broken, type Damage, brokenParts, mergeBroken, rebuildCost, repairPlan } from '../race/damage.ts';
+import { type Broken, type Damage, brokenParts, describe, mergeBroken, rebuildCost, repairPlan } from '../race/damage.ts';
+import { createAfterPanel } from './aftermath.ts';
+import { createPodium, type Podium, type PodiumGuest, type PodiumRole } from '../art/podium.ts';
+import { rivalMood, setting, type AfterFacts, type Speaker } from '../world/aftermath.ts';
 import { fieldEdge, paceIndex, updateIndex } from '../core/adaptive.ts';
 import { parLap } from '../race/par.ts';
 import { KESTREL } from '../race/kestrel.ts';
@@ -54,7 +57,7 @@ const WHERE_ICON: Record<WhereKind, string> = {
 };
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
-import { noteClashes } from '../world/rival.ts';
+import { HEAVY, noteClashes } from '../world/rival.ts';
 import { addRepairs, ensureAssets, ensureEcon, nextBill, settleTerms, syncMoney, accessOf, crewOf, payDay, raceFacts, reportLine, moneyWarnings, endingDeals } from '../world/finance.ts';
 import { createCompare, withPart } from './compare.ts';
 import { createFinance } from './financeWin.ts';
@@ -147,7 +150,7 @@ async function start() {
   type SayOpts = { look?: LookTarget; talk?: boolean };
   let unsaid: [Line, SayOpts] | null = null; // said while the player is somewhere else (or the car is being configured, and she is out of the picture): kept for when they are next in the garage
   /** she only speaks to someone who is in the garage with her: not from across the facility */
-  const inGarage = () => !race && !homeOn && (!d3 || roomNow === 'garage');
+  const inGarage = () => !race && !homeOn && !after && (!d3 || roomNow === 'garage');
   let wasInGarage = false, greetAt = 0;
   const say = (l: Line, o: SayOpts = {}) => {
     if (inspect || !inGarage()) { unsaid = [l, o]; return; }
@@ -253,12 +256,12 @@ async function start() {
   }
   tap('roomback', () => setFocus(null));
   addEventListener('keydown', (e) => { if (e.code !== 'Escape' || race || paused || !inspect) return; e.stopImmediatePropagation(); e.preventDefault(); openPanel(null); }, true);
-  addEventListener('keydown', (e) => { if (e.code !== 'Escape' || race || !d3 || inspect || paused || !roomNow) return; e.stopPropagation(); e.preventDefault(); if (panel) openPanel(null); else setFocus(null); }, true);
+  addEventListener('keydown', (e) => { if (e.code !== 'Escape' || race || after || !d3 || inspect || paused || !roomNow) return; e.stopPropagation(); e.preventDefault(); if (panel) openPanel(null); else setFocus(null); }, true);
 
   // ---- camera: the workshop pose (drag to turn the car on its cradles) or the free Inspect camera (drag to orbit, wheel to zoom, car hovers)
   const el = renderer.domElement;
   let drag: { x: number; y: number } | null = null;
-  el.addEventListener('pointerdown', (e) => { if (race || paused || homeOn) return; drag = { x: e.clientX, y: e.clientY }; spin = false; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointerdown', (e) => { if (race || paused || homeOn || after) return; drag = { x: e.clientX, y: e.clientY }; spin = false; el.setPointerCapture(e.pointerId); });
   el.addEventListener('pointermove', (e) => {
     if (!drag || paused) return;
     if (inspect) { yaw -= (e.clientX - drag.x) * 0.008; pitch = Math.min(1.45, Math.max(-0.02, pitch + (e.clientY - drag.y) * 0.006)); } else carYaw += (e.clientX - drag.x) * 0.01;
@@ -266,13 +269,13 @@ async function start() {
   });
   let downAt: { x: number; y: number } | null = null; const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   const HOTS = ['hot-track', 'hot-standings', 'hot-configure', 'hot-report', 'hot-store', 'hot-fin'];
-  const overMech = (e: PointerEvent) => { if (!d3 || inspect || race || homeOn) return false; const b = el.getBoundingClientRect(); ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(ndc, camera); return dio.pick(ray); };
+  const overMech = (e: PointerEvent) => { if (!d3 || inspect || race || homeOn || after) return false; const b = el.getBoundingClientRect(); ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(ndc, camera); return dio.pick(ray); };
   el.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY }; });
   const rayAt = (e: PointerEvent) => { const b = el.getBoundingClientRect(); ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(ndc, camera); return ray; };
-  const roomAt = (e: PointerEvent): RoomId | null => (d3 && !inspect && !race && !homeOn ? dio.pickRoom(rayAt(e)) : null);
+  const roomAt = (e: PointerEvent): RoomId | null => (d3 && !inspect && !race && !homeOn && !after ? dio.pickRoom(rayAt(e)) : null);
   /** the button whose object is under the pointer (only buttons on screen count, so a click always does what a visible button says) */
   const hotAt = (e: PointerEvent): string | null => {
-    if (!d3 || inspect || confP > 0 || race || homeOn) return null;
+    if (!d3 || inspect || confP > 0 || race || homeOn || after) return null;
     const ids = HOTS.filter((id) => getComputedStyle($(id)).display !== 'none').map((id) => id.slice(4)), hit = dio.pickHot(rayAt(e), ids); return hit ? `hot-${hit}` : null;
   };
   const hover = (hot: string | null) => { for (const id of HOTS) $(id).classList.toggle('hov', id === hot); };
@@ -339,11 +342,67 @@ async function start() {
     const me = save.career.driver.id, grid = wk?.quali ? wk.quali.order.indexOf(me) + 1 : 0, mine = field.field.find((f) => f.name === 'You'); if (mine) mine.entry.crew = crewOf(save);
     return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, edge, field, season: { onRace: ({ order, dnf, repairs, dmg, sim }: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage; sim?: RaceState }) => {
       if (dmg) noteRepair(dmg);
+      const table = () => leagueStandings(save.world!, currentSeason(save.world!), lid), had = table().find((x) => x.driverId === me)?.points ?? 0;
       const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; if (sim) noteClashes(save.world, me, sim.events); if (repairs && repairs.cost > 0) addRepairs(save, yr, nr.round.id, repairs.cost);
       const pay = sim ? payDay(save, nr.round.id, raceFacts(sim, me, grid || sim.cars.length), yr) : null; markDirty();
       const rows = leagueStandings(r.world, currentSeason(r.world), lid), at = rows.findIndex((x) => x.driverId === me);
+      if (sim) { // kept for the scene after the race
+        const w = r.world, place = order.indexOf(me) + 1, rid = w.rivalId, rc = sim.cars.find((c) => c.id === rid), mc = sim.cars.find((c) => c.id === me), total = (c: typeof rc) => (c?.finished ? c.lapTimes.reduce((a, b) => a + b, 0) : null), mine2 = total(mc), theirs = total(rc);
+        const rp = rid ? order.indexOf(rid) + 1 : 0;
+        pendingAfter = { dmg: dmg ?? null, f: {
+          place: place || null, start: grid || sim.cars.length, of: sim.cars.length, round: nr.round.name, circuit: layout.name, seed: yr * 100 + configOf(w).calendar.findIndex((x) => x.id === nr.round.id),
+          top: order.slice(0, 3).map((id) => ({ id, name: w.drivers[id]?.name ?? '', you: id === me, rival: id === rid })),
+          rival: rid && rc ? { name: w.drivers[rid].name, place: rp || null, gap: mine2 !== null && theirs !== null ? mine2 - theirs : null, clashed: sim.events.some((e) => e.kind === 'contact' && e.cars.includes(me) && e.cars.includes(rid) && Number(e.detail) >= HEAVY) } : null,
+          damage: dmg ? describe(dmg, build()) : [], repairs: repairs?.cost ?? 0, pits: repairs?.pits ?? 0, money: pay?.lines ?? [], total: pay?.total ?? 0, notes: pay?.notes ?? [],
+          champ: { pos: at + 1, of: rows.length, points: rows[at].points, gained: rows[at].points - had }, seasonOver: currentSeason(r.world).status === 'complete',
+        } };
+      }
       return `${pay ? `${reportLine(pay)} ` : ''}${repairs && (repairs.pits || repairs.cost) ? `Pit stops: ${repairs.pits}. Repairs ${money(repairs.cost)}, billed with the quarterly costs. ` : ''}Championship: ${rows[at].points} points, ${ord(at + 1)} of ${rows.length}.${currentSeason(r.world).status === 'complete' ? ' That was the last round of the season.' : ''}`;
     } } };
+  }
+  // ---- after the race: the podium for a top-three finish, the trackside garage otherwise. Nothing to do but watch, then go home.
+  let pendingAfter: { f: AfterFacts; dmg: Damage | null } | null = null, after: { f: AfterFacts; podium: Podium | null } | null = null, cheers: HTMLAudioElement[] = [];
+  const panelAfter = createAfterPanel($('shop'), () => sweep(closeAfter));
+  function openAfter(f: AfterFacts, dmg: Damage | null) {
+    closeAfter(true);
+    const w = save.world!, me = save.look ? readLook(save.look) : readLook(null), rival = save.story?.rivalLook ? readLook(save.story.rivalLook) : RIVALS[0].look;
+    const names: Record<Speaker, string> = { owner: 'Team owner', mechanic: 'Lead mechanic', rival: f.rival?.name ?? 'Rival' };
+    clearScreen(); document.body.classList.add('aftering'); bubble.classList.remove('show'); show(); modeUi();
+    let podium: Podium | null = null;
+    if (setting(f) === 'podium') {
+      const roles = ['first', 'second', 'third'] as const, guests: PodiumGuest[] = f.top.map((d, i) => ({ role: roles[i] as PodiumRole, look: d.you ? me : d.rival ? rival : strangerLook(d.id) }));
+      guests.push({ role: 'owner', look: OWNER_LOOK }, { role: 'mechanic' });
+      if (rivalMood(f) && !f.top.some((d) => d.rival)) guests.push({ role: 'rival', look: rival });
+      podium = createPodium(f.place === 1 ? 'Winner' : 'Podium', `${f.round}  ·  ${f.circuit}`, guests, f.place === 1, f.top.map((d) => (d.you ? 'You' : d.name.split(' ').pop()!))); scene.add(podium.group);
+      if (prefs.sound) cheers = [['applause', 0.5, true], ...(f.place === 1 ? [['win', 0.7, false] as const] : [])].map(([n, v, loop]) => { const a = new Audio(`sound/${n}.mp3`); a.volume = v as number; a.loop = loop as boolean; void a.play().catch(() => {}); return a; });
+    } else {
+      dio.setVenue('circuit'); modeUi(); setFocus('garage');
+      dio.setGuests([{ who: 'owner', look: OWNER_LOOK }, ...(rivalMood(f) ? [{ who: 'rival' as const, look: rival }] : [])]);
+      if (dmg) { car?.dispose(); if (car) scene.remove(car.group); car = buildCar(build(), dmg); scene.add(car.group); car.update(t, 1, drive()); } // the car as it came in
+    }
+    after = { f, podium }; panelAfter.open(f, names); resize();
+  }
+  /** `quiet` only clears up, without going anywhere */
+  function closeAfter(quiet = false) {
+    if (!after) return;
+    after.podium?.dispose(); after = null; panelAfter.close(); dio.setGuests(null); document.body.classList.remove('aftering'); camera.clearViewOffset();
+    for (const a of cheers) a.pause(); cheers = [];
+    if (quiet) return;
+    rebuild(); show(); shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); checkFolded();
+  }
+  /** a face and overalls for a driver we have no portrait of, the same every time for the same person */
+  function strangerLook(id: string) {
+    const h = (k: number, n: number) => (hash(k, 7, id) >>> 0) % n, f2 = h(1, 2) === 1, suits = [['#b8433a', '#7e2b25'], ['#2f7d6b', '#1e544a'], ['#6b55a8', '#47386f'], ['#c07a22', '#875314'], ['#3d6fb4', '#294d80'], ['#4a5262', '#2c3240']];
+    const skin = SKIN_TONES[h(2, SKIN_TONES.length)].skin, suit = suits[h(3, suits.length)];
+    return readLook({ body: f2 ? 'female' : 'male', build: ['slight', 'average', 'sturdy'][h(4, 3)], hair: (f2 ? ['bob', 'pony', 'bun', 'long'] : ['crop', 'side', 'quiff', 'curly'])[h(5, 4)], hairColour: HAIR_COLOURS[h(6, HAIR_COLOURS.length)].hair, skin, suit: suit[0], suitD: suit[1], beard: !f2 && h(8, 4) === 0 ? 'stubble' : 'none' });
+  }
+  const headPos = new THREE.Vector3();
+  /** where a speaker's head is on screen, in percent */
+  function speakerAt(who: Speaker) {
+    if (!after) return null;
+    let role: PodiumRole = who; if (who === 'rival') { const i = after.f.top.findIndex((d) => d.rival); if (i >= 0) role = (['first', 'second', 'third'] as const)[i]; }
+    const p = after.podium ? after.podium.head(role, headPos) : dio.speaker(who, headPos);
+    if (!p) return null; p.project(camera); return { x: (p.x * 0.5 + 0.5) * 100, y: (-p.y * 0.5 + 0.5) * 100 };
   }
   // ---- race weekend: garage approval, one flying qualifying lap, final approval, race. The championship fixes the order; the player chooses when to move on.
   const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
@@ -493,6 +552,7 @@ async function start() {
       while (r.cars.some((c) => !c.finished) && r.time < cap && performance.now() - t0 < 14) step(r, r.cars.map((c, i) => ais[i](r, c, c.finished ? 'defensive' : rd.field.field[i].approach, STEP)));
       if (r.cars.some((c) => !c.finished) && r.time < cap) { note.textContent = `Simulating: ${Math.round(r.time)} s of race time`; setTimeout(pump, 0); return; }
       const line = rd.season.onRace({ order: [...r.finishOrder], dnf: r.cars.filter((c) => !c.finished).map((c) => c.id), sim: r, ...(me ? { repairs: { cost: me.repairCost + repairPlan(build(), me.dmg).cost + rebuildCost(build(), me.dmg), pits: me.pits }, dmg: me.dmg } : {}) }), pos = r.finishOrder.indexOf(save.career.driver.id) + 1;
+      pendingAfter = null; // a simulated weekend has no scene to watch
       simming = false; $<HTMLButtonElement>('stand-x').disabled = false; weekendUi(); renderSeason(); checkFolded(); $('s-note').textContent = `Simulated: the AI drove your car to ${pos ? `${pos}${['st', 'nd', 'rd'][pos - 1] ?? 'th'} place` : 'a non-finish'}. ${line}`;
     };
     pump();
@@ -514,7 +574,7 @@ async function start() {
     $('rc-skip').textContent = 'Getting the circuit ready…'; const card = $('racecard'); card.classList.remove('ready', 'plain'); card.hidden = false;
   }
   function go(ai: boolean, round = false, qual = false, practice = false) {
-    race?.dispose(); lastAi = ai; setPause(false); seasonRace = round; qualiOpen = qual && !practice; $('again').hidden = round; $('leave').textContent = practice ? 'Leave' : qual ? 'Back to the garage' : round ? 'Back to HQ' : 'Leave the track'; $('quit').textContent = qual ? 'Abandon the lap (no time)' : 'Leave the track'; $('results').querySelector('strong')!.textContent = 'Run complete';
+    race?.dispose(); lastAi = ai; setPause(false); seasonRace = round; qualiOpen = qual && !practice; $('again').hidden = round; $('leave').textContent = practice ? 'Leave' : qual ? 'Back to the garage' : round ? 'Continue' : 'Leave the track'; $('quit').textContent = qual ? 'Abandon the lap (no time)' : 'Leave the track'; $('results').querySelector('strong')!.textContent = 'Run complete';
     const rd = round ? seasonRound() : null, solo = qual && rd ? (() => { const me = rd.field.field.find((f) => f.name === 'You')!; return { entry: { cars: [me.entry], drivers: [me.driver], relations: [] }, field: [me] }; })() : null;
     $('race').hidden = false; $('racecanvas').append(el);
     raceWhere = [qual ? 'quali' : 'race', (rd ? rd.layout : CIRCUITS[testCircuit] ?? KESTREL).name, practice ? (qual ? 'Practice qualifying' : 'Practice race') : qual ? 'Qualifying' : round ? 'Race' : 'Test run'];
@@ -562,7 +622,7 @@ async function start() {
   }
   /** wherever this save had got to in the opening */
   const resumeStory = () => { if (save.story?.step === 'setup') openSetup(); else if (save.story?.step === 'race') startStory(); };
-  function leave() { if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(); if (was) shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); checkFolded(); }
+  function leave() { if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(); if (was) shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); if (was && pendingAfter) { const p = pendingAfter; pendingAfter = null; openAfter(p.f, p.dmg); } else checkFolded(); }
   function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(renderScale()); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
@@ -647,7 +707,7 @@ async function start() {
   addEventListener('keydown', (e) => { if (e.code === 'Backquote' && !e.repeat && !(e.target as HTMLElement).closest('textarea, input, select')) dbgOpen(!dbg.classList.contains('open')); });
   /** leaves whatever is on screen without recording anything, so a jump from the panel never costs a result */
   function clearScreen() {
-    starting++; $('racecard').hidden = true; qualiOpen = false; story = null; setup.close(); $('newcareer').hidden = true;
+    starting++; closeAfter(true); $('racecard').hidden = true; qualiOpen = false; story = null; setup.close(); $('newcareer').hidden = true;
     if (race) { race.dispose(); race = null; $('race').hidden = true; seasonRace = false; }
     setPause(false); closeStandings(true); fin.close(); spons.close(); if (homeOn) setHome(false);
     openPanel(null); confP = 0; awayAtHq = false;
@@ -656,6 +716,16 @@ async function start() {
   const toRoom = (room: RoomId) => { const need = { garage: 0, staff: 1, inventory: 2, office: 3, lab: 4 }[room]; toHq(); if (facility < need) setFacility(need); setFocus(room); };
   /** the garage in whichever place the season has the team (HQ or trackside) */
   const toGarage = () => { clearScreen(); show(); modeUi(); if (!atEvent()) setFocus('garage'); };
+  /** the post-race scene with made-up results, so it can be looked at without racing; nothing is recorded */
+  let samples = 0;
+  function sampleAfter(place: number) {
+    const w = save.world!, me = save.career.driver.id, rid = w.rivalId || 'rival', rivalName = w.drivers[rid]?.name ?? RIVALS[0].name, others = Object.values(w.drivers).filter((d) => d.id !== me && d.id !== rid).slice(0, 3);
+    const top = [others[0], others[1], others[2]].map((d, i) => ({ id: d?.id ?? `x${i}`, name: d?.name ?? 'Driver', you: false, rival: false }));
+    if (place <= 3) top[place - 1] = { id: me, name: 'You', you: true, rival: false }; top[place === 1 ? 1 : 0] = { id: rid, name: rivalName, you: false, rival: true };
+    openAfter({ place, start: 9, of: 16, round: 'Sample round', circuit: 'Debug circuit', seed: samples++, top, rival: { name: rivalName, place: place === 1 ? 2 : 1, gap: 0.8, clashed: place > 3 },
+      damage: place > 3 ? ['Front wing damaged', '1 emitter weak'] : [], repairs: place > 3 ? 18000 : 0, pits: 0, money: [{ label: 'Prize money', amount: 40000 }], total: 40000, notes: [], champ: { pos: 4, of: 16, points: 31, gained: 12 }, seasonOver: false },
+      place > 3 ? { em: [1, 0.6, 1, 1, 1, 1, 1, 1], aero: { frontWing: 0.4 }, ctl: 1 } : null);
+  }
   /** travels to the next round if the team is at HQ (this is a real step in the season) */
   function toTrack(): boolean {
     toGarage();
@@ -668,7 +738,7 @@ async function start() {
   const PLACES: [string, [string, () => void][]][] = [
     ['HQ', [['Whole HQ', toHq], ['Garage', () => toRoom('garage')], ['Staff room', () => toRoom('staff')], ['Inventory', () => toRoom('inventory')], ['Office', () => toRoom('office')], ['R&D lab', () => toRoom('lab')], ['Home', () => { toHq(); setHome(true); }]]],
     ['Garage screens', [['Configure car', () => { toGarage(); openPanel('configure'); }], ['Standings', () => { toGarage(); openStandings(); }]]],
-    ['Race weekend', [['Trackside garage', () => toTrack()], ['Practice qualifying', () => practice(true)], ['Practice race', () => practice(false)]]],
+    ['Race weekend', [['Trackside garage', () => toTrack()], ['Practice qualifying', () => practice(true)], ['Practice race', () => practice(false)], ['After a race: podium', () => sampleAfter(2)], ['After a race: garage', () => sampleAfter(7)]]],
     ['Test runs', [['Drive: Kestrel Ridge', () => testRun(0)], ['Drive: Proving Loop', () => testRun(1)], ['AI drives: Kestrel', () => testRun(0, true)], ['AI drives: Proving', () => testRun(1, true)]]],
     ['The opening', [['Create driver and rival', openSetup], ['Opening race', () => startStory()], ['Crash cut-scene', () => startStory(true)]]],
     ['Other', [['Handbook', () => { dbgOpen(false); book.open(); }]]],
@@ -726,6 +796,7 @@ async function start() {
   let whereKey = '';
   function whereNow(): [WhereKind, string, string] {
     if (!$('race').hidden) return raceWhere;
+    if (after) return ['trackside', after.f.circuit, after.podium ? 'Podium' : 'Trackside garage'];
     const w = save.world!, team = w.teams[w.drivers[save.career.driver.id]?.teamId ?? '']?.name ?? 'Your team', nr = nextRound(w), away = nr ? circuitName(nr.round.circuit) : team;
     if (homeOn) return creator.active() ? ['person', 'Home', 'Your character'] : decor.active() ? ['home', home.plan.name, 'Decorating'] : ['home', home.plan.name, 'Home'];
     if (inspect) return ['setup', atEvent() ? away : 'Headquarters', panel === 'report' ? 'Build report' : 'Car setup'];
@@ -753,6 +824,11 @@ async function start() {
     }
     if (paused || !car) { if (paused) renderer.render(scene, camera); return; }
     t += dt; if (spin && inspect) yaw += dt * 0.22;
+    if (after?.podium) {
+      const cw = el.clientWidth, ch = el.clientHeight; wasInGarage = false; if (!cw || !ch) return;
+      dio.show(false); bay.group.visible = false; stands.visible = false; stage.catcher.visible = false; car.group.visible = false; stage.bayLight(0); stage.key.intensity = LIGHT.keyPower;
+      after.podium.update(t, dt, rm.matches); after.podium.frame(camera, cw, ch, panelAfter.width() / 2, rm.matches ? 0 : t); renderer.render(scene, camera); panelAfter.update(dt, speakerAt); return;
+    }
     const step01 = rm.matches || !d3 ? 1 : dt / 0.8;
     confP = Math.max(0, Math.min(1, confP + (inspect ? step01 : -step01))); sideK += ((panel ? 1 : 0) - sideK) * Math.min(1, dt * 6);
     car.update(t, dt, drive()); stage.key.intensity = LIGHT.keyPower * (inspect ? 1 : (0.95 + (((window as unknown as { __hover: { sunLock?: number } }).__hover.sunLock ?? shop.sun(t)) - 0.95) * (d3 ? 0.3 : 1)) / 0.95); if (confP < 1) shop.update(t);
@@ -760,6 +836,7 @@ async function start() {
     if (d3) {
       car.group.position.copy(DIO.car); car.group.rotation.y = carYaw + DIO.az; dio.setCar(car.group);
       if (cw && ch) placeCamera(cw, ch); dio.setViewer(camera.position);
+      if (after && cw && ch) camera.setViewOffset(cw, ch, panelAfter.width() / 2, 0, cw, ch); // keep the company clear of the card
     } else if (inspect) { car.group.position.set(0, 0, 0); car.group.rotation.y = 0; camera.position.set(Math.sin(yaw) * Math.cos(pitch) * dist, 0.75 + Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist); camera.lookAt(0, 0.75, 0); }
     else { camera.position.set(0, 2.05, 9.4); camera.rotation.set(0, 0, 0); car.group.position.set(-1.15, 0, 0); car.group.rotation.y = carYaw; }
     if (bubble.classList.contains('show')) placeBubble();
@@ -781,6 +858,7 @@ async function start() {
     stands.position.copy(car.group.position); stands.rotation.y = car.group.rotation.y;
     stepStandings(dt);
     drawGarage();
+    if (after) panelAfter.update(dt, speakerAt);
   });
 }
 start().catch((e) => { const l = $('loading'); l.hidden = false; l.textContent = 'The 3D view could not start. Check that hardware acceleration is on in your browser, then reload.'; console.error(e); });

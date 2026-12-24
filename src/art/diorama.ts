@@ -11,6 +11,8 @@ import { buildPits } from './pits.ts';
 import { INK, PALETTE } from './tokens.ts';
 import { type ArmGoal } from './figure.ts';
 import { createPerson } from './person.ts';
+import { actor, type Actor } from './podium.ts';
+import type { AvatarLook } from './people.ts';
 import { advancePhase } from './gait.ts';
 import type { HairStyle } from './people.ts';
 import { GESTURES, blink, flyby, glance, hash, idleGesture, gesturePose, lampSway, sun, type Gesture } from './life.ts';
@@ -229,6 +231,9 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight, c
   };
   drawScreen(0);
   let screenAt = -1, lookAtCache: THREE.Vector3 | null = null; void lookAtCache;
+  // ---------- after a race: the owner and perhaps the rival drop into the trackside garage, and the mechanic stops to talk
+  const GUEST = { owner: [-2.75, 1.55], mechanic: [-1.45, 2.55], rival: [1.55, 2.6] } as const;
+  let guests: { who: 'owner' | 'rival'; p: Actor; seed: number }[] | null = null, wide: { tx: number; ty: number; tz: number; f: number } | null = null;
   // ---------- staff in the wing: each keeps a station and cycles through idle actions (no walking)
   let lvlT = 0, lvlV = 0; const tv = v3();
   type Station = { x: number; z: number; yaw: number; look: THREE.Vector3; y?: number };
@@ -277,6 +282,15 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight, c
     /** the car the room is built around (the spots and the walking route are relative to it) */
     setCar(o: THREE.Object3D) { carObj = o; },
     setContext(c: Context) { ctx = c; },
+    /** who has come to the garage after a race; null sends them away again */
+    setGuests(list: { who: 'owner' | 'rival'; look: AvatarLook }[] | null) {
+      for (const g of guests ?? []) g.p.group.removeFromParent();
+      // move in close enough to see faces, and back out afterwards
+      if (list && !wide) { wide = ROOMS[0].cam; ROOMS[0].cam = { tx: -0.5, ty: 0.9, tz: 1.7, f: 0.66 }; } else if (!list && wide) { ROOMS[0].cam = wide; wide = null; }
+      guests = list && list.map((g, i) => { const p = actor(g.look); p.group.scale.setScalar(figH); root.add(p.group); return { who: g.who, p, seed: 37 + i * 13 }; });
+    },
+    /** just above a head in that company, for their words */
+    speaker(who: 'owner' | 'mechanic' | 'rival', out: THREE.Vector3) { const p = who === 'mechanic' ? mech : guests?.find((g) => g.who === who)?.p; if (!p) return null; p.group.updateMatrixWorld(true); p.head().getWorldPosition(out); out.y += 0.45; return out; },
     show(on: boolean) { root.visible = on; },
     update(t: number) {
       const dt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t; if (!root.visible) return; const u = t - t0;
@@ -298,6 +312,12 @@ export function createDiorama(scene: THREE.Scene, key: THREE.DirectionalLight, c
       } else { speed = 0; const s = SPOT[task](); let dy = s.yaw - pos.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); if (greetUntil > t) dy = Math.atan2(viewerPt.x - pos.x, viewerPt.z - pos.z) - pos.yaw, dy = Math.atan2(Math.sin(dy), Math.cos(dy)); pos.yaw += dy * Math.min(1, dt * 5); phase += (Math.abs(dy) > 0.2 ? dt * 3 : 0);
         if (t > until && greetUntil < t) { if (forced) { const f = forced; forced = null; begin(f, t); } else begin(pick(), t); } }
       if (mode === 'walking') { /* speed set above */ } else speed *= 0.5;
+      if (guests) { const [x, z] = GUEST.mechanic; pos.x = x; pos.z = z; pos.yaw = Math.atan2(viewerPt.x - x, viewerPt.z - z) * 0.6; mode = 'doing'; speed = 0; task = 'idle'; forced = null; until = t + 4; }
+      for (const g of guests ?? []) {
+        const [x, z] = GUEST[g.who]; g.p.group.position.set(x, 0, z); g.p.group.rotation.y = Math.atan2(viewerPt.x - x, viewerPt.z - z) * (g.who === 'owner' ? 0.75 : 0.5); g.p.group.updateMatrixWorld(true);
+        const arms: ArmGoal = { kind: g.who === 'rival' ? 'cross' : 'hip' };
+        g.p.animate({ t, dt, seed: g.seed, speed: 0, phase: 0, lean: 0, armL: arms, armR: arms, look: viewerPt, mood: g.who === 'rival' ? 'unimpressed' : 'focused', blink: blink(t, g.seed), gesture: reduced ? null : idleGesture(t, g.seed) });
+      }
       mech.group.position.set(pos.x, 0, pos.z); mech.group.rotation.y = pos.yaw;
       mech.group.updateMatrixWorld(true);
       const g = !reduced && gest && t - gest.t < 1.8 ? { name: gest.name, p: (t - gest.t) / 1.8 } : (gest = null, reduced ? null : idleGesture(u, seed));

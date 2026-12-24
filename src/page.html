@@ -332,6 +332,22 @@ body { background:#0c0f14; }
 #debug .dbg-hint, #dbg-note { font-size:11.5px; color:#8c98ac; margin:10px 0 0; } #dbg-note:empty { display:none; } #dbg-note { color:#ffd27a; }
 #dock[hidden] { display:none; }
 #shop.inspect #roombar > :not(#cashnow, #sponsorbtn), #shop.inspect #roomchips, #shop.inspect #bubble { display:none; }
+/* after a race: the scene, the card and the words, nothing else */
+body.aftering :is(#shop .hot, #roombar, #roomchips, #dock, #hint, #talk, #bubble, #drawer) { display:none !important; }
+#after { position:absolute; inset:0; z-index:6; pointer-events:none; }
+#after .after-card { position:absolute; right:1.6%; top:50%; translate:0 -50%; width:min(31%,21em); min-width:15em; max-height:92%; overflow:auto; box-sizing:border-box; padding:1em 1.1em; pointer-events:auto; z-index:2; }
+#after .after-card h2 { margin:0; font-family:var(--display); font-size:1.7em; line-height:1.05; color:var(--accent); }
+#after .after-sub { margin:.2em 0 .7em; opacity:.75; }
+#after dl { display:grid; grid-template-columns:auto 1fr; gap:.3em .8em; margin:0 0 .9em; font-size:.92em; }
+#after dt { opacity:.6; } #after dd { margin:0; text-align:right; } #after dd.neg { color:#ff8a70; } #after dd.sum { font-weight:700; color:var(--cool); }
+#after .after-card button { width:100%; }
+#after .after-next { position:absolute; inset:0; width:100%; height:100%; background:none !important; border:0; box-shadow:none !important; transform:none !important; pointer-events:auto; cursor:pointer; z-index:1; }
+#after .after-next:focus-visible { outline:2px solid var(--cool); outline-offset:-4px; }
+#after .after-say { position:absolute; translate:-50% -100%; width:max-content; max-width:min(19em,32%); box-sizing:border-box; padding:.55em .8em .65em; background:#fbfaf6; color:var(--ink); border:2px solid var(--ink); border-radius:.9em; line-height:1.35; z-index:1; }
+#after .after-say::after { content:''; position:absolute; left:var(--tail,50%); top:100%; margin-left:-.45em; border:.45em solid transparent; border-top:.6em solid var(--ink); border-bottom:0; }
+#after .after-say small { display:block; font-family:var(--display); font-weight:700; text-transform:uppercase; letter-spacing:.06em; font-size:.72em; opacity:.6; }
+#after[hidden], #after .after-say[hidden], #after .after-next[hidden] { display:none; }
+@container (max-width:700px) { #after .after-card { right:2%; left:2%; top:auto; bottom:2%; translate:0 0; width:auto; max-height:42%; } #after .after-say { max-width:62%; } }
 .hot.hov, #ui .hot:hover { background:rgba(226,163,54,.92) !important; color:#14161c !important; } .hot.hov::before, #ui .hot:hover::before { background:#14161c; }
 #standwin.fly, #standwin.closing { background:transparent; } #standwin.closing { pointer-events:none; }
 #standwin.fly .sw, #standwin.plain .sw { position:fixed; }
