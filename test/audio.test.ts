@@ -1,4 +1,4 @@
-import { ownTone, rivalNote, engineMix, engineNote, TOP_NOTE, turbineCurve } from '../src/app/recorded.ts';
+import { hitLayers, HITS, ownTone, rivalNote, engineMix, engineNote, TOP_NOTE, turbineCurve } from '../src/app/recorded.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cornerCut, launchRevs, EARSHOT, giveWay, ownPitch, rivalReach, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
@@ -87,4 +87,12 @@ test('the other cars sing a step below yours and never past your top note, even 
   assert.ok(new Set(tones).size > 2 && tones.every((t) => t >= 0.75 && t <= 0.91));
   assert.ok(rivalNote(0.88, 0, 0.9, 1.2) <= TOP_NOTE);
   assert.ok(rivalNote(0.6, 0.5, 0.83, 1) < engineNote(0.6, 0.5));
+});
+
+test('a heavier hit brings in more metal and a deeper knock, and a touch brings none', () => {
+  assert.equal(hitLayers(0).length, 0);
+  assert.deepEqual(hitLayers(0.2).map((l) => l.name), ['base']);
+  assert.deepEqual(hitLayers(1.3).map((l) => l.name), ['base', 'crunch', 'wreck']);
+  assert.ok(hitLayers(1.3)[0].rate < hitLayers(0.2)[0].rate);
+  assert.ok(Object.values(HITS).every((h) => h.secs > 0.3));
 });

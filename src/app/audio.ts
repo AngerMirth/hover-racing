@@ -16,11 +16,13 @@
 import type { EmitterModel, EngineModel } from '../core/models.ts';
 
 import { createAmbience, type Surroundings } from './ambience.ts';
-import { createRecordedAir, createRecordedEngine, createRecordedRival, ownTone, turbineCurve } from './recorded.ts';
+import { createHits, createPitTools, createRecordedAir, createRecordedEngine, createRecordedRival, ownTone, turbineCurve } from './recorded.ts';
 
-export interface DriveSound { /** what is round the car: stands, pit lane, countryside */ world?: Surroundings; speed: number; throttle: number; power: number; load: number; slide: number; rough: number; traffic?: number; airborne?: boolean; /** cushion squashed, 0..1 */ compression?: number; /** close to the edge of the road, where there are things to echo off, 0..1 */ edge?: number; rivals?: RivalSound[]; /** waiting for the lights: everyone is revving */ grid?: boolean }
+export interface DriveSound { /** what is round the car: stands, pit lane, countryside */ world?: Surroundings; /** the car is standing in its box with the crew on it */ pit?: boolean; /** the race is still waiting behind a card: keep quiet */ hold?: boolean; speed: number; throttle: number; power: number; load: number; slide: number; rough: number; traffic?: number; airborne?: boolean; /** cushion squashed, 0..1 */ compression?: number; /** close to the edge of the road, where there are things to echo off, 0..1 */ edge?: number; rivals?: RivalSound[]; /** waiting for the lights: everyone is revving */ grid?: boolean }
 /** Another car, as heard from this one. */
 export interface RivalSound { id: string; muscle: number; dist: number; /** -1 left, 1 right */ pan: number; /** m/s, positive while the gap is shrinking */ closing: number; /** metres in front, negative behind */ ahead: number; throttle: number; /** road speed as a share of the player's flat out */ fast: number }
+/** How many recordings there are to wait for before anything is heard. */
+const RECORDINGS = 5;
 /** Pitch bend of a passing car: well past what real air does, because the real amount hardly reads. */
 export const doppler = (closing: number) => Math.max(0.82, Math.min(1.2, 1 + closing * 0.006));
 /** How one engine sounds. muscle: 0 = high-revving V6 race engine, 1 = big-block muscle car. spool: how fast the revs answer. whistle: 0..1 turbine note on top. */
@@ -118,7 +120,8 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   const out = ctx.createGain(); out.gain.value = 0.64;
   const limiter = ctx.createDynamicsCompressor(); limiter.threshold.value = -10; limiter.knee.value = 12; limiter.ratio.value = 6; limiter.attack.value = 0.004; limiter.release.value = 0.25; // heavy impacts hit hard without clipping
   // two mixes meet at the very end: your car and everything close to it, and the world outside, which has its own tone and space
-  const master = ctx.createDynamicsCompressor(); master.threshold.value = -4; master.knee.value = 4; master.ratio.value = 12; master.attack.value = 0.003; master.release.value = 0.2; master.connect(ctx.destination);
+  const master = ctx.createDynamicsCompressor(); master.threshold.value = -4; master.knee.value = 4; master.ratio.value = 12; master.attack.value = 0.003; master.release.value = 0.2; // nothing is heard until the whole soundscape is ready, then all of it comes up together
+  const curtain = ctx.createGain(); curtain.gain.value = 0; master.connect(curtain); curtain.connect(ctx.destination);
   const trim = ctx.createGain(); trim.gain.value = 0.84; trim.connect(master); limiter.connect(trim);
   const tender = ctx.createBiquadFilter(), shelf = ctx.createBiquadFilter(), top = ctx.createBiquadFilter(); tender.type = 'peaking'; tender.frequency.value = 3200; tender.Q.value = 0.9; tender.gain.value = -5; shelf.type = 'highshelf'; shelf.frequency.value = SHELF; shelf.gain.value = SOFTEN; top.type = 'lowpass'; top.frequency.value = 7000; top.Q.value = 0.5;
   out.connect(tender); tender.connect(shelf); shelf.connect(top); top.connect(limiter);
@@ -297,17 +300,22 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   const behind = ctx.createGain(); behind.connect(outside);
   const world = createAmbience(ctx, behind, air);
   // the crowd is a real recording, published beside the page; without it the rest still plays
-  const loadCrowd = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => world.recording(b));
+  const loadCrowd = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { world.recording(b); arrived++; });
   /** fetch a recording published beside the page; a test or a render hands its own over instead */
   const published = (name: string, load: (data: ArrayBuffer) => Promise<void>) => void fetch(`sound/${name}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status))))).then(load).catch((e) => console.warn(`${name} recording not loaded`, e));
+  let arrived = 0, raised = false, waited = 0; // recordings in, of RECORDINGS
   if (!context) published('crowd', loadCrowd);
   // your engine is a recording too; until it arrives (or if it never does) the made-up one below plays
   const recorded = createRecordedEngine(ctx, curve, shiverLow, bottom, roomSend);
-  const loadEngine = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { recorded.load(b); for (const v of voices) v.tape.load(b); });
+  const loadEngine = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { recorded.load(b); for (const v of voices) v.tape.load(b); arrived++; });
   // and so are the emitters, the turbine and the wind
   const rig = createRecordedAir(ctx, curve, engine);
-  const loadAir = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { rig.load(b); for (const v of voices) v.tape.loadAir(b); });
-  if (!context) { published('engine', loadEngine); published('air', loadAir); }
+  const loadAir = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { rig.load(b); for (const v of voices) v.tape.loadAir(b); arrived++; });
+  // hits sit with your car; so do the crew's tools
+  const hits = createHits(ctx, out), tools = createPitTools(ctx, out);
+  const loadHits = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { hits.load(b); arrived++; });
+  const loadPit = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { tools.load(b); arrived++; });
+  if (!context) { published('engine', loadEngine); published('air', loadAir); published('hits', loadHits); published('pit', loadPit); }
   let muted = false, held = false, then = ctx.currentTime, lifted = 0, popAt = 0, was = 0;
   let before = 0, strain = 0, kick = 0, flare = 0, offFor = 9, onFor = 0, airtime = 0, landed = 0, waiting = false;
   /** a short shaped breath of noise (the intake gulping, the exhaust letting go) */
@@ -323,9 +331,12 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   }
 
   return {
-    drive({ speed, throttle, power, load, slide, rough, traffic = 0, airborne = false, compression = 0, edge = 0, rivals = [], grid = false, world: round }: DriveSound) {
+    drive({ speed, throttle, power, load, slide, rough, traffic = 0, airborne = false, compression = 0, edge = 0, rivals = [], grid = false, world: round, pit = false, hold = false }: DriveSound) {
       const now = ctx.currentTime, dt = Math.min(0.1, Math.max(0, now - then));
       then = now;
+      // after three seconds come up regardless: a recording that will not load must not leave the race silent
+      if (!raised && !hold && (arrived >= RECORDINGS || (waited += dt) > 3)) { raised = true; curtain.gain.setValueAtTime(0, now); curtain.gain.linearRampToValueAtTime(1, now + 1.2); }
+      tools.set(pit, now);
       const cut = cornerCut(load, slide);
       const fast = clamp01(speed / Math.max(1, car.top)); // road speed as a share of flat out: all the thrusters listen to
       // how hard it is pulling right now: hard acceleration, not just an open throttle
@@ -415,7 +426,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       hiss.g.gain.setTargetAtTime(Math.max(0, slide - 0.2) * 0.16, now, 0.06);     // rear stepping out
       rumble.g.gain.setTargetAtTime(rough * Math.min(1, speed / 30) * 0.32, now, 0.08); // bumps through the cushion
       others(now, dt, rivals, grid);
-      if (round) world.update(round, speed, grid, now, dt);
+      if (round && !hold) world.update(round, speed, grid, now, dt);
       // make room: only on the power, and less on the grid where your own revving should lead
       const room2 = 1 - Math.max(0, ...rivals.map((r) => giveWay(r.dist, throttle))) * (grid ? 0.4 : 1);
       // the recording's revs climb over about a second, so you hear it come up through its range; its level answers at once
@@ -432,7 +443,10 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
      * `power` is the closing speed (m/s); `level` lets nearby hits that are not the player's be heard quietly.
      */
     impact(kind: 'car' | 'wall' | 'land', power: number, level = 1) {
-      const t = ctx.currentTime, p = Math.max(0, Math.min(1.4, power / 14)), sc = level * (0.2 + 0.95 * p);
+      const t = ctx.currentTime, p = Math.max(0, Math.min(1.4, power / 14));
+      // the recordings carry the metal; the made-up layers step back to being the weight under it
+      const metal = hits.ready && kind !== 'land', sc = level * (0.2 + 0.95 * p) * (metal ? 0.45 : 1);
+      if (metal) hits.play(p, level, t);
       const env = (g: GainNode, peak: number, decay: number) => { g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0008, t + decay); };
       const burst = (type: BiquadFilterType, f0: number, f1: number, q: number, peak: number, decay: number, delay = 0) => {
         const s = ctx.createBufferSource(); s.buffer = noise; s.loop = true; const f = ctx.createBiquadFilter(), g = gain(0); f.type = type; f.Q.value = q;
@@ -442,15 +456,15 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       const sub = ctx.createOscillator(), sg = gain(0); sub.type = 'sine'; sub.frequency.setValueAtTime(70 + 55 * (1 - p), t); sub.frequency.exponentialRampToValueAtTime(34, t + 0.32); env(sg, 0.7 * sc, 0.38); sub.connect(sg); sub.start(t); sub.stop(t + 0.42);
       burst('bandpass', kind === 'wall' ? 950 : 600, 240, 0.9, 0.55 * sc, 0.12 + 0.12 * p);                       // body
       burst('lowpass', 260, 90, 0.7, 0.45 * sc, 0.45 + 0.5 * p);                                                // rumble tail
-      if (p > 0.3) for (let i = 0; i < 2 + Math.round(p * 4); i++) burst('bandpass', 1900, 1100, 0.7, (0.2 + 0.15 * Math.random()) * sc, 0.03 + 0.04 * Math.random(), i * (0.012 + 0.02 * Math.random())); // crunch and crackle
-      if (p > 0.5 && kind !== 'land') for (const m of [1, 1.51, 2.13]) { const o = ctx.createOscillator(), g = gain(0); o.type = 'triangle'; o.frequency.value = (kind === 'wall' ? 230 : 180) * m * (0.94 + 0.12 * Math.random()); env(g, 0.05 * sc, 0.35 + 0.25 * p); o.connect(g); o.start(t); o.stop(t + 0.7); } // metallic ring
+      if (p > 0.3 && !metal) for (let i = 0; i < 2 + Math.round(p * 4); i++) burst('bandpass', 1900, 1100, 0.7, (0.2 + 0.15 * Math.random()) * sc, 0.03 + 0.04 * Math.random(), i * (0.012 + 0.02 * Math.random())); // crunch and crackle
+      if (p > 0.5 && kind !== 'land' && !metal) for (const m of [1, 1.51, 2.13]) { const o = ctx.createOscillator(), g = gain(0); o.type = 'triangle'; o.frequency.value = (kind === 'wall' ? 230 : 180) * m * (0.94 + 0.12 * Math.random()); env(g, 0.05 * sc, 0.35 + 0.25 * p); o.connect(g); o.start(t); o.stop(t + 0.7); } // metallic ring
       if (kind === 'wall') burst('bandpass', 850, 360, 1.4, 0.16 * sc, 0.3 + 0.3 * p, 0.03);                      // scrape along the barrier
     },
     /** quiet the cars and the wind (a moment held still), or bring them back */
     hush(on: boolean) { for (const g of [engine, outside]) g.gain.setTargetAtTime(on ? 0 : 1, ctx.currentTime, on ? 0.02 : 0.25); },
     /** two soft thumps: a heart going */
     cheer(strength: number) { world.cheer(strength); },
-    loadCrowd, loadEngine, loadAir,
+    loadCrowd, loadEngine, loadAir, loadHits, loadPit,
     gasp(level: number) { world.gasp(level); },
     heartbeat() {
       for (const [delay, peak] of [[0, 0.55], [0.17, 0.36]]) {

@@ -86,9 +86,11 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
   const node = (v: number, to: AudioNode) => { const g = ctx.createGain(); g.gain.value = v; g.connect(to); return g; };
   const all = node(0.42, out); // under the cars: the world is around them, not on top
   // the near stands lean to their side without being squeezed into it: each ear keeps its own crowd, one just quieter
-  const place = ctx.createGain(), split = ctx.createChannelSplitter(2), join = ctx.createChannelMerger(2); place.channelCount = 2; place.channelCountMode = 'explicit'; place.connect(split); join.connect(all);
+  // everything made by the people in the stands goes through here, and dies away softly as they are left behind, whatever is still playing
+  const stand = node(1, all);
+  const place = ctx.createGain(), split = ctx.createChannelSplitter(2), join = ctx.createChannelMerger(2); place.channelCount = 2; place.channelCountMode = 'explicit'; place.connect(split); join.connect(stand);
   const ears = [0, 1].map((c) => { const g = ctx.createGain(); split.connect(g, c); g.connect(join, 0, c); return g; });
-  const spot = (x: number) => { const p = ctx.createStereoPanner(); p.pan.value = x; p.connect(all); return p; }; // one thing, somewhere out there
+  const spot = (x: number, to: AudioNode = all) => { const p = ctx.createStereoPanner(); p.pan.value = x; p.connect(to); return p; }; // one thing, somewhere out there
   /** a level of its own for something that goes round, and the way to start it going (now, or when the recording arrives) */
   const bed = (to: AudioNode, offset = 0, rate = 1, type?: BiquadFilterType, freq = 1000) => {
     const g = node(0, to);
@@ -118,7 +120,7 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
   }
   /** an air horn: two flat notes together, once or twice */
   function horn(when: number, level: number) {
-    const base = 196 + Math.random() * 60, blasts = Math.random() < 0.5 ? 1 : 2, from = spot((Math.random() < 0.5 ? -1 : 1) * (0.35 + Math.random() * 0.6));
+    const base = 196 + Math.random() * 60, blasts = Math.random() < 0.5 ? 1 : 2, from = spot((Math.random() < 0.5 ? -1 : 1) * (0.35 + Math.random() * 0.6), stand);
     for (let i = 0; i < blasts; i++) for (const k of [1, 1.19]) note(when + i * 0.42, 'sawtooth', base * k, base * k * 0.98, 0.24 * level, 0.03, i ? 0.7 : 0.34, 1500, from);
   }
   /** the stands keeping time: claps or drums, sometimes with a shout at the end */
@@ -145,10 +147,12 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
       const lean = s.side * 0.7 * (1 - bump * 0.6);
       ears[0].gain.setTargetAtTime(1 - Math.max(0, lean), now, 0.15); ears[1].gain.setTargetAtTime(1 + Math.min(0, lean), now, 0.15);
       stands = reach;
+      const nearby = s.country ? 0 : grid ? 1 : smooth(s.crowd, 0.04, 0.5);
+      stand.gain.setTargetAtTime(nearby, now, 0.7);
       murmur.g.gain.setTargetAtTime(0.55 * reach, now, 0.3);
       cheerA.g.gain.setTargetAtTime(0.85 * excited * excited * (s.country ? 0 : 1), now, 0.12);
       cheerB.g.gain.setTargetAtTime(0.6 * excited * excited * (s.country ? 0 : 1), now, 0.2);
-      far.g.gain.setTargetAtTime(s.country ? 0 : 0.09 + 0.1 * excited, now, 0.6);
+      far.g.gain.setTargetAtTime(s.country ? 0 : 0.04 + (0.05 + 0.1 * excited) * nearby, now, 0.7); // only a faint murmur is left out on the far side
       for (const b of breeze) b.gain.setTargetAtTime(s.country ? 0.07 : 0.025, now, 0.6);
       if (grid && !opened) { opened = true; horn(now + 0.1, 1); horn(now + 0.9, 0.7); chant(now + 0.3, 0.9); nextChant = now + 7; nextHorn = now + 3; }
       if (!grid) opened = false;
@@ -173,7 +177,7 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
       if (strength <= 0.8) return;
       horn(ctx.currentTime + 0.2, 1); horn(ctx.currentTime + 0.8, 0.8);
       // the whole place going up: two halves of the stand, a hair apart so it is all around
-      if (roar) [1, 0.95].forEach((rate, i) => { const side = spot(i ? 0.8 : -0.8); once(roar!, ctx.currentTime, 0.55 * (0.5 + 0.5 * stands), rate, side); });
+      if (roar) [1, 0.95].forEach((rate, i) => { const side = spot(i ? 0.8 : -0.8, stand); once(roar!, ctx.currentTime, 0.55 * (0.5 + 0.5 * stands), rate, side); });
     },
     /** the whole stand drawing breath at a hit */
     gasp(level: number) { if (level > 0.02) once(crowdBuffer(ctx, 'ooh'), ctx.currentTime + 0.12, 0.9 * clamp01(level)); },
