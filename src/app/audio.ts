@@ -6,7 +6,8 @@
  *  - emitters: a soft wob-wob from the hover cushion, quicker on stiff emitters and deeper on soft ones;
  *  - wind: a quiet steady rush, gusts that swell and drop on each side, and now and then a single buffet blowing past;
  *  - road and hits: slide scrub, rough-ground rumble, impacts;
- *  - the other cars: the nearest few have engines of their own that pan, bend in pitch as they close and pull away, and rush past.
+ *  - the other cars: the nearest few have engines of their own (from the same recordings, a step lower) that pan, bend in pitch as they close and pull
+ *    away, and rush past.
  * What makes it feel alive is that it keeps answering the car: the engine strains when it is pulling hard, kicks when you stamp on the
  * throttle, sighs when you lift, runs free in the air, and the cushion groans when it is squashed.
  * High pitches hurt to listen to, so every note is kept low and the sharp end of the whole mix is turned down. Turned down, not cut off: a
@@ -15,7 +16,7 @@
 import type { EmitterModel, EngineModel } from '../core/models.ts';
 
 import { createAmbience, type Surroundings } from './ambience.ts';
-import { createRecordedAir, createRecordedEngine, turbineCurve } from './recorded.ts';
+import { createRecordedAir, createRecordedEngine, createRecordedRival, ownTone, turbineCurve } from './recorded.ts';
 
 export interface DriveSound { /** what is round the car: stands, pit lane, countryside */ world?: Surroundings; speed: number; throttle: number; power: number; load: number; slide: number; rough: number; traffic?: number; airborne?: boolean; /** cushion squashed, 0..1 */ compression?: number; /** close to the edge of the road, where there are things to echo off, 0..1 */ edge?: number; rivals?: RivalSound[]; /** waiting for the lights: everyone is revving */ grid?: boolean }
 /** Another car, as heard from this one. */
@@ -238,15 +239,16 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
     // left and right by the speakers, ahead and behind by its tone: most of an engine is too deep for headphone tricks to place
     const place = pan(0), out2 = ctx.createBiquadFilter(); out2.type = 'lowshelf'; out2.frequency.value = 200; out2.gain.value = 0; out2.connect(place);
     const level = gain(0, out2), far = ctx.createBiquadFilter(); far.type = 'lowpass'; far.frequency.value = 900;
-    // their own voice: a raspy edge where yours is quietest, and a fast flutter the ear picks out of your steady roar
+    // their own voice: a raspy edge where yours is quietest
     const rasp = ctx.createBiquadFilter(); rasp.type = 'peaking'; rasp.frequency.value = 680 + (i % 3) * 70; rasp.Q.value = 1; rasp.gain.value = 10;
-    const flap = ctx.createGain(); flap.gain.value = 1; far.connect(rasp); rasp.connect(flap); flap.connect(level);
-    const beat = ctx.createOscillator(), depth = ctx.createGain(); beat.frequency.value = 9.5 + i * 0.9; depth.gain.value = 0.42; beat.connect(depth); depth.connect(flap.gain); beat.start();
+    far.connect(rasp); rasp.connect(level);
     const kinds = (['pull', 'v6'] as const).map((kind) => { const src = ctx.createBufferSource(); src.buffer = buffers[kind] ??= pulseLoop(ctx, kind); src.loop = true; const g = gain(0, far); src.connect(g); src.start(0, 0.23 + i * 0.41); return { kind, src, g }; });
     out2.connect(roomSend);
     const nozzle = gain(0, out2), dull = ctx.createBiquadFilter(); dull.type = 'lowpass'; dull.frequency.value = 640; dull.connect(nozzle);
-    const whistle = ctx.createOscillator(); whistle.setPeriodicWave(v12); whistle.frequency.value = 110; whistle.connect(dull); whistle.start();
-    return { id: '', level, far, out: out2, place, kinds, nozzle, whistle, rpm: IDLE };
+    const whistle = ctx.createOscillator(), hush = ctx.createGain(); whistle.setPeriodicWave(v12); whistle.frequency.value = 110; whistle.connect(hush); hush.connect(dull); whistle.start();
+    // and the recordings, once they have arrived, in place of the made-up voice
+    const tape = createRecordedRival(ctx, far, dull, i * 0.41);
+    return { id: '', level, far, out: out2, place, kinds, nozzle, dull, whistle, hush, tape, rpm: IDLE };
   });
   const tempers = new Map<string, { want: number; until: number }>(); // each driver on the grid blipping to their own nerves
   const sides2 = new Map<string, number>(); // whether each car was in front or behind, to hear it go by
@@ -267,10 +269,12 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       if (grid && now >= t.until) { const stab = t.want < 0.4; t.want = stab ? 0.5 + Math.random() * 0.46 : IDLE + Math.random() * 0.14; t.until = now + (stab ? 0.14 + Math.random() * 0.45 : 0.1 + Math.random() * 0.7); }
       const want = grid ? t.want : launchRevs(IDLE + (FULL - IDLE) * clamp01(r.throttle), roadRevs(r.fast), r.fast * car.top);
       v.rpm += (want - v.rpm) * (1 - Math.exp(-(want > v.rpm ? 9 : 4) * dt));
-      const big = r.muscle > 0.5, bend = doppler(r.closing) * ownPitch(r.id);
+      const big = r.muscle > 0.5, pass = doppler(r.closing), bend = pass * ownPitch(r.id), taped = v.tape.ready;
       // where it is: 1 dead ahead, -1 dead astern
       const along = Math.max(-1, Math.min(1, r.ahead / Math.max(1, r.dist))), front = smooth(along, 0, 0.8), back = smooth(-along, 0, 0.8);
-      for (const k of v.kinds) { k.src.playbackRate.setTargetAtTime((firing(big, v.rpm) / REF[k.kind]) * bend, now, 0.04); k.g.gain.setTargetAtTime((k.kind === 'pull') === big ? 1 : 0, now, 0.05); }
+      for (const k of v.kinds) { k.src.playbackRate.setTargetAtTime((firing(big, v.rpm) / REF[k.kind]) * bend, now, 0.04); k.g.gain.setTargetAtTime(!taped && (k.kind === 'pull') === big ? 1 : 0, now, 0.05); }
+      v.hush.gain.value = taped ? 0 : 1; v.dull.frequency.value = taped ? 1300 : 640;
+      v.tape.set(v.rpm, r.muscle, ownTone(r.id), pass, r.fast, now);
       const reach = rivalReach(r.dist), spin = clamp01((v.rpm - IDLE) / (FULL - IDLE));
       v.level.gain.setTargetAtTime(reach * (grid ? 0.1 + 0.14 * spin : 0.14 * (0.7 + 0.3 * clamp01(r.throttle))), now, grid ? 0.05 : 0.08);
       v.whistle.frequency.setTargetAtTime(spoolNote(grid ? spin : clamp01(r.throttle), r.fast, 0) * bend, now, 0.06);
@@ -299,10 +303,10 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   if (!context) published('crowd', loadCrowd);
   // your engine is a recording too; until it arrives (or if it never does) the made-up one below plays
   const recorded = createRecordedEngine(ctx, curve, shiverLow, bottom, roomSend);
-  const loadEngine = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => recorded.load(b));
+  const loadEngine = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { recorded.load(b); for (const v of voices) v.tape.load(b); });
   // and so are the emitters, the turbine and the wind
   const rig = createRecordedAir(ctx, curve, engine);
-  const loadAir = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => rig.load(b));
+  const loadAir = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { rig.load(b); for (const v of voices) v.tape.loadAir(b); });
   if (!context) { published('engine', loadEngine); published('air', loadAir); }
   let muted = false, held = false, then = ctx.currentTime, lifted = 0, popAt = 0, was = 0;
   let before = 0, strain = 0, kick = 0, flare = 0, offFor = 9, onFor = 0, airtime = 0, landed = 0, waiting = false;

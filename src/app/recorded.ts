@@ -49,6 +49,30 @@ export function createRecordedEngine(ctx: BaseAudioContext, curve: Float32Array<
   };
 }
 
+/** The other cars sing from the same recordings, each a step below your own: told apart, and never the higher noise. */
+export const ownTone = (id: string) => { let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 9973; return 0.76 + (h % 5) * 0.035; };
+/** Another car's note, Hz: a passing car bends up and down, but still never past the top of your own. */
+export const rivalNote = (rpm: number, muscle: number, tone: number, bend: number) => Math.min(TOP_NOTE, engineNote(rpm, muscle) * tone * bend);
+
+/** One other car from the recordings: its engine into `engine`, its turbine into `turbine`. `apart` keeps two cars' loops out of step. */
+export function createRecordedRival(ctx: BaseAudioContext, engine: AudioNode, turbine: AudioNode, apart: number) {
+  const drive = ctx.createGain(), spin = ctx.createGain(); drive.gain.value = 0.85; spin.gain.value = 1.05; drive.connect(engine); spin.connect(turbine);
+  let loops: { name: Loop; src: AudioBufferSourceNode; g: GainNode }[] = [], whine: AudioBufferSourceNode | null = null;
+  const loop = (buffer: AudioBuffer, at: number, secs: number, to: AudioNode) => {
+    const src = ctx.createBufferSource(); src.buffer = buffer; src.loop = true; src.loopStart = at; src.loopEnd = at + secs; src.connect(to); src.start(0, at + (apart % secs)); return src;
+  };
+  return {
+    get ready() { return loops.length > 0; },
+    load(buffer: AudioBuffer) { loops = NAMES.map((name) => { const g = ctx.createGain(); g.gain.value = 0; g.connect(drive); return { name, g, src: loop(buffer, LOOPS[name].at, LOOPS[name].secs, g) }; }); },
+    loadAir(buffer: AudioBuffer) { whine = loop(buffer, AIR.turbine.at, AIR.turbine.secs, spin); },
+    set(rpm: number, muscle: number, tone: number, bend: number, fast: number, now: number) {
+      const mix = engineMix(engineNote(rpm, muscle)), note = rivalNote(rpm, muscle, tone, bend);
+      for (const l of loops) { l.src.playbackRate.setTargetAtTime(note / LOOPS[l.name].note, now, 0.04); l.g.gain.setTargetAtTime(mix[l.name], now, 0.07); }
+      whine?.playbackRate.setTargetAtTime(Math.min(2.6, (1 + 1.6 * turbineCurve(fast)) * tone * bend), now, 0.08);
+    },
+  };
+}
+
 /**
  * How far up its spool the turbine is at a share of top speed. Not a straight line: cars spend most of a race above three quarters of
  * their speed, so the last quarter is given half of the whole climb.

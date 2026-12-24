@@ -1,4 +1,4 @@
-import { engineMix, engineNote, TOP_NOTE, turbineCurve } from '../src/app/recorded.ts';
+import { ownTone, rivalNote, engineMix, engineNote, TOP_NOTE, turbineCurve } from '../src/app/recorded.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cornerCut, launchRevs, EARSHOT, giveWay, ownPitch, rivalReach, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
@@ -80,4 +80,11 @@ test('the turbine saves half of its climb for the last quarter of the speed', ()
   assert.ok(Math.abs(turbineCurve(0.75) - 0.5) < 0.01);
   assert.equal(turbineCurve(0), 0); assert.equal(turbineCurve(1), 1);
   for (let f = 0.05; f <= 1; f += 0.05) assert.ok(turbineCurve(f) > turbineCurve(f - 0.05));
+});
+
+test('the other cars sing a step below yours and never past your top note, even closing fast', () => {
+  const tones = ['d1', 'd2', 'd3', 'd4', 'd5', 'r0', 'r1'].map(ownTone);
+  assert.ok(new Set(tones).size > 2 && tones.every((t) => t >= 0.75 && t <= 0.91));
+  assert.ok(rivalNote(0.88, 0, 0.9, 1.2) <= TOP_NOTE);
+  assert.ok(rivalNote(0.6, 0.5, 0.83, 1) < engineNote(0.6, 0.5));
 });
