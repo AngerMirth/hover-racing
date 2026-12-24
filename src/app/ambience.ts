@@ -53,6 +53,8 @@ function crowdBuffer(ctx: BaseAudioContext, kind: Kind) {
     const level = Math.sqrt(sum / d[c].length) * (kind === 'cheer' ? 3 : 2);
     for (let i = 0; i < d[c].length; i++) { const w = r() * 2 - 1; a += (w - a) * 0.16; b += (w - b) * 0.035; d[c][i] += (a - b) * level * (1 + 0.25 * Math.sin((6.2832 * 3 * i) / d[c].length + c * 2)); }
   }
+  // spread the people out: what differs between the ears is turned up, so a stand is a wall of them and not a huddle
+  for (let i = 0; i < d[0].length; i++) { const mid = (d[0][i] + d[1][i]) / 2, side = (d[0][i] - d[1][i]) * 0.8; d[0][i] = mid + side; d[1][i] = mid - side; }
   // the same loudness for each, so the mix is set in one place
   let sum = 0, peak = 0; for (const ch of d) for (let i = 0; i < ch.length; i++) { sum += ch[i] * ch[i]; peak = Math.max(peak, Math.abs(ch[i])); }
   const scale = Math.min(0.95 / (peak || 1), 0.16 / (Math.sqrt(sum / (2 * d[0].length)) || 1)); for (const ch of d) for (let i = 0; i < ch.length; i++) ch[i] *= scale;
@@ -62,8 +64,11 @@ function crowdBuffer(ctx: BaseAudioContext, kind: Kind) {
 
 export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: AudioBuffer) {
   const node = (v: number, to: AudioNode) => { const g = ctx.createGain(); g.gain.value = v; g.connect(to); return g; };
-  const all = node(0.48, out); // under the cars: the world is around them, not on top
-  const place = ctx.createStereoPanner(); place.connect(all); // the near stands, on their side of the car
+  const all = node(0.8, out); // under the cars: the world is around them, not on top
+  // the near stands lean to their side without being squeezed into it: each ear keeps its own crowd, one just quieter
+  const place = ctx.createGain(), split = ctx.createChannelSplitter(2), join = ctx.createChannelMerger(2); place.channelCount = 2; place.channelCountMode = 'explicit'; place.connect(split); join.connect(all);
+  const ears = [0, 1].map((c) => { const g = ctx.createGain(); split.connect(g, c); g.connect(join, 0, c); return g; });
+  const spot = (x: number) => { const p = ctx.createStereoPanner(); p.pan.value = x; p.connect(all); return p; }; // one thing, somewhere out there
   const loop = (buffer: AudioBuffer, to: AudioNode, offset = 0, rate = 1, type?: BiquadFilterType, freq = 1000) => {
     const src = ctx.createBufferSource(); src.buffer = buffer; src.loop = true; src.playbackRate.value = rate; const g = node(0, to);
     if (type) { const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; src.connect(f); f.connect(g); } else src.connect(g);
@@ -71,7 +76,7 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
   };
   const murmur = loop(crowdBuffer(ctx, 'murmur'), place), cheerA = loop(crowdBuffer(ctx, 'cheer'), place, 0, 1, 'lowpass', 2400), cheerB = loop(crowdBuffer(ctx, 'cheer'), place, 3.3, 0.87, 'lowpass', 2000);
   const far = loop(crowdBuffer(ctx, 'cheer'), all, 5.1, 0.74, 'lowpass', 520); // the whole circuit, round the hill and back
-  const breeze = loop(noise, all, 0.7, 0.5, 'lowpass', 380);
+  const breeze = [-0.9, 0.9].map((x, i) => loop(noise, spot(x), 0.7 + i * 0.6, 0.5, 'lowpass', 380)); // one at each ear
 
   const once = (buffer: AudioBuffer, when: number, level: number, rate = 1, to: AudioNode = place) => { const src = ctx.createBufferSource(); src.buffer = buffer; src.playbackRate.value = rate; src.connect(node(level, to)); src.start(when); };
   /** a shaped note: horns, drums, birds, clanks */
@@ -82,13 +87,14 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
     o.connect(f); f.connect(g); o.start(when); o.stop(when + dur + 0.02);
   }
   function hiss(when: number, freq: number, peak: number, dur: number) {
-    const src = ctx.createBufferSource(); src.buffer = noise; src.loop = true; const f = ctx.createBiquadFilter(), g = node(0, all); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.2;
+    const to = spot(Math.random() * 1.8 - 0.9); // a tool or an air line somewhere along the lane
+    const src = ctx.createBufferSource(); src.buffer = noise; src.loop = true; const f = ctx.createBiquadFilter(), g = node(0, to); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.2;
     g.gain.setValueAtTime(0.0001, when); g.gain.linearRampToValueAtTime(peak, when + 0.04); g.gain.exponentialRampToValueAtTime(0.0006, when + dur); src.connect(f); f.connect(g); src.start(when, Math.random()); src.stop(when + dur + 0.05);
   }
   /** an air horn: two flat notes together, once or twice */
   function horn(when: number, level: number) {
-    const base = 196 + Math.random() * 60, blasts = Math.random() < 0.5 ? 1 : 2;
-    for (let i = 0; i < blasts; i++) for (const k of [1, 1.19]) note(when + i * 0.42, 'sawtooth', base * k, base * k * 0.98, 0.045 * level, 0.03, i ? 0.7 : 0.34, 900, place);
+    const base = 196 + Math.random() * 60, blasts = Math.random() < 0.5 ? 1 : 2, from = spot((Math.random() < 0.5 ? -1 : 1) * (0.35 + Math.random() * 0.6));
+    for (let i = 0; i < blasts; i++) for (const k of [1, 1.19]) note(when + i * 0.42, 'sawtooth', base * k, base * k * 0.98, 0.16 * level, 0.03, i ? 0.7 : 0.34, 1500, from);
   }
   /** the stands keeping time: claps or drums, sometimes with a shout at the end */
   function chant(when: number, level: number) {
@@ -107,12 +113,13 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
       const want = Math.max(grid ? 0.45 + 0.55 * here : here * (0.3 + 0.5 * smooth(speed, 10, 55)), bump);
       excited += (want - excited) * (1 - Math.exp(-(want > excited ? 3.5 : 0.9) * dt)); bump *= Math.exp(-0.45 * dt);
       const reach = s.country ? 0 : Math.max(here, grid ? 0.7 : 0, bump * 0.6);
-      place.pan.setTargetAtTime(s.side * 0.75 * (1 - bump * 0.6), now, 0.15);
+      const lean = s.side * 0.7 * (1 - bump * 0.6);
+      ears[0].gain.setTargetAtTime(1 - Math.max(0, lean), now, 0.15); ears[1].gain.setTargetAtTime(1 + Math.min(0, lean), now, 0.15);
       murmur.gain.setTargetAtTime(0.55 * reach, now, 0.3);
       cheerA.gain.setTargetAtTime(0.85 * excited * excited * (s.country ? 0 : 1), now, 0.12);
       cheerB.gain.setTargetAtTime(0.6 * excited * excited * (s.country ? 0 : 1), now, 0.2);
       far.gain.setTargetAtTime(s.country ? 0 : 0.09 + 0.1 * excited, now, 0.6);
-      breeze.gain.setTargetAtTime(s.country ? 0.07 : 0.025, now, 0.6);
+      for (const b of breeze) b.gain.setTargetAtTime(s.country ? 0.07 : 0.025, now, 0.6);
       if (grid && !opened) { opened = true; horn(now + 0.1, 1); horn(now + 0.9, 0.7); chant(now + 0.3, 0.9); nextChant = now + 7; nextHorn = now + 3; }
       if (!grid) opened = false;
       if (reach > 0.45 && now >= nextChant) { nextChant = now + 8 + Math.random() * 10; chant(now + 0.1, reach * (grid ? 1 : 0.7)); }
@@ -121,11 +128,11 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
       if (s.pit > 0 && now >= nextPit) {
         nextPit = now + 0.35 + Math.random() * 1.4;
         if (Math.random() < 0.5) hiss(now, 700 + Math.random() * 600, 0.09 * s.pit, 0.25 + Math.random() * 0.5);
-        else { const f = 240 + Math.random() * 220; for (let i = 0; i < 1 + Math.floor(Math.random() * 3); i++) { note(now + i * 0.11, 'triangle', f, f * 0.96, 0.05 * s.pit, 0.003, 0.14, 1600, all); note(now + i * 0.11, 'sine', f * 2.76, f * 2.7, 0.018 * s.pit, 0.003, 0.09, 2400, all); } }
+        else { const f = 240 + Math.random() * 220, bench = spot(Math.random() * 1.8 - 0.9); for (let i = 0; i < 1 + Math.floor(Math.random() * 3); i++) { note(now + i * 0.11, 'triangle', f, f * 0.96, 0.05 * s.pit, 0.003, 0.14, 1600, bench); note(now + i * 0.11, 'sine', f * 2.76, f * 2.7, 0.018 * s.pit, 0.003, 0.09, 2400, bench); } }
       }
       // out in the country: doves and crows, fainter the faster the world is going by
       if (s.country && now >= nextBird) {
-        nextBird = now + 1.2 + Math.random() * 4; const level = 1 - 0.65 * smooth(speed, 8, 45), where = ctx.createStereoPanner(); where.pan.value = Math.random() * 1.6 - 0.8; where.connect(all);
+        nextBird = now + 1.2 + Math.random() * 4; const level = 1 - 0.65 * smooth(speed, 8, 45), where = spot(Math.random() * 1.8 - 0.9);
         if (Math.random() < 0.55) { const f = 400 + Math.random() * 90; [[0, 0.22], [0.3, 0.5], [0.95, 0.24]].forEach(([at, len]) => note(now + at, 'sine', f, f * 0.9, 0.07 * level, 0.06, len, 900, where)); }
         else for (let i = 0; i < 2 + Math.floor(Math.random() * 2); i++) note(now + i * 0.38, 'sawtooth', 620, 480, 0.04 * level, 0.04, 0.26, 1100, where);
       }

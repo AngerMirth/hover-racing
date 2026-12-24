@@ -114,9 +114,19 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   try { ctx = context ?? new AudioContext(); } catch { return null; }
   const live = ctx as AudioContext; // suspend, resume and close only exist on the real one
   const out = ctx.createGain(); out.gain.value = 0.64;
-  const limiter = ctx.createDynamicsCompressor(); limiter.threshold.value = -10; limiter.knee.value = 12; limiter.ratio.value = 6; limiter.attack.value = 0.004; limiter.release.value = 0.25; limiter.connect(ctx.destination); // heavy impacts hit hard without clipping
+  const limiter = ctx.createDynamicsCompressor(); limiter.threshold.value = -10; limiter.knee.value = 12; limiter.ratio.value = 6; limiter.attack.value = 0.004; limiter.release.value = 0.25; // heavy impacts hit hard without clipping
+  // two mixes meet at the very end: your car and everything close to it, and the world outside, which has its own tone and space
+  const master = ctx.createDynamicsCompressor(); master.threshold.value = -4; master.knee.value = 4; master.ratio.value = 12; master.attack.value = 0.003; master.release.value = 0.2; master.connect(ctx.destination);
+  const trim = ctx.createGain(); trim.gain.value = 0.84; trim.connect(master); limiter.connect(trim);
   const tender = ctx.createBiquadFilter(), shelf = ctx.createBiquadFilter(), top = ctx.createBiquadFilter(); tender.type = 'peaking'; tender.frequency.value = 3200; tender.Q.value = 0.9; tender.gain.value = -5; shelf.type = 'highshelf'; shelf.frequency.value = SHELF; shelf.gain.value = SOFTEN; top.type = 'lowpass'; top.frequency.value = 7000; top.Q.value = 0.5;
   out.connect(tender); tender.connect(shelf); shelf.connect(top); top.connect(limiter);
+  // the world: not squeezed along with the engine, only a little taken off the very top, and a big open echo all of its own
+  const outside = ctx.createGain(), sky = ctx.createBiquadFilter(), ease = ctx.createBiquadFilter(); sky.type = 'highshelf'; sky.frequency.value = 4500; sky.gain.value = -4; ease.type = 'peaking'; ease.frequency.value = 3200; ease.Q.value = 0.9; ease.gain.value = -4; outside.connect(sky); sky.connect(ease); ease.connect(master);
+  {
+    const hall = ctx.createConvolver(), n = Math.round(ctx.sampleRate * 2.2), ir = ctx.createBuffer(2, n, ctx.sampleRate), wet = ctx.createGain(); wet.gain.value = 0.55;
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let soft = 0; for (let i = Math.round(ctx.sampleRate * (0.05 + c * 0.013)); i < n; i++) { const t = i / ctx.sampleRate; soft += ((Math.random() * 2 - 1) - soft) * 0.45; d[i] = soft * Math.exp(-t / 0.55); } }
+    hall.buffer = ir; outside.connect(hall); hall.connect(wet); wet.connect(sky);
+  }
   const gain = (v = 0, to: AudioNode = out) => { const g = ctx.createGain(); g.gain.value = v; g.connect(to); return g; };
   const engine = ctx.createGain(); engine.connect(out); // everything that runs all the time goes through here, so it can be hushed while one-off sounds carry on
   const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = noise.getChannelData(0);
@@ -160,11 +170,11 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
     const tube = delay(0.0086), damp = ctx.createBiquadFilter(); damp.type = 'lowpass'; damp.frequency.value = 1500; damp.Q.value = 0.3;
     mixdown.connect(tube); tube.connect(damp); damp.connect(gain(0.46, tube)); damp.connect(gain(0.3, engine));
   }
-  const echoes = [[0.019, -0.85], [0.031, 0.85]].map(([secs, x]) => { const n = delay(secs), g = gain(0.08, pan(x)); mixdown.connect(n); n.connect(g); return g; });
+  const echoes = [[0.019, -1], [0.031, 1]].map(([secs, x]) => { const n = delay(secs), g = gain(0.14, pan(x)); mixdown.connect(n); n.connect(g); return g; });
   // a slow random shiver, fed to each engine's level: no two firings quite alike
   const shiver = ctx.createBufferSource(), shiverLow = ctx.createBiquadFilter(); shiver.buffer = noise; shiver.loop = true; shiverLow.type = 'lowpass'; shiverLow.frequency.value = 28; shiver.connect(shiverLow); shiver.start();
   const units = car.engines.map((e, i) => {
-    const bus = gain(0, pan(car.engines.length > 1 ? (i ? 0.28 : -0.28) : 0, mixdown));
+    const bus = gain(0, pan(car.engines.length > 1 ? (i ? 0.6 : -0.6) : 0, mixdown));
     const rough = ctx.createGain(); rough.gain.value = 0; shiverLow.connect(rough); rough.connect(bus.gain);
     const body = ctx.createBiquadFilter(); body.type = 'peaking'; body.frequency.value = 650 - 530 * e.muscle; body.Q.value = 1.1; body.gain.value = 5 + 2 * e.muscle; body.connect(bus);
     const presence = ctx.createBiquadFilter(); presence.type = 'highshelf'; presence.frequency.value = 750; presence.gain.value = 9; presence.connect(body); // the bite of the exhaust: clarity without a higher note
@@ -185,17 +195,17 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
     // growl: the loudness shudders at half the firing rate, which puts a second, lower voice under the first
     const growl = osc('sine', 50, ctx.createGain()), growlDepth = ctx.createGain(); growlDepth.gain.value = 0; growl.disconnect(); growl.connect(growlDepth); growlDepth.connect(bus.gain);
     // roar: low noise let out in gulps, one per firing
-    const roarOut = pan(car.engines.length > 1 ? (i ? 0.35 : -0.35) : 0, mixdown), gulp = gain(0, roarOut), roar = loop('bandpass', 300, 0.7, air, gulp, i * 1.7 + 0.2); roar.g.gain.value = 1;
+    const roarOut = pan(car.engines.length > 1 ? (i ? 0.8 : -0.8) : 0, mixdown), gulp = gain(0, roarOut), roar = loop('bandpass', 300, 0.7, air, gulp, i * 1.7 + 0.2); roar.g.gain.value = 1;
     const beat = osc('sawtooth', 100, ctx.createGain()), beatDepth = ctx.createGain(); beatDepth.gain.value = 0; beat.disconnect(); beat.connect(beatDepth); beatDepth.connect(gulp.gain);
     // rattle: loose bodywork buzzing along
     const chop = gain(0, roarOut), clank = loop('bandpass', i ? 340 : 275, 11, noise, chop, i * 0.8 + 0.5); clank.g.gain.value = 1;
     const buzz = osc('square', 30, ctx.createGain()), buzzDepth = ctx.createGain(); buzzDepth.gain.value = 0; buzz.disconnect(); buzz.connect(buzzDepth); buzzDepth.connect(chop.gain);
     // the nozzle behind it: two slightly parted voices (the V12 shimmer) with the sharp top taken off, plus a thread of rushing gas
-    const jet = gain(0, pan(car.engines.length > 1 ? (i ? 0.45 : -0.45) : 0, jets)), soft = ctx.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 1400; soft.Q.value = 0.4; soft.connect(jet);
+    const jet = gain(0, pan(car.engines.length > 1 ? (i ? 0.8 : -0.8) : 0, jets)), soft = ctx.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 1400; soft.Q.value = 0.4; soft.connect(jet);
     const whine = [-6, 7].map((cents) => { const o = ctx.createOscillator(); o.setPeriodicWave(v12); o.detune.value = cents + (i ? 4 : -4); o.frequency.value = 110; o.connect(soft); o.start(); return o; });
     const shimmer = ctx.createOscillator(), depth = ctx.createGain(); shimmer.frequency.value = i ? 6.3 : 5.4; depth.gain.value = 5; shimmer.connect(depth); depth.connect(whine[0].detune); shimmer.start();
     const gas = loop('bandpass', 400, 2.2, noise, jet, i * 0.9 + 0.3);
-    return { e, bus, body, tone, push, throat, snarl, growl, growlDepth, roar, gulp, beat, beatDepth, chop, buzz, buzzDepth, rough, kinds, sub, subGain, intake, jet, soft, whine, gas, revs: createRevs(e.spool), turbine: createRevs(e.spool * 1.25, 4), free: createRevs(e.spool * 1.7, 3.2), road: IDLE, tune: i ? 1.011 : 1, flutter: 0, next: 0 };
+    return { e, bus, body, tone, push, throat, snarl, growl, growlDepth, roar, gulp, beat, beatDepth, chop, buzz, buzzDepth, rough, kinds, sub, subGain, intake, jet, soft, whine, gas, revs: createRevs(e.spool), turbine: createRevs(e.spool * 1.25, 4), free: createRevs(e.spool * 1.7, 3.2), road: IDLE, tune: i ? 1.011 : 0.993, flutter: 0, next: 0 };
   });
   const muscle = car.engines.reduce((t, e) => t + e.muscle, 0) / Math.max(1, car.engines.length);
 
@@ -210,7 +220,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   });
 
   // ---- wind: a quiet bed, two gusting sides, and single buffets going past
-  const rush = loop('lowpass', 300, 0.4, air);
+  const rush = [-0.9, 0.9].map((x, i) => loop('lowpass', 300, 0.4, air, pan(x), 0.4 + i * 2.6)); // a separate wind at each ear
   const sides = [-0.75, 0.75].map((x, i) => ({ ...loop('bandpass', 320, 0.9, air, pan(x), 1.3 + i * 1.9), level: 0.5, next: 0 }));
   let passAt = 1.5;
   function buffet(now: number, strength: number) {
@@ -277,7 +287,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   }
 
   const hiss = loop('bandpass', 950, 0.6), rumble = loop('lowpass', 140, 0.7);
-  const world = createAmbience(ctx, engine, air);
+  const world = createAmbience(ctx, outside, air);
   let muted = false, held = false, then = ctx.currentTime, lifted = 0, popAt = 0, was = 0;
   let before = 0, strain = 0, kick = 0, flare = 0, offFor = 9, onFor = 0, airtime = 0, landed = 0, waiting = false;
   /** a short shaped breath of noise (the intake gulping, the exhaust letting go) */
@@ -313,8 +323,8 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       flare += ((flying && throttle > 0.3 ? 0.14 : 0) - flare) * (1 - Math.exp(-9 * dt)); // nothing under it: the engines run free
       if (waiting && !grid && speed < 8) { strain = 1; thud(now, 84, 36, 0.42, 0.55); breath(now, 140, 520, 0.3, 0.6); } // the leash comes off
       waiting = grid;
-      roomSend.gain.setTargetAtTime(grid ? 0.55 : 0.18 + 0.2 * edge * smooth(speed, 10, 40), now, grid ? 0.1 : 0.7);
-      for (const g of echoes) g.gain.setTargetAtTime(0.08 + 0.2 * edge * smooth(speed, 10, 40), now, 0.12);
+      roomSend.gain.setTargetAtTime(grid ? 0.55 : 0.28 + 0.2 * edge * smooth(speed, 10, 40), now, grid ? 0.1 : 0.7);
+      for (const g of echoes) g.gain.setTargetAtTime(0.14 + 0.24 * edge * smooth(speed, 10, 40), now, 0.12);
       let revved = 0;
       for (const u of units) {
         const pedal = u.revs(throttle, cut, dt), quick = u.turbine(throttle, cut, dt); revved += pedal / units.length;
@@ -378,7 +388,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       }
       // wind: quiet, and never the same for long
       const s = smooth(speed, 10, 85) ** 1.2;
-      rush.f.frequency.setTargetAtTime(350 + speed * 9, now, 0.3); rush.g.gain.setTargetAtTime(s * 0.045, now, 0.3);
+      for (const r of rush) { r.f.frequency.setTargetAtTime(350 + speed * 9, now, 0.3); r.g.gain.setTargetAtTime(s * 0.045, now, 0.3); }
       for (const g of sides) {
         if (now >= g.next) { g.next = now + 0.35 + Math.random() * 1.3; g.level = Math.random() ** 2; g.f.frequency.setTargetAtTime(280 + Math.random() * 450 + speed * 2.5 * g.level, now, 0.35); }
         g.g.gain.setTargetAtTime(s * (0.006 + 0.2 * g.level), now, 0.28);
@@ -414,7 +424,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       if (kind === 'wall') burst('bandpass', 850, 360, 1.4, 0.16 * sc, 0.3 + 0.3 * p, 0.03);                      // scrape along the barrier
     },
     /** quiet the cars and the wind (a moment held still), or bring them back */
-    hush(on: boolean) { engine.gain.setTargetAtTime(on ? 0 : 1, ctx.currentTime, on ? 0.02 : 0.25); },
+    hush(on: boolean) { for (const g of [engine, outside]) g.gain.setTargetAtTime(on ? 0 : 1, ctx.currentTime, on ? 0.02 : 0.25); },
     /** two soft thumps: a heart going */
     cheer(strength: number) { world.cheer(strength); },
     gasp(level: number) { world.gasp(level); },
@@ -434,7 +444,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
     servo(up: boolean) { const o = ctx.createOscillator(), g = gain(0.05), t = ctx.currentTime; o.type = 'triangle'; o.frequency.setValueAtTime(up ? 140 : 230, t); o.frequency.linearRampToValueAtTime(up ? 235 : 135, t + 0.55); g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.6); o.connect(g); o.start(); o.stop(t + 0.62); },
     /** The control system bleeding speed to regain a car that has stepped out. */
     spin() { const s = ctx.createBufferSource(); s.buffer = noise; const f = ctx.createBiquadFilter(), g = gain(0.25), t = ctx.currentTime; f.type = 'bandpass'; f.Q.value = 1.2; f.frequency.setValueAtTime(800, t); f.frequency.exponentialRampToValueAtTime(170, t + 1.3); g.gain.exponentialRampToValueAtTime(0.001, t + 1.4); s.connect(f); f.connect(g); s.start(); s.stop(t + 1.45); },
-    setVolume(x: number) { out.gain.setTargetAtTime(x, ctx.currentTime, 0.05); },
+    setVolume(x: number) { out.gain.setTargetAtTime(x, ctx.currentTime, 0.05); outside.gain.setTargetAtTime(x / 0.64, ctx.currentTime, 0.05); },
     pause(on: boolean) { held = on; void (on || muted ? live.suspend() : live.resume()); },
     setMuted(m: boolean) { muted = m; void (muted || held ? live.suspend() : live.resume()); },
     close() { void live.close(); },
