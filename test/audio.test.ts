@@ -1,3 +1,4 @@
+import { engineMix, engineNote, TOP_NOTE } from '../src/app/recorded.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cornerCut, launchRevs, EARSHOT, giveWay, ownPitch, rivalReach, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
@@ -63,4 +64,12 @@ test('your engine gives way to a close car only while you are on the power, and 
   assert.ok(giveWay(5, 1) > 0.35 && giveWay(5, 1) <= 0.45);
   assert.ok(giveWay(60, 1) < giveWay(20, 1));
   assert.ok(['d1', 'd2', 'd3', 'd4', 'd5'].every((id) => ownPitch(id) > 1.2 && ownPitch(id) < 1.55));
+});
+
+test('the recorded engine climbs from a burble to the racing note and never past it', () => {
+  let last = 0;
+  for (let rpm = 0.14; rpm <= 1.06; rpm += 0.05) { const n = engineNote(rpm, 0.5); assert.ok(n >= last && n <= TOP_NOTE); last = n; }
+  assert.ok(engineNote(0.14, 1) < 140 && engineNote(0.88, 0) > 430);
+  for (let n = 120; n <= 500; n += 20) { const m = engineMix(n), power = m.low ** 2 + m.mid ** 2 + m.high ** 2; assert.ok(Math.abs(power - 1) < 1e-6, `level dips at ${n}`); }
+  assert.ok(engineMix(150).low > 0.99 && engineMix(470).high > 0.8);
 });
