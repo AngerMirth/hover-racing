@@ -2,6 +2,7 @@
  * TESTING ONLY: shortcuts to things that take many races to reach, for the debug panel. Each one drives the game's real rules, so what is on screen afterwards is what
  * a player would have got by playing there: races are decided by the same simulation the other leagues use, and pay, bills, loans and seasons follow as usual.
  */
+import { rivalPace } from '../core/adaptive.ts';
 import { advance, currentSeason, nextRound, playerLeague } from './advance.ts';
 import { playRound, simulateLeagueRound } from './simulate.ts';
 import { FEUD } from './rival.ts';
@@ -72,4 +73,10 @@ export function goBroke(save: SaveGame): string {
   if (lent) { a.cash += lent; a.ledger.push({ day: save.world?.day ?? 0, text: 'Emergency loan', amount: lent, kind: 'loan' }); }
   syncMoney(save);
   return e.folded ? 'The lender refused: the team has folded.' : `Broke. The lender has stepped in (${e.loan!.taken} of 3).`;
+}
+
+/** Test how the field behaves for a driver of a given pace, without having to earn it on track (it drifts again as you race). */
+export function setPace(save: SaveGame, index: number): string {
+  save.career.adapt = { index };
+  return `The field now treats you as ${index ? `${Math.round(index * 100)}% quicker than the reference driver` : 'a new driver'}: the best rival aims for ${Math.round(rivalPace(index, save.career.league, 1) * 1000) / 10}% of the reference lap.`;
 }

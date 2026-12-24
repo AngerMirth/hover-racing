@@ -58,7 +58,7 @@ export interface RaceScript {
   dispose(): void;
 }
 
-export interface RaceOptions { story?: RaceScript; /** open with the short fly-by of the circuit before the lights (skippable) */ intro?: boolean; /** a pre-race card is up (shown by the caller at time `at`): hold the race under it */ card?: { at: number }; layout?: Layout; edge?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage; sim?: RaceState }): string }; /** a qualifying lap: the field is the player's car alone, one flying lap from a rolling start; `onLap` gets the time (seconds) and returns a line for the results panel */ qualifying?: { onLap(time: number, repairs: number, dmg: Damage): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
+export interface RaceOptions { story?: RaceScript; /** open with the short fly-by of the circuit before the lights (skippable) */ intro?: boolean; /** a pre-race card is up (shown by the caller at time `at`): hold the race under it */ card?: { at: number }; layout?: Layout; index?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage; sim?: RaceState }): string }; /** a qualifying lap: the field is the player's car alone, one flying lap from a rolling start; `onLap` gets the time (seconds) and returns a line for the results panel */ qualifying?: { onLap(time: number, repairs: number, dmg: Damage): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
 
 /** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
 const CAMS = {
@@ -71,7 +71,7 @@ type CamMode = keyof typeof CAMS;
 export function startRace(o: RaceOptions) {
   const layout = o.layout ?? KESTREL, TRACK: Track = createTrack(layout), LAPS = o.laps ?? layout.laps ?? 4;
   const seed = o.seed ?? ((Date.now() & 0x7fffffff) || 1);
-  const { entry, field } = o.field ?? makeField({ teamId: 'player-team', driverId: o.driver.id, build: o.build }, o.driver, seed, FIELD, GRID_SLOT, o.edge ?? 0);
+  const { entry, field } = o.field ?? makeField({ teamId: 'player-team', driverId: o.driver.id, build: o.build }, o.driver, seed, FIELD, GRID_SLOT, o.index ?? 0, layout.id);
   const race = createRace({ format: { kind: o.qualifying ? 'qualifying' : 'sprint', laps: o.qualifying ? 1 : LAPS, trackId: TRACK.id }, ...entry, seed }, TRACK);
   const N = race.cars.length, pi = race.cars.findIndex((c) => c.id === o.driver.id), car = race.cars[pi];
   if (o.story) car.adjustable = false; // the family's height control is not on this car yet
@@ -373,7 +373,7 @@ export function startRace(o: RaceOptions) {
     frame(dt: number, paused: boolean) {
       paused0 = paused; if (!paused) anime.update(dt);
       fpsAcc += dt; fpsN++;
-      if (fpsAcc > 0.5) { if (showFps) $('fpsline').textContent = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms  ·  ${N} cars  ·  tier ${quality.step}/${quality.near} m  ·  built in ${buildMs} ms  ·  rival edge ${(o.edge ?? 0).toFixed(2)}`; const fps = fpsN / fpsAcc;
+      if (fpsAcc > 0.5) { if (showFps) $('fpsline').textContent = `${Math.round(fpsN / fpsAcc)} fps  ·  ${((fpsAcc / fpsN) * 1000).toFixed(1)} ms  ·  ${N} cars  ·  tier ${quality.step}/${quality.near} m  ·  built in ${buildMs} ms  ·  pace index ${(o.index ?? 0).toFixed(2)}`; const fps = fpsN / fpsAcc;
         warm++;
         if (warm > 8) quality.slow = fps < 30 ? quality.slow + 1 : Math.max(0, quality.slow - 1);
         if (warm > 8 && quality.slow >= 3) { quality.slow = 0; quality.step++; if (quality.step >= 2) setShadowMap(1024); if (quality.step > 2) quality.near = Math.max(35, quality.near - 12); o.onQuality?.(); }

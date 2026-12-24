@@ -9,7 +9,7 @@ import { LOAN_LIMIT, targetMet, blocker, emergencyLoan, fitOf, imageOf, minorSlo
 import { buyMissing, lockReason, CATALOGUE } from '../src/core/parts.ts';
 import type { SaveGame } from '../src/core/types.ts';
 
-const fresh = (n = 0) => { const s = ensureWorld(newSave()); s.world!.seed += n * 977; return s; };
+const fresh = (n = 0) => { const s = ensureWorld(newSave()); s.world!.seed = n * 977 + 13; return s; }; // fixed worlds, so a failure repeats
 /** the team a cautious newcomer would put together: safe offers, every slot filled, counting what a perk saves as well as the fee */
 const worth = (o: { fee: number; perk?: string }) => o.fee + ({ servicing: 55_000, cooling: 88_000, emitters: 63_000 }[o.perk ?? ''] ?? 0);
 function playSafe(s: SaveGame) {

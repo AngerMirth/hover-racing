@@ -28,7 +28,7 @@ import { type Broken, type Damage, brokenParts, describe, mergeBroken, rebuildCo
 import { createAfterPanel } from './aftermath.ts';
 import { createPodium, type Podium, type PodiumGuest, type PodiumRole } from '../art/podium.ts';
 import { rivalMood, setting, type AfterFacts, type Speaker } from '../world/aftermath.ts';
-import { fieldEdge, paceIndex, updateIndex } from '../core/adaptive.ts';
+import { ADAPT, paceIndex, updateIndex } from '../core/adaptive.ts';
 import { parLap } from '../race/par.ts';
 import { KESTREL } from '../race/kestrel.ts';
 import { PROVING, createTrack } from '../race/track.ts';
@@ -71,7 +71,7 @@ import { advance, configOf, currentSeason, nextRound, playerLeague, startSeason,
 import { gridFromTimes, rivalQualifying } from '../world/qualifying.ts';
 import { formatDay, leagueOf } from '../world/config.ts';
 import { leagueStandings } from '../world/standings.ts';
-import { fieldFromWorld } from '../world/field.ts';
+import { fieldFromWorld, rivalCar } from '../world/field.ts';
 import { hash } from '../world/rng.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -341,9 +341,9 @@ async function start() {
   // ---- season: the championship decides the order of events; the player decides when to move on
   function seasonRound() {
     const w = save.world!, nr = nextRound(w)!, yr = currentSeason(w).year, lid = playerLeague(w), layout = CIRCUITS.find((c) => c.id === nr.round.circuit) ?? KESTREL, seed = hash(w.seed, currentSeason(w).year, nr.round.id) & 0x7fffffff || 1;
-    const edge = fieldEdge(save.career.adapt?.index ?? 0, lid), wk = weekendOf(currentSeason(w), nr.round.id), field = fieldFromWorld(w, lid, seed, clone(build()), edge, 11, wk?.quali?.order);
+    const index = save.career.adapt?.index ?? 0, wk = weekendOf(currentSeason(w), nr.round.id), field = fieldFromWorld(w, lid, seed, clone(build()), index, 11, wk?.quali?.order, layout.id);
     const me = save.career.driver.id, grid = wk?.quali ? wk.quali.order.indexOf(me) + 1 : 0, mine = field.field.find((f) => f.name === 'You'); if (mine) mine.entry.crew = crewOf(save);
-    return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, edge, field, season: { onRace: ({ order, dnf, repairs, dmg, sim }: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage; sim?: RaceState }) => {
+    return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, index, field, season: { onRace: ({ order, dnf, repairs, dmg, sim }: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage; sim?: RaceState }) => {
       if (dmg) noteRepair(dmg);
       const table = () => leagueStandings(save.world!, currentSeason(save.world!), lid), had = table().find((x) => x.driverId === me)?.points ?? 0;
       const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; if (sim) noteClashes(save.world, me, sim.events); if (repairs && repairs.cost > 0) addRepairs(save, yr, nr.round.id, repairs.cost);
@@ -459,7 +459,7 @@ async function start() {
   function recordQuali(time: number | null, repairs = 0): string {
     const w = save.world!, nr = nextRound(w)!; if (weekendOf(currentSeason(w), nr.round.id)?.stage !== 'qualifying') return '';
     const lid = playerLeague(w), me = save.career.driver.id, s = currentSeason(w), layout = CIRCUITS.find((c) => c.id === nr.round.circuit) ?? KESTREL;
-    const times = rivalQualifying(w, lid, nr.round.id, parLap(createTrack(layout), clone(build())), fieldEdge(save.career.adapt?.index ?? 0, lid), me); if (time != null && Number.isFinite(time)) times[me] = time;
+    const track = createTrack(layout), parFor = (id: string) => parLap(track, rivalCar(w, lid, w.drivers[id].teamId!)), times = rivalQualifying(w, lid, nr.round.id, parFor, save.career.adapt?.index ?? 0, me); if (time != null && Number.isFinite(time)) times[me] = time;
     const order = gridFromTimes(s.grids[lid], times); save.world = advance(w, { type: 'recordQualifying', roundId: nr.round.id, order, times }).world; markDirty();
     if (repairs > 0) addRepairs(save, s.year, nr.round.id, repairs); // the car is mended before the race, and the bill joins the round's repairs
     const mended = repairs > 0 ? ` Damage from the lap: ${money(repairs)}, repaired before the race and billed with the quarterly costs.` : '';
@@ -583,7 +583,7 @@ async function start() {
     raceWhere = [qual ? 'quali' : 'race', (rd ? rd.layout : CIRCUITS[testCircuit] ?? KESTREL).name, practice ? (qual ? 'Practice qualifying' : 'Practice race') : qual ? 'Qualifying' : round ? 'Race' : 'Test run'];
     const intro = !(window as unknown as { __hover?: { noIntro?: boolean } }).__hover?.noIntro, carded = intro && !!rd;
     const start = (at?: number) => {
-      race = startRace({ intro, ...(at ? { card: { at } } : {}), onQuality: () => sizeRace(), edge: rd ? rd.edge : fieldEdge(save.career.adapt?.index ?? 0, save.career.league), onResult: ({ bestClean, build, track }) => { if (practice) return; const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: rd ? rd.layout : CIRCUITS[testCircuit] ?? KESTREL, ...(rd ? { laps: rd.laps, seed: rd.seed, field: solo ?? rd.field, season: qual || practice ? undefined : rd.season } : {}), ...(qual ? { qualifying: { onLap: (t: number, cost: number, dmg: Damage) => { if (practice) return 'Practice lap: nothing is recorded.'; noteRepair(dmg); return recordQuali(t, cost); } } } : {}), renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
+      race = startRace({ intro, ...(at ? { card: { at } } : {}), onQuality: () => sizeRace(), index: rd ? rd.index : save.career.adapt?.index ?? 0, onResult: ({ bestClean, build, track }) => { if (practice) return; const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: rd ? rd.layout : CIRCUITS[testCircuit] ?? KESTREL, ...(rd ? { laps: rd.laps, seed: rd.seed, field: solo ?? rd.field, season: qual || practice ? undefined : rd.season } : {}), ...(qual ? { qualifying: { onLap: (t: number, cost: number, dmg: Damage) => { if (practice) return 'Practice lap: nothing is recorded.'; noteRepair(dmg); return recordQuali(t, cost); } } } : {}), renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
       (window as unknown as { __hover: { race?: unknown } }).__hover.race = race; sizeRace();
     };
     if (!carded) { $('racecard').hidden = true; start(); return; }
@@ -752,6 +752,7 @@ async function start() {
     ['Skip ahead', [['1 race, mid-field', () => skipped(Number(cheats.skipRace(save, 10)))], ['To next bill, mid-field', () => skipped(cheats.skipTerm(save, 10))], ['Season, mid-field', () => skipped(cheats.skipSeason(save, 10))], ['Season, winning', () => skipped(cheats.skipSeason(save, 1))], ['Season, at the back', () => skipped(cheats.skipSeason(save, 19))]]],
     ['Sponsors and people', [['Reach Partner', () => cheats.toPartner(save)], ['Offer extensions', () => cheats.offerExtensions(save)], ['Known as clean', () => cheats.setImage(save, 0.9)], ['Known as rough', () => cheats.setImage(save, -0.9)], ['Start a feud', () => cheats.startFeud(save)]]],
     ['Money trouble', [['Go broke', () => cheats.goBroke(save)]]],
+    ['Rival pace', [['New driver', () => cheats.setPace(save, 0)], ['Quick driver', () => cheats.setPace(save, 0.08)], ['Very quick', () => cheats.setPace(save, 0.16)], ['Flat out', () => cheats.setPace(save, ADAPT.cap)]]],
   ];
   for (const [title, list] of SHORTCUTS) {
     const h = document.createElement('h4'), grid = document.createElement('div'); h.textContent = title; grid.className = 'dbg-grid';

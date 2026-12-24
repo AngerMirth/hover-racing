@@ -127,8 +127,8 @@ export function fitOf(e: Econ, id: CompanyId): number {
 export const refuses = (e: Econ, id: CompanyId) => fitOf(e, id) < 0 && Math.abs(e.image ?? 0) > 0.65;
 
 const BASE = {
-  major: { safe: { fee: 175, win: 30, podium: 10, bonus: 25 }, mixed: { fee: 140, win: 80, podium: 35, bonus: 50 }, results: { fee: 110, win: 220, podium: 140, bonus: 30 } },
-  minor: { safe: { fee: 45, win: 10, podium: 0, bonus: 5 }, mixed: { fee: 34, win: 25, podium: 10, bonus: 15 }, results: { fee: 24, win: 70, podium: 40, bonus: 10 } },
+  major: { safe: { fee: 190, win: 30, podium: 10, bonus: 25 }, mixed: { fee: 140, win: 80, podium: 35, bonus: 50 }, results: { fee: 110, win: 220, podium: 140, bonus: 30 } },
+  minor: { safe: { fee: 49, win: 10, podium: 0, bonus: 5 }, mixed: { fee: 34, win: 25, podium: 10, bonus: 15 }, results: { fee: 24, win: 70, podium: 40, bonus: 10 } },
 };
 function makeOffer(id: CompanyId, role: Role, lvl: number, appeal: number, r: () => number, style?: Style, fit = 0): Offer {
   const c = COMPANIES[id], st = style ?? c.styles[Math.floor(r() * c.styles.length)], b = BASE[role][st];

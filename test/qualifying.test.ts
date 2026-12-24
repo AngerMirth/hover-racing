@@ -38,10 +38,10 @@ test('an old save at an event with no weekend record starts at the first garage 
 });
 
 test('rival qualifying is deterministic, spread about par, and the grid puts no-time cars last', () => {
-  const w = make(), lid = playerLeague(w), id = nextRound(w)!.round.id, par = 60, a = rivalQualifying(w, lid, id, par, 0, me(w)), b = rivalQualifying(w, lid, id, par, 0, me(w));
+  const w = make(), lid = playerLeague(w), id = nextRound(w)!.round.id, par = () => 60, a = rivalQualifying(w, lid, id, par, 0, me(w)), b = rivalQualifying(w, lid, id, par, 0, me(w));
   assert.deepEqual(a, b); assert.equal(Object.keys(a).length, 19);
-  const ts = Object.values(a).sort((x, y) => x - y); assert.ok(ts[0] > par * 0.94 && ts[0] < par * 0.995, `pole ${ts[0]}`); assert.ok(ts[18] < par * 1.06 && ts[18] > par * 1.005, `last ${ts[18]}`);
-  const fast = rivalQualifying(w, lid, id, par, 1, me(w)); assert.ok(Object.keys(a).every((k) => fast[k] < a[k]), 'edge makes the field quicker');
+  const ts = Object.values(a).sort((x, y) => x - y); assert.ok(ts[0] > 60 * 0.97 && ts[0] < 60 * 1.01, `pole ${ts[0]}`); assert.ok(ts[18] < 60 * 1.09 && ts[18] > 60 * 1.03, `last ${ts[18]}`);
+  const fast = rivalQualifying(w, lid, id, par, 0.2, me(w)); assert.ok(Object.keys(a).every((k) => fast[k] < a[k]), 'a quicker player meets a quicker field');
   const ids = Object.keys(a).concat('x'); assert.equal(gridFromTimes(ids, a).at(-1), 'x');
   const other = rivalQualifying(w, lid, 'r2', par, 0, me(w)); assert.notDeepEqual(other, a);
 });

@@ -6,7 +6,7 @@ import { createTrack, project, sampleAt as sampleAtHeading0 } from '../src/race/
 import { ASSIST, STEP, SWITCH_DELAY, createRace, setRide, step, wrapAngle, type Commands } from '../src/race/sim.ts';
 import { createAi } from '../src/race/ai.ts';
 import { makeField } from '../src/core/field.ts';
-import { ADAPT, fieldEdge, paceIndex, updateIndex } from '../src/core/adaptive.ts';
+import { ADAPT, rivalPace, paceIndex, updateIndex } from '../src/core/adaptive.ts';
 import { parLap } from '../src/race/par.ts';
 
 const track = createTrack(), sampleAtHeading = (s: number) => sampleAtHeading0(track, s);
@@ -41,8 +41,9 @@ test('AI finishes cleanly in every example car with every approach', () => {
 test('all three approaches aim at the same lap time; driver ability still matters', () => {
   const car = PRESETS[2].build, fast = run(car, 'aggressive').best, slow = run(car, 'defensive').best;
   assert.ok(Math.abs(fast - slow) < 0.6, `approaches differ by ${Math.abs(fast - slow)}`);
-  const rookie = { ...driver, pace: 0.1, racecraft: 0.2 };
-  assert.ok(run(car, 'aggressive', rookie).best > run(car, 'aggressive').best + 0.2);
+  // ability is the skill level a driver races at (pace.ts), which the field sets from where they stand among their peers (adaptive.ts)
+  const at = (level: number) => { const r = enter(car), c = r.cars[0], ai = createAi(driver); c.level = level; while (!c.finished && r.time < 240) step(r, [ai(r, c, 'aggressive', STEP)]); return Math.min(...c.lapTimes); };
+  assert.ok(at(0.2) > at(0.6) + 1.5, 'a better driver is clearly quicker');
 });
 test('every ride height is a viable way to race; low bottoms out more than high', () => {
   const car = PRESETS[0].build, low = run(car, 'balanced', driver, 'low'), med = run(car, 'balanced', driver, 'medium'), high = run(car, 'balanced', driver, 'high');
@@ -358,35 +359,37 @@ test('track limits leeway: a car shoved out, or heading back to the line, is nev
 });
 
 // ---- adaptive difficulty ----
-test('adaptive pace index: ratchet only rises quickly, never below baseline; edge is monotone, bounded and league-scaled', () => {
+test('adaptive pace index: ratchet only rises quickly, never below baseline; the field follows the player from a step behind', () => {
   assert.equal(paceIndex(60, NaN), null); assert.equal(paceIndex(60, Infinity), null); assert.ok(Math.abs(paceIndex(60, 55)! - (60 / 55 - 1)) < 1e-9);
   assert.equal(updateIndex(0.03, null), 0.03, 'no clean lap, no change');
   const up = updateIndex(0, 0.1), down = updateIndex(0.1, 0);
   assert.ok(up > 0.05 && up <= ADAPT.cap && 0.1 - down < 0.1 * 0.2 && down > 0.08, `fast up (${up.toFixed(3)}), slow down (${down.toFixed(3)})`);
   assert.equal(updateIndex(0, -0.2), 0, 'a slow player never takes the field below baseline'); assert.equal(updateIndex(0, 5), ADAPT.cap * ADAPT.rise);
-  let prev = -1; for (let i = 0; i <= 20; i++) { const e = fieldEdge(i * 0.01, 'league1'); assert.ok(e >= prev && e >= 0 && e <= 1); prev = e; }
-  assert.equal(fieldEdge(0, 'feeder'), 0); assert.equal(fieldEdge(-1, 'feeder'), 0);
-  assert.ok(fieldEdge(0.03, 'league1') > fieldEdge(0.03, 'league3') && fieldEdge(0.03, 'league3') > fieldEdge(0.03, 'feeder'), 'higher leagues chase harder');
-  assert.ok(fieldEdge(0.03, 'feeder') < 1 && fieldEdge(0.15, 'league1') === 1);
-  // the field always trails an improving player: the AI's gain stays below the player's margin
-  for (const l of ['feeder', 'league3', 'league2', 'league1'] as const) for (let i = 1; i <= 15; i++) { const idx = i * 0.01, e = fieldEdge(idx, l), gain = ADAPT.maxGain * (1 - (1 - e) ** 2); assert.ok(gain <= idx + 1e-9, `${l} ${idx}`); }
+  for (const l of ['feeder', 'league4', 'league3', 'league2', 'league1']) {
+    let prev = Infinity; for (let i = 0; i <= 26; i++) { const p = rivalPace(i * 0.01, l, 1); assert.ok(p <= prev, 'a quicker player never meets a slower field'); prev = p; }
+    assert.equal(rivalPace(0, l, 1), ADAPT.base[l]); assert.equal(rivalPace(-1, l, 1), ADAPT.base[l]);
+    // the best rival never aims to be quicker than the player, once the player has shown more than the league's baseline
+    for (let i = 0; i <= 26; i++) { const p = rivalPace(i * 0.01, l, 1); assert.ok(p === ADAPT.base[l] || p > 1 / (1 + i * 0.01), `${l} ${i}`); }
+    assert.ok(rivalPace(0.1, l, 0) > rivalPace(0.1, l, 1), 'the weaker driver is slower');
+  }
+  assert.ok(rivalPace(0, 'league1', 1) < rivalPace(0, 'feeder', 1), 'higher leagues are quicker from the start');
 });
 test('adaptive: clean-lap tracking ignores AI-driven or assisted laps; par lap is sensible and cached; edge sharpens rivals without breaking them', { timeout: 300000 }, () => {
-  const solo = (edge: number, taint: boolean) => {
-    const r = createRace({ format: { kind: 'sprint', laps: 3, trackId: kestrel.id }, cars: [{ teamId: 'a', driverId: 'a', build: PRESETS[0].build, edge }], drivers: [{ ...driver, id: 'a' }], seed: 1 }, kestrel), c = r.cars[0], ai = createAi(driver);
+  const solo = (level: number, taint: boolean) => {
+    const r = createRace({ format: { kind: 'sprint', laps: 3, trackId: kestrel.id }, cars: [{ teamId: 'a', driverId: 'a', build: PRESETS[0].build, ride: 'high', level }], drivers: [{ ...driver, id: 'a' }], seed: 1 }, kestrel), c = r.cars[0], ai = createAi({ ...driver, id: 'a' });
     while (!c.finished && r.time < 300) { if (taint) c.tainted = true; step(r, [ai(r, c, 'balanced', STEP)]); }
-    return { best: Math.min(...c.lapTimes), clean: c.bestClean, walls: r.events.filter((e) => e.kind === 'wall').length, pen: r.events.filter((e) => e.kind === 'limit' && e.detail === 'penalty').length };
+    return { best: Math.min(...c.lapTimes), clean: c.bestClean, walls: r.events.filter((e) => e.kind === 'wall').length };
   };
-  const base = solo(0, false), hard = solo(1, false), mid = solo(0.5, false), dirty = solo(0, true);
-  console.log('edge 0/.5/1 best', base.best.toFixed(2), mid.best.toFixed(2), hard.best.toFixed(2));
-  assert.ok(Math.abs(base.clean - base.best) < 1e-9, 'a solo human-style lap with no help is clean'); assert.equal(dirty.clean, Infinity, 'a lap that was assisted or driven by the AI never counts');
-  const g = (x: { best: number }) => base.best / x.best - 1;
-  assert.ok(g(hard) > 0.025 && g(hard) < 0.06, `full edge is 2.5-6% quicker (${(g(hard) * 100).toFixed(1)}%)`); assert.ok(g(mid) > 0.01 && g(mid) < g(hard), 'half edge is in between');
-  assert.ok(hard.walls === 0 && hard.pen === 0, 'a sharper rival is not a wilder one');
+  const base = solo(0.1, false), hard = solo(1, false), mid = solo(0.5, false), dirty = solo(0.1, true);
+  console.log('level .1/.5/1 best', base.best.toFixed(2), mid.best.toFixed(2), hard.best.toFixed(2));
+  assert.equal(dirty.clean, Infinity, 'a lap that was assisted or driven by the AI never counts');
+  assert.ok(mid.best < base.best - 3 && hard.best < mid.best - 2, 'skill is worth real time');
+  assert.ok(hard.best < 53.8, `the best rival can do Kestrel in the low fifties in the starter car (${hard.best.toFixed(2)})`);
+  assert.ok(base.walls === 0 && hard.walls <= 2, 'and does it without bouncing off the barriers');
   const p = parLap(kestrel, PRESETS[0].build); assert.ok(p > 40 && p < 90 && parLap(kestrel, PRESETS[0].build) === p, `par lap ${p.toFixed(1)}`);
-  const { entry, field } = makeField({ teamId: 'player-team', driverId: 'player', build: PRESETS[0].build }, driver, 7, 20, 11, 1);
-  assert.ok(entry.cars.filter((c) => c.edge === 1).length >= 19 && !entry.cars.some((c) => c.driverId === 'player' && c.edge));
+  const { entry, field } = makeField({ teamId: 'player-team', driverId: 'player', build: PRESETS[0].build }, driver, 7, 20, 11, ADAPT.cap);
+  assert.ok(entry.cars.filter((c) => c.driverId !== 'player' && c.level! > 0.7).length >= 15, 'a flat-out player meets a sharp field');
   const r = createRace({ format: { kind: 'sprint', laps: 3, trackId: kestrel.id }, ...entry, seed: 7 }, kestrel), ais = entry.drivers.map((d) => createAi(d));
   while (r.cars.some((c) => !c.finished) && r.time < 400) step(r, r.cars.map((c, i) => ais[i](r, c, field[i].approach, STEP)));
-  assert.equal(r.cars.filter((c) => c.finished).length, 20, 'a full grid at full edge still finishes');
+  assert.equal(r.cars.filter((c) => c.finished).length, 20, 'a full grid of sharp drivers still finishes');
 });

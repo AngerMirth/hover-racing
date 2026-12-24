@@ -1,3 +1,4 @@
+import { PAR_LEVEL } from './pace.ts';
 import { engineRisk } from '../core/parts.ts';
 // Deterministic race simulation. No graphics, no career access: RaceEntry in, RaceReport out.
 import type { DriverProfile, RaceEntry, RaceEvent, RaceReport, RideHeight, DriverAssistSpec } from '../core/types.ts';
@@ -29,7 +30,7 @@ export interface CarState {
   pending: RideHeight; arm: number;       // requested height, and time left before it engages
   launch: number;                         // seconds after the lights go out before this driver reacts (the player is human: 0)
   boost: number;                          // race controller assistance now applied (0..ASSIST.cap): a share of extra performance for a car far behind the field
-  hit: number; latPrev: number; edge: number; tainted: boolean; bestClean: number; // seconds since contact; last |lat|; driver edge (adaptive difficulty, 0 = baseline); this lap was assisted/penalised/not human; best untainted lap
+  hit: number; latPrev: number; level: number; tainted: boolean; bestClean: number; // seconds since contact; last |lat|; driver skill level 0..1 (pace.ts); this lap was assisted/penalised/not human; best untainted lap
   outside: number; strikes: number; malus: number; penalty: number; // track limits: seconds beyond the line, infringements so far, seconds of malus left, and the malus now applied (0..1)
   eff: CarStats;                          // the car's stats with that assistance applied: what the physics and the drivers actually use
   adjustable: boolean;                    // can this car change ride height during the race? (only the player's team can)
@@ -83,7 +84,7 @@ export function createRace(entry: RaceEntry, track: Track): RaceState {
     const x = p.x + p.tz * lat, z = p.z - p.tx * lat, at = project(track, x, z);
     return { id: c.driverId, team: c.teamId, stats: carStats(c.build), assist: { response: 0.7, precision: 0.8, stability: 0.5 }, // set from the car's kit below
       x, z, y: elevAt(track, at.s) + RIDE.medium, vx: 0, vy: 0, vz: 0, heading: Math.atan2(p.tx, p.tz), yawRate: 0, steer: 0, throttle: 0, ride: 'medium', target: RIDE.medium, ground: elevAt(track, at.s), index: at.index, s: at.s, lat: at.lat,
-      pending: 'medium', arm: 0, boost: 0, hit: 99, latPrev: 0, edge: c.edge ?? 0, tainted: false, bestClean: Infinity, outside: 0, strikes: 0, malus: 0, penalty: 0, eff: null as unknown as CarStats, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false, build: c.build, crew: c.crew, dmg: newDamage(c.build), pull: 0, wantPit: false, pit: null, pits: 0, repairCost: 0, bay: boxOf.get(i) ?? 0, road: false };
+      pending: 'medium', arm: 0, boost: 0, hit: 99, latPrev: 0, level: c.level ?? PAR_LEVEL, tainted: false, bestClean: Infinity, outside: 0, strikes: 0, malus: 0, penalty: 0, eff: null as unknown as CarStats, adjustable: !!c.adjustableRide, launch: c.launchDelay ?? 0, power: 0, slide: 0, slideDir: 0, spin: 0, compression: 0, shake: 0, airborne: false, spinning: false, wrongWay: 0, impactCooldown: 0, progress: at.s - track.length, lap: 0, lapStart: 0, lapTimes: [], finished: false, build: c.build, crew: c.crew, dmg: newDamage(c.build), pull: 0, wantPit: false, pit: null, pits: 0, repairCost: 0, bay: boxOf.get(i) ?? 0, road: false };
   });
   cars.forEach((c, i) => { c.eff = c.stats; c.assist = { response: c.stats.response, precision: c.stats.precision, stability: c.stats.steady }; setRide(c, entry.cars[i].ride ?? 'medium'); });
   if (entry.format.kind !== 'qualifying') cars.forEach((c, n) => {
