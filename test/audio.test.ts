@@ -71,5 +71,7 @@ test('the recorded engine climbs from a burble to the racing note and never past
   for (let rpm = 0.14; rpm <= 1.06; rpm += 0.05) { const n = engineNote(rpm, 0.5); assert.ok(n >= last && n <= TOP_NOTE); last = n; }
   assert.ok(engineNote(0.14, 1) < 140 && engineNote(0.88, 0) > 430);
   for (let n = 120; n <= 500; n += 20) { const m = engineMix(n), power = m.low ** 2 + m.mid ** 2 + m.high ** 2; assert.ok(Math.abs(power - 1) < 1e-6, `level dips at ${n}`); }
-  assert.ok(engineMix(150).low > 0.99 && engineMix(470).high > 0.8);
+  assert.ok(engineMix(150).low > 0.99 && engineMix(375).high > 0.99);
+  // flat out there is one steady loop and nothing to beat against it
+  for (let n = 430; n <= TOP_NOTE; n += 5) assert.deepEqual([engineMix(n).mid, engineMix(n).high, engineMix(n).low], [1, 0, 0]);
 });

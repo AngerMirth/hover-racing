@@ -7,7 +7,7 @@ import subprocess, sys, numpy as np
 
 SR, PAD = 44100, 4410
 # name, from and to (seconds in the recording), the band its loudest note sits in, and how many times the engine's note that is
-TAKES = [('low', 18.35, 20.75, (150, 700), 1), ('mid', 25.9, 28.5, (150, 700), 1), ('high', 31.95, 33.65, (850, 1450), 2)]
+TAKES = [('low', 18.35, 20.75, (150, 700), 1), ('mid', 25.8, 29.3, (150, 700), 1), ('high', 31.95, 33.65, (850, 1450), 2)]
 
 def pitch_track(m, lo, hi, n=8192, hop=1024):
     at, hz = [], []
@@ -29,6 +29,10 @@ def steady(x, band):
     pos = np.interp(np.arange(int(phase[-1])), phase, np.arange(len(x)))
     return np.stack([np.interp(pos, np.arange(len(x)), x[:, c]) for c in (0, 1)], 1), ref
 
+def even(x, secs=0.2):
+    n = int(secs * SR); p = np.convolve(np.pad((x ** 2).mean(1), n, 'reflect'), np.ones(n) / n, 'same')[n:-n]
+    return x * (np.sqrt(np.median(p)) / np.sqrt(p + 1e-12))[:, None]
+
 def loop(x, fade=0.3):
     """the length at which the sound best repeats itself, then the two ends faded into each other"""
     f, m = int(fade * SR), x.mean(1); head = m[:f]
@@ -47,6 +51,7 @@ parts, table, at = [], [], 0
 for name, t0, t1, band, times in TAKES:
     held, ref = steady(src[int(t0 * SR):int(t1 * SR)], band)
     ref /= times
+    if name == 'mid': held = even(held)                          # the one held for minutes at top speed: no swells
     out, fit = loop(held)
     out *= 0.17 / np.sqrt(np.mean(out ** 2))
     out = np.tanh(out / 0.9) * 0.9                               # no stray peak clips

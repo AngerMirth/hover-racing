@@ -2,7 +2,7 @@
  * Your car's engine, made from a recording of a race car: three short loops (cut by scripts/engine-loops.py), slid up and down in pitch and
  * faded between as the revs climb. Nothing here goes higher than the recording's own cruising note.
  */
-export const LOOPS = { low: { at: 0.1, secs: 1.98789, note: 269 }, mid: { at: 2.28789, secs: 2.16871, note: 470 }, high: { at: 4.6566, secs: 1.27245, note: 540 } } as const;
+export const LOOPS = { low: { at: 0.1, secs: 1.98789, note: 269 }, mid: { at: 2.28789, secs: 3.13599, note: 472 }, high: { at: 5.62388, secs: 1.27245, note: 540 } } as const;
 type Loop = keyof typeof LOOPS;
 const NAMES = Object.keys(LOOPS) as Loop[];
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
@@ -11,10 +11,13 @@ export const TOP_NOTE = 500;
 
 /** The note (Hz) the engine sings at these revs: a deep burble at idle, the racing note at the top. A big block sits a little lower. */
 export const engineNote = (rpm: number, muscle: number) => Math.min(TOP_NOTE, (140 + 400 * clamp01((rpm - 0.14) / 0.86) ** 0.9) * (1 - 0.1 * muscle));
-/** How much of each loop is heard at a note, by power. The top one arrives as the car gets into its high range. */
+/**
+ * How much of each loop is heard at a note, by power. The top loop is the moment the car gets into its high range, and hands back to
+ * the cruising loop, the steadiest of them, which is the only one heard flat out: that is where you sit for minutes on end.
+ */
 export function engineMix(note: number): Record<Loop, number> {
-  const up = smooth(note, 210, 320), top = smooth(note, 340, 440);
-  return { low: Math.sqrt(1 - up), mid: Math.sqrt(up * (1 - 0.75 * top)), high: Math.sqrt(up * 0.75 * top) };
+  const up = smooth(note, 210, 320), kick = smooth(note, 322, 362) * (1 - smooth(note, 385, 425));
+  return { low: Math.sqrt(1 - up), mid: Math.sqrt(up * (1 - kick)), high: Math.sqrt(up * kick) };
 }
 
 export function createRecordedEngine(ctx: BaseAudioContext, curve: Float32Array<ArrayBuffer>, shake: AudioNode, out: AudioNode, wet: AudioNode) {
@@ -42,6 +45,45 @@ export function createRecordedEngine(ctx: BaseAudioContext, curve: Float32Array<
       tone.frequency.setTargetAtTime(1500 + 1700 * floored + 300 * on, now, 0.1); // off the pedal it darkens
       level.gain.setTargetAtTime(loud, now, 0.07); lope.gain.setTargetAtTime(loud * 1.6 * idle * (1 - floored), now, 0.1); // lumpy at idle
       return note;
+    },
+  };
+}
+
+/** The rest of the car, from recordings too (assets/sound/air.mp3, cut by scripts/air-loops.py): the emitters, the turbine and the wind. */
+export const AIR = { hum: { at: 0.1, secs: 10.5 }, strain: { at: 10.8, secs: 6.1 }, turbine: { at: 17.1, secs: 7 }, wind: { at: 24.3, secs: 22 } } as const;
+type Air = keyof typeof AIR;
+
+export function createRecordedAir(ctx: BaseAudioContext, curve: Float32Array<ArrayBuffer>, out: AudioNode) {
+  const level = () => { const g = ctx.createGain(); g.gain.value = 0; g.connect(out); return g; };
+  const levels = { hum: level(), strain: level(), turbine: level(), wind: level() };
+  const soften = ctx.createBiquadFilter(); soften.type = 'lowpass'; soften.frequency.value = 600; soften.Q.value = 0.4; soften.connect(levels.wind);
+  // the deepest of these would be lost on small speakers: a little drive gives them overtones those can play
+  const heard = (to: AudioNode) => { const w = ctx.createWaveShaper(); w.curve = curve; w.connect(to); return w; };
+  const inlets: Record<Air, AudioNode> = { hum: heard(levels.hum), strain: heard(levels.strain), turbine: heard(levels.turbine), wind: soften };
+  let loops: Partial<Record<Air, AudioBufferSourceNode>> = {};
+  let ready = false;
+  return {
+    get ready() { return ready; },
+    load(buffer: AudioBuffer) {
+      loops = {};
+      for (const name of Object.keys(AIR) as Air[]) {
+        const src = ctx.createBufferSource(), { at, secs } = AIR[name];
+        src.buffer = buffer; src.loop = true; src.loopStart = at; src.loopEnd = at + secs; src.connect(inlets[name]); src.start(0, at); loops[name] = src;
+      }
+      ready = true;
+    },
+    set(c: { speed: number; work: number; squash: number; flying: boolean; spin: number }, now: number) {
+      if (!ready) return;
+      const lift = 1 + c.speed * 0.0022 + c.work * 0.05 - (c.flying ? 0.2 : 0), air = c.flying ? 0.3 : 1;
+      for (const name of ['hum', 'strain'] as const) loops[name]!.playbackRate.setTargetAtTime(lift - 0.12 * clamp01(c.squash), now, 0.1);
+      levels.hum.gain.setTargetAtTime(0.095 * air, now, 0.15);
+      levels.strain.gain.setTargetAtTime(0.11 * clamp01(c.work + c.squash) * air, now, 0.15); // the emitters working: corners, slides, landings
+      const spin = clamp01(c.spin);
+      loops.turbine!.playbackRate.setTargetAtTime(1 + 1.3 * spin, now, 0.08);
+      levels.turbine.gain.setTargetAtTime(0.045 + 0.13 * spin ** 1.2, now, 0.09);
+      const wind = smooth(c.speed, 10, 85) ** 1.2;
+      soften.frequency.setTargetAtTime(600 + 2200 * wind, now, 0.3);
+      levels.wind.gain.setTargetAtTime(0.5 * wind, now, 0.3);
     },
   };
 }
