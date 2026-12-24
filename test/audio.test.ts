@@ -1,7 +1,7 @@
 import { strike, crumble, CONCRETE, HITS, ownTone, rivalNote, engineMix, engineNote, TOP_NOTE, turbineCurve } from '../src/app/recorded.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cornerCut, launchRevs, EARSHOT, giveWay, ownPitch, rivalReach, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
+import { capRevs, revCeiling, cornerCut, launchRevs, EARSHOT, giveWay, ownPitch, rivalReach, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
 import { ENGINE_MODELS } from '../src/core/models.ts';
 
 test('engine stats decide the sound: heavy shove is muscle car, long legs are race V6', () => {
@@ -49,6 +49,13 @@ test('engines on road speed still rev on the line, and a corner at pace does not
   assert.equal(launchRevs(0.88, 0.75, 55), 0.75);
   assert.equal(launchRevs(0.2, 0.75, 55), 0.75);
   assert.equal(launchRevs(0.14, 0.14, 0), 0.14);
+});
+
+test('a pedal held down on the line leaves the engine room to climb with speed', () => {
+  assert.ok(capRevs(0.88, 0) < 0.55 && capRevs(0.88, 0) > 0.45);
+  assert.ok(capRevs(0.88, 0.5) > capRevs(0.88, 0.2) && capRevs(0.88, 0.9) === 0.88);
+  assert.ok(capRevs(0.6, 0) > capRevs(0.3, 0) && capRevs(0.14, 0) === 0.14); // the throttle is still heard
+  for (let i = 1; i <= 100; i++) assert.ok(revCeiling(i / 100) >= revCeiling((i - 1) / 100));
 });
 
 test('other cars carry a long way, fade out smoothly, and are each pitched their own way', () => {

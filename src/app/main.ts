@@ -374,7 +374,7 @@ async function start() {
       guests.push({ role: 'owner', look: OWNER_LOOK }, { role: 'mechanic' });
       if (rivalMood(f) && !f.top.some((d) => d.rival)) guests.push({ role: 'rival', look: rival });
       podium = createPodium(f.place === 1 ? 'Winner' : 'Podium', `${f.round}  ·  ${f.circuit}`, guests, f.place === 1, f.top.map((d) => (d.you ? 'You' : d.name.split(' ').pop()!))); scene.add(podium.group);
-      if (prefs.sound) cheers = [['applause', 0.5, true], ...(f.place === 1 ? [['win', 0.7, false] as const] : [])].map(([n, v, loop]) => { const a = new Audio(`sound/${n}.mp3`); a.volume = v as number; a.loop = loop as boolean; void a.play().catch(() => {}); return a; });
+      if (prefs.sound) cheers = [['applause', 0] as const, ...(f.place === 1 ? [['win', 0.7] as const] : [])].map(([n, v]) => { const a = new Audio(`sound/${n}.mp3`); a.volume = v; void a.play().catch(() => {}); return a; });
     } else {
       dio.setVenue('circuit'); modeUi(); setFocus('garage');
       dio.setGuests([{ who: 'owner', look: OWNER_LOOK }, ...(rivalMood(f) ? [{ who: 'rival' as const, look: rival }] : [])]);
@@ -827,6 +827,8 @@ async function start() {
     if (after?.podium) {
       const cw = el.clientWidth, ch = el.clientHeight; wasInGarage = false; if (!cw || !ch) return;
       dio.show(false); bay.group.visible = false; stands.visible = false; stage.catcher.visible = false; car.group.visible = false; stage.bayLight(0); stage.key.intensity = LIGHT.keyPower;
+      const clap = cheers[0]; // once through, swelling in and dying away
+      if (clap && clap.duration > 0) clap.volume = 0.5 * Math.max(0, Math.min(1, clap.currentTime / 0.3, (clap.duration - clap.currentTime) / 2.5)) ** 1.5;
       after.podium.update(t, dt, rm.matches); after.podium.frame(camera, cw, ch, panelAfter.width() / 2, rm.matches ? 0 : t); renderer.render(scene, camera); panelAfter.update(dt, speakerAt); return;
     }
     const step01 = rm.matches || !d3 ? 1 : dt / 0.8;

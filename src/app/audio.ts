@@ -50,6 +50,10 @@ export function createRevs(spool: number, fall = 2.4) {
   };
 }
 
+/** How much of the rev range a car can use at a share of its top speed: half at a standstill, all of it from 85% of flat out. */
+export const revCeiling = (fast: number) => 0.5 + 0.5 * clamp01(fast / 0.85) ** 0.7;
+/** The pedal still moves the revs, but only as high as the road speed allows: a pedal held down as the lights go out leaves the climb to come. */
+export const capRevs = (revs: number, fast: number) => (revs <= IDLE ? revs : IDLE + (revs - IDLE) * revCeiling(fast));
 /** Firing frequency, Hz, at a point in the rev range: the note you hear from a powerplant. */
 export const firing = (muscleKind: boolean, rpm: number) => (muscleKind ? 55 + 200 * rpm : 40 + 225 * rpm);
 /** The thruster's note, Hz: speed as a share of flat out; `bright` is the maker's voice. */
@@ -272,12 +276,12 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       if (grid && now >= t.until) { const stab = t.want < 0.4; t.want = stab ? 0.5 + Math.random() * 0.46 : IDLE + Math.random() * 0.14; t.until = now + (stab ? 0.14 + Math.random() * 0.45 : 0.1 + Math.random() * 0.7); }
       const want = grid ? t.want : launchRevs(IDLE + (FULL - IDLE) * clamp01(r.throttle), roadRevs(r.fast), r.fast * car.top);
       v.rpm += (want - v.rpm) * (1 - Math.exp(-(want > v.rpm ? 9 : 4) * dt));
-      const big = r.muscle > 0.5, pass = doppler(r.closing), bend = pass * ownPitch(r.id), taped = v.tape.ready;
+      const revs = capRevs(v.rpm, r.fast), big = r.muscle > 0.5, pass = doppler(r.closing), bend = pass * ownPitch(r.id), taped = v.tape.ready;
       // where it is: 1 dead ahead, -1 dead astern
       const along = Math.max(-1, Math.min(1, r.ahead / Math.max(1, r.dist))), front = smooth(along, 0, 0.8), back = smooth(-along, 0, 0.8);
-      for (const k of v.kinds) { k.src.playbackRate.setTargetAtTime((firing(big, v.rpm) / REF[k.kind]) * bend, now, 0.04); k.g.gain.setTargetAtTime(!taped && (k.kind === 'pull') === big ? 1 : 0, now, 0.05); }
+      for (const k of v.kinds) { k.src.playbackRate.setTargetAtTime((firing(big, revs) / REF[k.kind]) * bend, now, 0.04); k.g.gain.setTargetAtTime(!taped && (k.kind === 'pull') === big ? 1 : 0, now, 0.05); }
       v.hush.gain.value = taped ? 0 : 1; v.dull.frequency.value = taped ? 1300 : 640;
-      v.tape.set(v.rpm, r.muscle, ownTone(r.id), pass, r.fast, now);
+      v.tape.set(revs, r.muscle, ownTone(r.id), pass, r.fast, now);
       const reach = rivalReach(r.dist), spin = clamp01((v.rpm - IDLE) / (FULL - IDLE));
       v.level.gain.setTargetAtTime(reach * (grid ? 0.1 + 0.14 * spin : 0.14 * (0.7 + 0.3 * clamp01(r.throttle))), now, grid ? 0.05 : 0.08);
       v.whistle.frequency.setTargetAtTime(spoolNote(grid ? spin : clamp01(r.throttle), r.fast, 0) * bend, now, 0.06);
@@ -364,7 +368,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       for (const u of units) {
         const pedal = u.revs(throttle, cut, dt); revved += pedal / units.length; // your engine answers your throttle
         const surge = u.flutter * (grid || speed < 6 ? 0.028 : 0.009); // straining: it never quite holds still
-        const rpm = Math.max(IDLE * 0.9, Math.min(1.05, pedal + kick + flare + surge));
+        const rpm = Math.max(IDLE * 0.9, Math.min(1.05, capRevs(pedal + kick, fast) + flare + surge));
         const floored = clamp01((pedal - IDLE) / (FULL - IDLE)); // how far the pedal is down, however fast the car is going
         const on = floored;
         if (now >= u.next) { u.next = now + 0.09 + Math.random() * 0.16; u.flutter = Math.random() * 2 - 1; } // held flat out it still never sits perfectly still
@@ -433,8 +437,8 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       // make room: only on the power, and less on the grid where your own revving should lead
       const room2 = 1 - Math.max(0, ...rivals.map((r) => giveWay(r.dist, throttle))) * (grid ? 0.4 : 1);
       // the recording's revs climb over about a second, so you hear it come up through its range; its level answers at once
-      const held = heart(throttle, cut * 0.5, dt) + kick + flare + (grid ? (units[0]?.flutter ?? 0) * 0.02 : 0);
-      recorded.set(Math.max(IDLE * 0.9, Math.min(1.05, held)), muscle, pressed, working, room2, now);
+      const held = capRevs(heart(throttle, cut * 0.5, dt) + kick, fast) + flare + (grid ? (units[0]?.flutter ?? 0) * 0.02 : 0);
+      recorded.set(Math.max(IDLE * 0.9, Math.min(1.05, held)), muscle, pressed * revCeiling(fast), working, room2, now); // bright only as the revs are; loud as the pedal
       rig.set({ speed, work: clamp01(load * 0.8 + slide), squash: compression + 0.8 * landed, flying: airtime > 0.1, fast: clamp01(speed / car.top) }, now);
       behind.gain.setTargetAtTime(1 - 0.5 * smooth(speed, 4, 30), now, 0.7);
       mixdown.gain.setTargetAtTime(room2, now, room2 < 1 ? 0.12 : 0.35); jets.gain.setTargetAtTime(room2, now, 0.2);
