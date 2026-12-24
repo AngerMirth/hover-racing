@@ -16,7 +16,7 @@ export const engineNote = (rpm: number, muscle: number) => Math.min(TOP_NOTE, (1
  * the cruising loop, the steadiest of them, which is the only one heard flat out: that is where you sit for minutes on end.
  */
 export function engineMix(note: number): Record<Loop, number> {
-  const up = smooth(note, 210, 320), kick = smooth(note, 322, 362) * (1 - smooth(note, 385, 425));
+  const up = smooth(note, 200, 270), kick = smooth(note, 262, 292) * (1 - smooth(note, 325, 352)); // clear of where a corner drops to
   return { low: Math.sqrt(1 - up), mid: Math.sqrt(up * (1 - kick)), high: Math.sqrt(up * kick) };
 }
 
@@ -49,6 +49,12 @@ export function createRecordedEngine(ctx: BaseAudioContext, curve: Float32Array<
   };
 }
 
+/**
+ * How far up its spool the turbine is at a share of top speed. Not a straight line: cars spend most of a race above three quarters of
+ * their speed, so the last quarter is given half of the whole climb.
+ */
+export const turbineCurve = (fast: number) => clamp01(fast) ** 2.41;
+
 /** The rest of the car, from recordings too (assets/sound/air.mp3, cut by scripts/air-loops.py): the emitters, the turbine and the wind. */
 export const AIR = { hum: { at: 0.1, secs: 10.5 }, strain: { at: 10.8, secs: 6.1 }, turbine: { at: 17.1, secs: 7 }, wind: { at: 24.3, secs: 22 } } as const;
 type Air = keyof typeof AIR;
@@ -72,15 +78,15 @@ export function createRecordedAir(ctx: BaseAudioContext, curve: Float32Array<Arr
       }
       ready = true;
     },
-    set(c: { speed: number; work: number; squash: number; flying: boolean; spin: number }, now: number) {
+    set(c: { speed: number; work: number; squash: number; flying: boolean; fast: number }, now: number) {
       if (!ready) return;
       const lift = 1 + c.speed * 0.0022 + c.work * 0.05 - (c.flying ? 0.2 : 0), air = c.flying ? 0.3 : 1;
       for (const name of ['hum', 'strain'] as const) loops[name]!.playbackRate.setTargetAtTime(lift - 0.12 * clamp01(c.squash), now, 0.1);
       levels.hum.gain.setTargetAtTime(0.095 * air, now, 0.15);
       levels.strain.gain.setTargetAtTime(0.11 * clamp01(c.work + c.squash) * air, now, 0.15); // the emitters working: corners, slides, landings
-      const spin = clamp01(c.spin);
-      loops.turbine!.playbackRate.setTargetAtTime(1 + 1.3 * spin, now, 0.08);
-      levels.turbine.gain.setTargetAtTime(0.045 + 0.13 * spin ** 1.2, now, 0.09);
+      // the turbine goes by road speed alone, and sits under the engine
+      loops.turbine!.playbackRate.setTargetAtTime(1 + 1.6 * turbineCurve(c.fast), now, 0.15);
+      levels.turbine.gain.setTargetAtTime(0.05 + 0.21 * clamp01(c.fast) ** 1.3, now, 0.15);
       const wind = smooth(c.speed, 10, 85) ** 1.2;
       soften.frequency.setTargetAtTime(600 + 2200 * wind, now, 0.3);
       levels.wind.gain.setTargetAtTime(0.5 * wind, now, 0.3);

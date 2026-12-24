@@ -1,4 +1,4 @@
-import { engineMix, engineNote, TOP_NOTE } from '../src/app/recorded.ts';
+import { engineMix, engineNote, TOP_NOTE, turbineCurve } from '../src/app/recorded.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cornerCut, launchRevs, EARSHOT, giveWay, ownPitch, rivalReach, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
@@ -71,7 +71,13 @@ test('the recorded engine climbs from a burble to the racing note and never past
   for (let rpm = 0.14; rpm <= 1.06; rpm += 0.05) { const n = engineNote(rpm, 0.5); assert.ok(n >= last && n <= TOP_NOTE); last = n; }
   assert.ok(engineNote(0.14, 1) < 140 && engineNote(0.88, 0) > 430);
   for (let n = 120; n <= 500; n += 20) { const m = engineMix(n), power = m.low ** 2 + m.mid ** 2 + m.high ** 2; assert.ok(Math.abs(power - 1) < 1e-6, `level dips at ${n}`); }
-  assert.ok(engineMix(150).low > 0.99 && engineMix(375).high > 0.99);
+  assert.ok(engineMix(150).low > 0.99 && engineMix(310).high > 0.99);
   // flat out there is one steady loop and nothing to beat against it
   for (let n = 430; n <= TOP_NOTE; n += 5) assert.deepEqual([engineMix(n).mid, engineMix(n).high, engineMix(n).low], [1, 0, 0]);
+});
+
+test('the turbine saves half of its climb for the last quarter of the speed', () => {
+  assert.ok(Math.abs(turbineCurve(0.75) - 0.5) < 0.01);
+  assert.equal(turbineCurve(0), 0); assert.equal(turbineCurve(1), 1);
+  for (let f = 0.05; f <= 1; f += 0.05) assert.ok(turbineCurve(f) > turbineCurve(f - 0.05));
 });
