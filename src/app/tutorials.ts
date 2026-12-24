@@ -55,7 +55,7 @@ export function topics(): Topic[] {
       'Hits damage emitters, bodywork, control surfaces and engines. The car diagram above your speed shows what is hurt.',
       'Press B and the car drives itself in at the next entry. You can also steer into the pit lane yourself; a damaged car that does will stop.',
       'The worse the damage, the longer the stop. Your box is the highlighted one.',
-      'Repairs cost money, billed with the next running costs.'] },
+      'Repairs cost money, billed with the next running costs. A damaged part costs the share of it that is broken; only a lost part is bought new.'] },
     { id: 'costs', group: 'Money', title: 'Running costs', text: [
       'Emitters, cooling units and engine servicing wear out with every race. The bill, with any repairs, arrives at the end of each term.',
       'Finances shows what the next one will be.'] },
@@ -70,6 +70,7 @@ export function topics(): Topic[] {
       'Safe deals pay the same however well you are doing, and one safe sponsor on offer always halves engine servicing. Take those and even a team that finishes last can pay its bills.',
       'Only hard hits that you drive into count against you. Brushes and nudges are part of racing in a pack.',
       'Companies that are rivals will not share a car. A parts maker as major supplies parts that must stay on the car, or it does not pay.',
+      'Some sponsors offer damage cover, and you pick how when you sign: a limit on every race, or one pool for the whole season. The limit is lost if unused; the pool saves what you do not break for a truly bad day, but it can run out.',
       'A deal lasts the season. A sponsor who likes what it sees may offer an extension near the end.',
       'Leaving a deal early costs an exit fee, and you lose any parts that came with it.'] },
     { id: 'loan', group: 'Money', title: 'Running out of money', text: [

@@ -27,6 +27,7 @@ export function createAfterPanel(host: HTMLElement, done: () => void) {
       $('.after-sub').textContent = `${f.round}  ·  ${f.circuit}`;
       row('Started', ord(f.start));
       row('Car', f.damage.length ? f.damage.join(', ') : 'No damage');
+      if (f.covered) row('Damage cover', `${money(f.covered)} of repairs paid by your sponsors`);
       if (f.repairs) row('Repairs', `${money(f.repairs)}, on the quarterly bill`);
       for (const m of f.money) row(m.label, `${m.amount < 0 ? '−' : '+'}${money(Math.abs(m.amount))}`, m.amount < 0 ? 'neg' : '');
       if (f.money.length) row('Earned', money(f.total), 'sum');

@@ -13,19 +13,19 @@ export type Role = 'major' | 'minor';
 /** safe = a big fee and little on top; results = little fee, big win money */
 export type Style = 'safe' | 'mixed' | 'results';
 export type TargetKind = 'finish' | 'top10' | 'top5' | 'quali8' | 'climb' | 'clean' | 'fight' | 'fastest';
-export type Perk = 'servicing' | 'cooling' | 'emitters' | 'repairs' | 'pit' | 'parts' | 'fee';
+export type Perk = 'servicing' | 'cooling' | 'emitters' | 'cover' | 'pool' | 'pit' | 'parts' | 'fee';
 
 export const TARGETS: Record<TargetKind, string> = {
   finish: 'Finish the race', top10: 'Finish in the top 10', top5: 'Finish in the top 5', quali8: 'Qualify in the top 8', climb: 'Finish 3 or more places ahead of where you started',
   clean: 'A clean race: no more than 1 hard hit of your own making, and no penalty', fight: 'Put on a show: be in 4 or more hard hits', fastest: 'Set the fastest lap',
 };
 export const PERKS: Record<Perk, string> = {
-  servicing: 'Half price engine servicing', cooling: 'Cooling units supplied free', emitters: 'Half price emitter replacements', repairs: '40% off repairs',
+  servicing: 'Half price engine servicing', cooling: 'Cooling units supplied free', emitters: 'Half price emitter replacements', cover: 'Damage cover', pool: 'Damage cover (season pool)',
   pit: 'Their crew makes your pit stops 25% quicker', parts: '15% off their parts', fee: '',
 };
 /** the same perks at Partner level */
 export const PARTNER_PERKS: Record<Perk, string> = {
-  servicing: 'Engine servicing free', cooling: 'Cooling units free and half price emitters', emitters: 'Emitter replacements free', repairs: '60% off repairs',
+  servicing: 'Engine servicing free', cooling: 'Cooling units free and half price emitters', emitters: 'Emitter replacements free', cover: 'Higher damage cover', pool: 'A bigger damage pool',
   pit: 'Their crew makes your pit stops 35% quicker', parts: 'A further 15% off their parts', fee: '15% more on their race fee',
 };
 
@@ -43,24 +43,24 @@ export const COMPANIES: Record<CompanyId, Company> = {
   ferro: { name: 'Ferro Grid', about: 'A power utility. Solid and unexciting.', target: 'top10', styles: ['mixed'], perk: 'cooling' },
   skyline: { name: 'Skyline Air', about: 'An airline that only wants to be seen at the front.', target: 'top5', styles: ['results'], perk: 'fee' },
   prism: { name: 'Prism Media', about: 'A broadcaster. Overtakes sell.', target: 'climb', styles: ['mixed', 'results'], perk: 'fee' },
-  nightingale: { name: 'Nightingale Mutual', about: 'An insurer. Hates crashes.', target: 'clean', styles: ['safe'], perk: 'repairs' },
+  nightingale: { name: 'Nightingale Mutual', about: 'An insurer. Hates crashes.', target: 'clean', styles: ['safe'], perk: 'cover' },
   riot: { name: 'Riot Soda', about: 'A fizzy drink that loves a fight.', target: 'fight', styles: ['results', 'mixed'], perk: 'pit' },
   bramble: { name: 'Bramble Bank', about: 'A cautious high-street bank.', target: 'finish', styles: ['safe'], perk: 'servicing' },
   zenko: { name: 'Zenko Noodles', about: 'Happy to back a team that turns up.', target: 'finish', styles: ['safe', 'mixed'], perk: 'servicing' },
   lumen: { name: 'Lumen Telecom', about: 'Wants to be on screen on Saturday.', target: 'quali8', styles: ['mixed'], perk: 'emitters' },
   harbour: { name: 'Harbourline Freight', about: 'Pays for reliability.', target: 'finish', styles: ['safe'], perk: 'emitters' },
-  copperpot: { name: 'Copperpot Coffee', about: 'A family brand. Keep it civil.', target: 'clean', styles: ['safe', 'mixed'], perk: 'repairs' },
+  copperpot: { name: 'Copperpot Coffee', about: 'A family brand. Keep it civil.', target: 'clean', styles: ['safe', 'mixed'], perk: 'cover' },
 };
 export const isMaker = (id: CompanyId): id is MakerId => id in MAKERS;
 /** companies that will not share a car */
 export const RIVALRIES: [CompanyId, CompanyId][] = [['aurelle', 'halberd'], ['voltaic', 'okabe'], ['strake', 'vesper'], ['ferrow', 'brannoch'], ['riot', 'copperpot'], ['riot', 'nightingale'], ['skyline', 'harbour'], ['ferro', 'lumen']];
 export const rivalOf = (a: CompanyId, b: CompanyId) => RIVALRIES.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
 
-export interface Offer { company: CompanyId; role: Role; style: Style; /** per race */ fee: number; win: number; podium: number; target: TargetKind; bonus: number; perk?: Perk; supply?: { part: string; qty: number }; /** how a counter-offer on this went */ talk?: Outcome }
+export interface Offer { company: CompanyId; role: Role; style: Style; /** per race */ fee: number; win: number; podium: number; target: TargetKind; bonus: number; perk?: Perk; supply?: { part: string; qty: number }; /** how much a counter-offer raised the damage cover */ coverUp?: number; /** how a counter-offer on this went */ talk?: Outcome }
 /** what can be asked for in a counter-offer: a bigger race fee, bigger result money, or an easier target */
-export type Ask = 'fee' | 'results' | 'target';
+export type Ask = 'fee' | 'results' | 'target' | 'cover';
 export type Outcome = 'yes' | 'half' | 'held' | 'walk';
-export interface Contract extends Offer { exitFee: number; /** races run under this deal, and how many met the target */ run: number; met: number; /** an extension on offer for next season, and whether it was taken */ extend?: Offer; extended?: boolean }
+export interface Contract extends Offer { exitFee: number; /** races run under this deal, and how many met the target */ run: number; met: number; /** season pool cover: what was granted at signing (the full amount if unset) and what has been used */ pool?: number; spent?: number; /** per-race cover used in the current round */ used?: { key: string; amount: number }; /** an extension on offer for next season, and whether it was taken */ extend?: Offer; extended?: boolean }
 export interface Loan { owed: number; /** emergency loans taken since the team was last debt free */ taken: number }
 export interface Line { label: string; amount: number }
 export interface Report { key: string; place: number | null; lines: Line[]; total: number; notes: string[] }
@@ -135,9 +135,10 @@ function makeOffer(id: CompanyId, role: Role, lvl: number, appeal: number, r: ()
   // a safe deal is the safety net: it pays the same whatever your standing, and dislike of your driving never cuts it. The others follow your results.
   const u = r(), worth = st === 'safe' ? (1 + 0.08 * u) * (fit > 0 ? 1.1 : 1) : (0.75 + appeal * 0.006) * (0.93 + 0.14 * u) * (fit > 0 ? 1.1 : fit < 0 ? 0.85 : 1);
   // a brand pays more cash than a maker, whose deal is partly in kind; a minor's cost perk comes out of its fee
-  const fee = worth * (role === 'major' ? (isMaker(id) ? 0.75 : 1.15) : c.perk === 'fee' ? 1.3 : c.perk === 'parts' ? 0.85 : 0.7);
+  // an insurer's cover is paid for out of the fee, as major or minor
+  const fee = worth * (role === 'major' ? (isMaker(id) ? 0.75 : c.perk === 'cover' ? 0.95 : 1.15) : c.perk === 'fee' ? 1.3 : c.perk === 'parts' ? 0.85 : 0.7);
   return { company: id, role, style: st, fee: k(b.fee * fee, lvl), win: k(b.win * worth, lvl), podium: k(b.podium * worth, lvl), target: c.target, bonus: k(b.bonus * worth, lvl),
-    ...(role === 'minor' && c.perk !== 'fee' ? { perk: c.perk } : {}), ...(role === 'major' && c.supply ? { supply: { part: c.supply.part, qty: c.supply.qty } } : {}) };
+    ...((role === 'minor' && c.perk !== 'fee') || c.perk === 'cover' ? { perk: c.perk } : {}), ...(role === 'major' && c.supply ? { supply: { part: c.supply.part, qty: c.supply.qty } } : {}) };
 }
 
 /**
@@ -155,7 +156,7 @@ export function offersFor(e: Econ, seed: number, year: number, term: number, lvl
   const taken = new Set(majors.map((m) => m[0])), rest = order.filter((id) => !taken.has(id));
   const safeAll = rest.filter((id) => COMPANIES[id].styles.includes('safe')), willing = [...safeAll.filter((id) => !refuses(e, id)), ...safeAll.filter((id) => refuses(e, id))];
   // one of them always halves engine servicing: with that and safe deals, a team that finishes last still covers its bills
-  const keeper = willing.find((id) => COMPANIES[id].perk === 'servicing')!, safeMinors = [keeper, ...willing.filter((id) => id !== keeper)].filter(Boolean).slice(0, 3), others = rest.filter((id) => !safeMinors.includes(id) && !refuses(e, id)).slice(0, 5);
+  const keeper = willing.find((id) => COMPANIES[id].perk === 'servicing')!, insurer = willing.find((id) => COMPANIES[id].perk === 'cover' && !refuses(e, id)), safeMinors = [...new Set([keeper, ...(insurer ? [insurer] : []), ...willing])].filter(Boolean).slice(0, 3), others = rest.filter((id) => !safeMinors.includes(id) && !refuses(e, id)).slice(0, 5);
   const jit = (id: CompanyId) => rng(seed, 'offer', year, term, id);
   return [
     ...majors.filter(([id]) => free(id)).map(([id, s]) => makeOffer(id, 'major', lvl, e.appeal, jit(id), s, fitOf(e, id))),
@@ -171,13 +172,14 @@ const talkKey = (o: Offer, year: number, term: number) => `${year}:${term}:${o.c
 const round5 = (v: number) => Math.round(v / 5000) * 5000;
 const EASIER: Partial<Record<TargetKind, TargetKind>> = { top5: 'top10', top10: 'finish', quali8: 'finish', climb: 'finish', clean: 'finish', fight: 'finish', fastest: 'top10' };
 export const easier = (t: TargetKind): TargetKind | null => EASIER[t] ?? null;
-export const asksFor = (o: Offer): Ask[] => (easier(o.target) ? ['fee', 'results', 'target'] : ['fee', 'results']);
+export const asksFor = (o: Offer): Ask[] => ['fee', 'results', ...(easier(o.target) ? ['target' as const] : []), ...(o.perk === 'cover' || o.perk === 'pool' ? ['cover' as const] : [])];
 /** the offer as it stands once a counter-offer has been answered */
 export function asked(o: Offer, ask: Ask, outcome: Outcome): Offer {
   if (outcome !== 'yes' && outcome !== 'half') return o;
   const by = outcome === 'yes' ? 1 : 0.5;
   // whatever is agreed shows: even a small fee moves by at least one step
   const up = (v: number, share: number) => (v ? Math.max(v + 5000, round5(v * (1 + share * by))) : 0);
+  if (ask === 'cover') return { ...o, coverUp: 1 + 0.3 * by };
   if (ask === 'fee') return { ...o, fee: up(o.fee, 0.16) };
   if (ask === 'results') return { ...o, win: up(o.win, 0.5), podium: up(o.podium, 0.5) };
   return { ...o, target: easier(o.target) ?? o.target, bonus: outcome === 'yes' ? o.bonus : round5(o.bonus * 0.5) };
@@ -207,10 +209,41 @@ export function blocker(e: Econ, o: Offer, lvl: number): string | null {
   return null;
 }
 export const exitFeeOf = (o: Offer) => o.fee * 3;
-export function sign(e: Econ, o: Offer, lvl: number): boolean {
+/** `left` is how much of the season is still to run: a season pool signed late is that much smaller */
+export function sign(e: Econ, o: Offer, lvl: number, left = 1): boolean {
   if (blocker(e, o, lvl)) return false;
   const { talk, ...terms } = o; void talk;
-  e.contracts.push({ ...terms, exitFee: exitFeeOf(o), run: 0, met: 0 }); e.bond[o.company] ??= 0; return true;
+  e.contracts.push({ ...terms, exitFee: exitFeeOf(o), run: 0, met: 0, ...(o.perk === 'pool' ? { pool: coverOf(o, lvl, false, left).pool } : {}) }); e.bond[o.company] ??= 0; return true;
+}
+// ---------------------------------------------------------------- damage cover
+/** what a cover deal is worth: a limit on every race, or one pool for the season (bigger deals from a major, a Partner, or a good counter-offer) */
+export function coverOf(o: Offer, lvl: number, partner: boolean, left = 1): { race: number; pool: number } {
+  const size = (o.role === 'major' ? 1.5 : 1) * (o.coverUp ?? 1);
+  return { race: k((partner ? 400 : 250) * size, lvl), pool: k((partner ? 2000 : 1200) * size * left, lvl) };
+}
+const isPartner = (e: Econ, c: Offer) => bondLevel(e.bond[c.company] ?? 0) === 3;
+/** a signed pool: its size now (it grows if you have since become their Partner) and what is left of it */
+export function poolOf(e: Econ, c: Contract, lvl: number): { size: number; left: number } {
+  const base = c.pool ?? coverOf(c, lvl, false).pool, size = isPartner(e, c) ? Math.round((base * 5) / 3 / 5000) * 5000 : base;
+  return { size, left: Math.max(0, size - (c.spent ?? 0)) };
+}
+/**
+ * Puts a repair bill past the cover in force and returns what the sponsors pay. Per-race limits go first (they are lost if not used), then the season pools.
+ * `round` names the race weekend, so qualifying damage and race damage share one limit.
+ */
+export function coverDamage(e: Econ, round: string, cost: number, lvl: number): number {
+  const form = (c: Contract) => c.perk ?? (isPartner(e, c) ? COMPANIES[c.company].perk : undefined);
+  let owed = cost;
+  for (const c of e.contracts) {
+    if (form(c) !== 'cover' || owed <= 0) continue;
+    const before = c.used?.key === round ? c.used.amount : 0, pay = Math.min(owed, Math.max(0, coverOf(c, lvl, isPartner(e, c)).race - before));
+    c.used = { key: round, amount: before + pay }; owed -= pay;
+  }
+  for (const c of e.contracts) {
+    if (form(c) !== 'pool' || owed <= 0) continue;
+    const pay = Math.min(owed, poolOf(e, c, lvl).left); c.spent = (c.spent ?? 0) + pay; owed -= pay;
+  }
+  return cost - owed;
 }
 /** walk out of a deal (the caller takes the exit fee and settles the parts) */
 export function quit(e: Econ, id: CompanyId): Contract | null {
@@ -273,7 +306,7 @@ const nameOf = (id: CompanyId) => COMPANIES[id].name;
 /** the terms a sponsor offers to carry on with: the same deal, a little richer */
 export function extensionOf(c: Contract): Offer {
   const up = (v: number) => Math.round((v * 1.12) / 5000) * 5000;
-  return { company: c.company, role: c.role, style: c.style, fee: up(c.fee), win: up(c.win), podium: up(c.podium), target: c.target, bonus: up(c.bonus), ...(c.perk ? { perk: c.perk } : {}), ...(c.supply ? { supply: c.supply } : {}) };
+  return { company: c.company, role: c.role, style: c.style, fee: up(c.fee), win: up(c.win), podium: up(c.podium), target: c.target, bonus: up(c.bonus), ...(c.perk ? { perk: c.perk } : {}), ...(c.coverUp ? { coverUp: c.coverUp } : {}), ...(c.supply ? { supply: c.supply } : {}) };
 }
 
 /** a new season: deals end unless their extension was taken. Returns the deals that ended. */

@@ -8,7 +8,7 @@ export interface AfterFacts {
   round: string; circuit: string; /** climbs by one each round, so the same words never come twice running */ seed: number;
   /** the first three home */ top: { id: string; name: string; you: boolean; rival: boolean }[];
   rival: { name: string; place: number | null; /** seconds between your finishes */ gap: number | null; /** a heavy hit between you */ clashed: boolean } | null;
-  damage: string[]; repairs: number; pits: number;
+  damage: string[]; repairs: number; /** paid by sponsors' damage cover */ covered?: number; pits: number;
   money: { label: string; amount: number }[]; total: number; notes: string[];
   champ: { pos: number; of: number; points: number; gained: number }; seasonOver: boolean;
 }

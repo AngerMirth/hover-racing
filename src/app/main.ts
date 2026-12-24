@@ -60,7 +60,7 @@ import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
 import { HEAVY, noteClashes } from '../world/rival.ts';
 import * as cheats from '../world/cheats.ts';
-import { addRepairs, ensureAssets, ensureEcon, nextBill, settleTerms, syncMoney, accessOf, crewOf, payDay, raceFacts, reportLine, moneyWarnings, endingDeals, repairShare } from '../world/finance.ts';
+import { addRepairs, ensureAssets, ensureEcon, nextBill, settleTerms, syncMoney, accessOf, crewOf, payDay, raceFacts, reportLine, moneyWarnings, endingDeals } from '../world/finance.ts';
 import { createCompare, withPart } from './compare.ts';
 import { createFinance } from './financeWin.ts';
 import { ASSIST_MODELS, FRAME_MODELS } from '../core/models.ts';
@@ -346,7 +346,7 @@ async function start() {
     return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, index, field, season: { onRace: ({ order, dnf, repairs, dmg, sim }: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage; sim?: RaceState }) => {
       if (dmg) noteRepair(dmg);
       const table = () => leagueStandings(save.world!, currentSeason(save.world!), lid), had = table().find((x) => x.driverId === me)?.points ?? 0;
-      const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; if (sim) noteClashes(save.world, me, sim.events); if (repairs && repairs.cost > 0) addRepairs(save, yr, nr.round.id, repairs.cost);
+      const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; if (sim) noteClashes(save.world, me, sim.events); const fixed = repairs && repairs.cost > 0 ? addRepairs(save, yr, nr.round.id, repairs.cost) : { billed: 0, covered: 0 };
       const pay = sim ? payDay(save, nr.round.id, raceFacts(sim, me, grid || sim.cars.length), yr) : null; markDirty();
       const rows = leagueStandings(r.world, currentSeason(r.world), lid), at = rows.findIndex((x) => x.driverId === me);
       if (sim) { // kept for the scene after the race
@@ -356,11 +356,11 @@ async function start() {
           place: place || null, start: grid || sim.cars.length, of: sim.cars.length, round: nr.round.name, circuit: layout.name, seed: yr * 100 + configOf(w).calendar.findIndex((x) => x.id === nr.round.id),
           top: order.slice(0, 3).map((id) => ({ id, name: w.drivers[id]?.name ?? '', you: id === me, rival: id === rid })),
           rival: rid && rc ? { name: w.drivers[rid].name, place: rp || null, gap: mine2 !== null && theirs !== null ? mine2 - theirs : null, clashed: sim.events.some((e) => e.kind === 'contact' && e.cars.includes(me) && e.cars.includes(rid) && Number(e.detail) >= HEAVY) } : null,
-          damage: dmg ? describe(dmg, build()) : [], repairs: Math.round((repairs?.cost ?? 0) * repairShare(save)), pits: repairs?.pits ?? 0, money: pay?.lines ?? [], total: pay?.total ?? 0, notes: pay?.notes ?? [],
+          damage: dmg ? describe(dmg, build()) : [], repairs: fixed.billed, covered: fixed.covered, pits: repairs?.pits ?? 0, money: pay?.lines ?? [], total: pay?.total ?? 0, notes: pay?.notes ?? [],
           champ: { pos: at + 1, of: rows.length, points: rows[at].points, gained: rows[at].points - had }, seasonOver: currentSeason(r.world).status === 'complete',
         } };
       }
-      return `${pay ? `${reportLine(pay)} ` : ''}${repairs && (repairs.pits || repairs.cost) ? `Pit stops: ${repairs.pits}. Repairs ${money(repairs.cost)}, billed with the quarterly costs. ` : ''}Championship: ${rows[at].points} points, ${ord(at + 1)} of ${rows.length}.${currentSeason(r.world).status === 'complete' ? ' That was the last round of the season.' : ''}`;
+      return `${pay ? `${reportLine(pay)} ` : ''}${repairs && (repairs.pits || repairs.cost) ? `Pit stops: ${repairs.pits}. Repairs ${money(repairs.cost)}${fixed.covered ? `, of which your cover pays ${money(fixed.covered)}` : ''}. ${fixed.billed ? `${money(fixed.billed)} goes on the quarterly bill. ` : ''}` : ''}Championship: ${rows[at].points} points, ${ord(at + 1)} of ${rows.length}.${currentSeason(r.world).status === 'complete' ? ' That was the last round of the season.' : ''}`;
     } } };
   }
   // ---- after the race: the podium for a top-three finish, the trackside garage otherwise. Nothing to do but watch, then go home.
@@ -461,8 +461,8 @@ async function start() {
     const lid = playerLeague(w), me = save.career.driver.id, s = currentSeason(w), layout = CIRCUITS.find((c) => c.id === nr.round.circuit) ?? KESTREL;
     const track = createTrack(layout), parFor = (id: string) => parLap(track, rivalCar(w, lid, w.drivers[id].teamId!)), times = rivalQualifying(w, lid, nr.round.id, parFor, save.career.adapt?.index ?? 0, me); if (time != null && Number.isFinite(time)) times[me] = time;
     const order = gridFromTimes(s.grids[lid], times); save.world = advance(w, { type: 'recordQualifying', roundId: nr.round.id, order, times }).world; markDirty();
-    if (repairs > 0) addRepairs(save, s.year, nr.round.id, repairs); // the car is mended before the race, and the bill joins the round's repairs
-    const mended = repairs > 0 ? ` Damage from the lap: ${money(repairs)}, repaired before the race and billed with the quarterly costs.` : '';
+    const fixed = repairs > 0 ? addRepairs(save, s.year, nr.round.id, repairs) : { billed: 0, covered: 0 }; // the car is mended before the race, and the bill joins the round's repairs
+    const mended = repairs > 0 ? ` Damage from the lap: ${money(repairs)}, repaired before the race. ${fixed.covered ? `Your cover pays ${money(fixed.covered)}. ` : ''}${fixed.billed ? `${money(fixed.billed)} goes on the quarterly bill.` : ''}` : '';
     const pos = order.indexOf(me) + 1; return (time == null ? 'No time set: you start last.' : `You start ${ord(pos)} of ${order.length}. Pole: ${w.drivers[order[0]].name}, ${fmt(times[order[0]])}.`) + mended;
   }
   /** The player's car alone: one flying lap with the AI at the wheel, run off-screen. No time (never finished) if it cannot complete the lap. */
@@ -752,6 +752,7 @@ async function start() {
     ['Skip ahead', [['1 race, mid-field', () => skipped(Number(cheats.skipRace(save, 10)))], ['To next bill, mid-field', () => skipped(cheats.skipTerm(save, 10))], ['Season, mid-field', () => skipped(cheats.skipSeason(save, 10))], ['Season, winning', () => skipped(cheats.skipSeason(save, 1))], ['Season, at the back', () => skipped(cheats.skipSeason(save, 19))]]],
     ['Sponsors and people', [['Reach Partner', () => cheats.toPartner(save)], ['Offer extensions', () => cheats.offerExtensions(save)], ['Known as clean', () => cheats.setImage(save, 0.9)], ['Known as rough', () => cheats.setImage(save, -0.9)], ['Start a feud', () => cheats.startFeud(save)]]],
     ['Money trouble', [['Go broke', () => cheats.goBroke(save)]]],
+    ['Damage cover', [['Cover every race', () => cheats.signCover(save, 'cover')], ['Season pool', () => cheats.signCover(save, 'pool')], ['Bad crash bill', () => cheats.crashBill(save)]]],
     ['Rival pace', [['New driver', () => cheats.setPace(save, 0)], ['Quick driver', () => cheats.setPace(save, 0.08)], ['Very quick', () => cheats.setPace(save, 0.16)], ['Flat out', () => cheats.setPace(save, ADAPT.cap)]]],
   ];
   for (const [title, list] of SHORTCUTS) {

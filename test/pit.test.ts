@@ -129,7 +129,7 @@ test('aero pieces are hurt in steps before they are lost, and the stats slide wi
   let hurt = 0, lost = 0;
   for (let i = 0; i < 400; i++) { const d = newDamage(b); let s = i * 7 + 1; const u = () => ((s = (s * 1103515245 + 12345) >>> 0) / 4294967296); const out = rollHit(d, { kind: 'car', power: 45, fwd: -1, lat: 0, lever: -2 }, 1, u); if (out.some((x) => x.includes('Wing') || x.includes('rearWing damaged'))) hurt++; if (out.some((x) => x === 'rearWing lost')) lost++; }
   assert.ok(hurt > 0 && lost > 0, `hurt ${hurt} lost ${lost}`);
-  const d = newDamage(b); d.aero.rearWing = 0.6; assert.equal(lostParts(d), 0); assert.ok(repairPlan(b, d).items.some((x) => x.name === 'Rear wing'), 'a 60% wing is replaced in a stop');
+  const d = newDamage(b); d.aero.rearWing = 0.6; assert.equal(lostParts(d), 0); assert.ok(repairPlan(b, d).items.some((x) => x.name === 'Rear wing'), 'a 60% wing is mended in a stop');
   d.aero.rearWing = 0.3; assert.equal(lostParts(d), 1, 'a badly hurt wing is what makes a rival come in');
 });
 

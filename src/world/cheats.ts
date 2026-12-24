@@ -6,8 +6,10 @@ import { rivalPace } from '../core/adaptive.ts';
 import { advance, currentSeason, nextRound, playerLeague } from './advance.ts';
 import { playRound, simulateLeagueRound } from './simulate.ts';
 import { FEUD } from './rival.ts';
-import { accessOf, ensureAssets, ensureEcon, offers, payDay, running, settleTerms, signDeal, syncMoney, termNow } from './finance.ts';
-import { blocker, emergencyLoan, extensionOf } from './sponsors.ts';
+import { money } from '../core/parts.ts';
+import { newDamage, repairPlan } from '../race/damage.ts';
+import { addRepairs, levelOf, seasonLeft, accessOf, ensureAssets, ensureEcon, offers, payDay, running, settleTerms, signDeal, syncMoney, termNow } from './finance.ts';
+import { type Offer, coverOf, minorSlots, sign, blocker, emergencyLoan, extensionOf } from './sponsors.ts';
 import { lockReason, CATALOGUE } from '../core/parts.ts';
 import type { SaveGame } from '../core/types.ts';
 
@@ -73,6 +75,25 @@ export function goBroke(save: SaveGame): string {
   if (lent) { a.cash += lent; a.ledger.push({ day: save.world?.day ?? 0, text: 'Emergency loan', amount: lent, kind: 'loan' }); }
   syncMoney(save);
   return e.folded ? 'The lender refused: the team has folded.' : `Broke. The lender has stepped in (${e.loan!.taken} of 3).`;
+}
+
+/** put an insurer's cover deal on the team, of either kind, without waiting for one to be offered (it replaces any cover already signed) */
+export function signCover(save: SaveGame, form: 'cover' | 'pool'): string {
+  const e = ensureEcon(save), lvl = levelOf(save);
+  e.contracts = e.contracts.filter((c) => c.perk !== 'cover' && c.perk !== 'pool');
+  if (e.contracts.filter((c) => c.role === 'minor').length >= minorSlots(lvl)) e.contracts.splice(e.contracts.findIndex((c) => c.role === 'minor'), 1);
+  const o: Offer = { company: 'nightingale', role: 'minor', style: 'safe', fee: 35_000, win: 10_000, podium: 0, target: 'clean', bonus: 5_000, perk: form };
+  e.contracts = e.contracts.filter((c) => c.company !== o.company);
+  sign(e, o, lvl, seasonLeft(save)); syncMoney(save);
+  const w = coverOf(o, lvl, false, seasonLeft(save));
+  return `Nightingale Mutual signed: ${form === 'pool' ? `a season pool of ${money(w.pool)}` : `up to ${money(w.race)} of repairs every race`}.`;
+}
+/** the repair bill of a truly bad race (every part more than half broken), put through your cover as a real one would be */
+export function crashBill(save: SaveGame): string {
+  const nr = save.world && nextRound(save.world); if (!nr) return 'No race left this season.';
+  const b = save.career.team.entries[0].build, d = newDamage(b); d.em = d.em.map(() => 0.4); for (const k of Object.keys(d.aero) as (keyof typeof d.aero)[]) d.aero[k] = 0.4; d.ctl = 0.4;
+  const cost = repairPlan(b, d).cost, r = addRepairs(save, currentSeason(save.world!).year, nr.round.id, cost);
+  return `A ${money(cost)} repair bill: cover paid ${money(r.covered)}, ${money(r.billed)} goes on the quarterly bill.`;
 }
 
 /** Test how the field behaves for a driver of a given pace, without having to earn it on track (it drifts again as you race). */

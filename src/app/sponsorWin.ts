@@ -3,10 +3,10 @@
  * The rules are in world/sponsors.ts and world/finance.ts; this only shows them and passes on what the player chooses.
  */
 import { CATALOGUE, LEAGUE_NAMES, money } from '../core/parts.ts';
-import { BOND_NAMES, COMPANIES, LOAN_LIMIT, LOAN_SHARE, PARTNER_PERKS, PERKS, RIVALRIES, TARGETS, asksFor, blocker, bondLevel, easier, exitFeeOf, feeOf, fitOf, imageOf, isMaker, minorSlots, prizeFor, type Ask, type CompanyId, type Contract, type Offer, type Style } from '../world/sponsors.ts';
+import { BOND_NAMES, COMPANIES, coverOf, poolOf, LOAN_LIMIT, LOAN_SHARE, PARTNER_PERKS, PERKS, RIVALRIES, TARGETS, asksFor, blocker, bondLevel, easier, exitFeeOf, feeOf, fitOf, imageOf, isMaker, minorSlots, prizeFor, type Ask, type CompanyId, type Contract, type Offer, type Style } from '../world/sponsors.ts';
 import { REPS, TEMPERS } from '../world/reps.ts';
 import { drawLogo } from '../art/logos.ts';
-import { carries, ensureAssets, ensureEcon, exitPayer, extendDeal, finalTerm, haggle, leaveDeal, levelOf, offers, partsAtRisk, payOffLoan, running, signDeal } from '../world/finance.ts';
+import { carries, ensureAssets, seasonLeft, ensureEcon, exitPayer, extendDeal, finalTerm, haggle, leaveDeal, levelOf, offers, partsAtRisk, payOffLoan, running, signDeal } from '../world/finance.ts';
 import type { SaveGame } from '../core/types.ts';
 
 export interface SponsorDeps {
@@ -40,18 +40,23 @@ export function createSponsors(d: SponsorDeps) {
     if (says) box.append(mk('q', '', says));
     return box;
   }
-  const ASKS: Record<Ask, string> = { fee: 'More per race', results: 'More for results', target: 'Easier target' };
+  const ASKS: Record<Ask, string> = { fee: 'More per race', results: 'More for results', target: 'Easier target', cover: 'More damage cover' };
   /** the company whose counter-offer choices are showing, and what was last said by someone who walked out */
   let asking: string | null = null, parting: string | null = null;
   const reward = (id: CompanyId, lv: number) => {
     const c = COMPANIES[id], part = Object.values(CATALOGUE).find((p) => p.partner && p.maker === id);
     return `${lv === 3 ? 'Partner' : 'At Partner'}: ${part ? `their own ${part.name}, ` : ''}their paint scheme, and ${PARTNER_PERKS[c.perk].toLowerCase()}.`;
   };
+  const e0 = () => ensureEcon(d.save());
+  const coverNow = (o: Offer) => coverOf(o, levelOf(d.save()), bondLevel(e0().bond[o.company] ?? 0) === 3, seasonLeft(d.save()));
   const terms = (o: Offer) => {
     const dl = mk('dl', 'terms');
     const row = (k: string, v: string) => dl.append(mk('dt', '', k), mk('dd', '', v));
     row('Every race', money(feeOf(ensureEcon(d.save()), o))); row('Win', `+${money(o.win)}`); if (o.podium) row('Podium', `+${money(o.podium)}`); row('Target', `${TARGETS[o.target]}: +${money(o.bonus)}`);
-    if (o.perk && o.perk !== 'parts') row('Also', PERKS[o.perk]);
+    if (o.perk === 'cover' || o.perk === 'pool') {
+      const w = coverNow(o), signed = e0().contracts.find((c) => c.company === o.company);
+      if (!signed) row('Damage cover', `Your pick when you sign: up to ${money(w.race)} every race, or one pool of ${money(w.pool)} for the rest of the season`);
+    } else if (o.perk && o.perk !== 'parts') row('Also', PERKS[o.perk]);
     if (o.supply) row('Supplies', `${o.supply.qty} x ${CATALOGUE[o.supply.part].name}. It must be on the car or they do not pay.`);
     if (isMaker(o.company)) {
       const special = Object.values(CATALOGUE).find((p) => p.sponsor && !p.partner && p.maker === o.company);
@@ -71,6 +76,9 @@ export function createSponsors(d: SponsorDeps) {
     card.append(mk('h3', '', c.role === 'major' ? 'Major sponsor' : 'Minor sponsor'), ...head(c), person(c.company, lv === 3 ? REPS[c.company].partner : undefined), terms(c));
     const bar = mk('span', 'bar'), fill = mk('i'); fill.style.width = `${bond}%`; bar.append(fill);
     card.append(mk('p', 'dim', `Partnership: ${BOND_NAMES[lv - 1]}${isMaker(c.company) ? (lv >= 2 ? '. Their parts open to you a league early.' : '. At Trusted their parts open a league early.') : ''}`), bar, mk('p', lv === 3 ? 'up' : 'dim', reward(c.company, lv)));
+    const form = c.perk ?? (lv === 3 ? COMPANIES[c.company].perk : undefined);
+    if (form === 'cover') card.append(mk('p', 'up', `Damage cover: up to ${money(coverOf(c, levelOf(save), lv === 3).race)} of repairs every race.`));
+    if (form === 'pool') { const p = poolOf(e, c, levelOf(save)); card.append(mk('p', p.left ? 'up' : 'warn', `Damage cover: ${money(p.left)} of a ${money(p.size)} season pool left.`)); }
     if (c.run) card.append(mk('p', 'dim', `Target met in ${c.met} of ${c.run} race${c.run > 1 ? 's' : ''}.`));
     if (c.supply && !carries(b, c.supply.part, c.supply.qty)) card.append(mk('p', 'warn', `Not paying: their ${CATALOGUE[c.supply.part].name} is not on the car.`));
     if (c.extended) card.append(mk('p', 'up', 'Extended: the deal carries on next season.'));
@@ -95,7 +103,14 @@ export function createSponsors(d: SponsorDeps) {
     if (rivals.length) card.append(mk('p', 'dim', `Will not share a car with ${rivals.join(' or ')}.`));
     card.append(mk('p', 'dim', `Runs to the end of the season. Leaving early costs ${money(exitFeeOf(o))}.`));
     if (why) card.append(mk('p', 'warn', why));
-    else card.append(twice(`sign:${o.company}:${o.role}`, 'Sign', `Sign with ${COMPANIES[o.company].name}?${o.supply ? ' Their part goes on the car.' : ''} Press again`, () => { if (signDeal(save, o)) d.changed(`${COMPANIES[o.company].name} signed.`); render(); }, 'primary'));
+    else {
+      const deal = (key: string, label: string, how: Offer) => card.append(twice(key, label, `Sign with ${COMPANIES[o.company].name}?${o.supply ? ' Their part goes on the car.' : ''} Press again`, () => { if (signDeal(save, how)) d.changed(`${COMPANIES[o.company].name} signed.`); render(); }, 'primary'));
+      if (o.perk === 'cover') {
+        const w = coverNow(o);
+        deal(`sign:${o.company}:${o.role}`, `Sign: ${money(w.race)} every race`, o);
+        deal(`pool:${o.company}:${o.role}`, `Sign: ${money(w.pool)} season pool`, { ...o, perk: 'pool' });
+      } else deal(`sign:${o.company}:${o.role}`, 'Sign', o);
+    }
     if (o.talk) card.append(mk('p', 'dim', { yes: 'They agreed to your counter-offer.', half: 'They met you halfway.', held: 'They would not move.', walk: '' }[o.talk]));
     else if (!why && asking !== key) { const b = mk('button', '', 'Make a counter-offer'); b.onclick = () => { asking = key; render(); }; card.append(b); }
     else if (!why) {

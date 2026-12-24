@@ -107,12 +107,14 @@ const AERO_NAME: Record<string, string> = { frontWing: 'Front wing', canards: 'C
 /** what a repair would replace and what it costs: emitters and aero pieces below 85%, bent control surfaces (a share of a pair). Everything else is just serviced for nothing. */
 export function repairPlan(b: CarBuild, d: Damage): { items: RepairItem[]; cost: number } {
   const items: RepairItem[] = [], em = emitterPart(b), ctl = controlPart(b);
-  const nEm = d.em.filter((h) => h < 0.85).length; if (nEm) items.push({ name: `${nEm} x ${em.name}`, cost: nEm * em.price });
-  for (const k of AERO_KEYS) if ((d.aero[k] ?? 1) < 0.85) items.push({ name: AERO_NAME[k], cost: aeroPart(b, k).price });
+  const hurt = d.em.filter((h) => h < 0.85); if (hurt.length) items.push({ name: `${hurt.length} x ${em.name}`, cost: hurt.reduce((s, h) => s + share(em.price, h), 0) });
+  for (const k of AERO_KEYS) { const h = d.aero[k] ?? 1; if (h < 0.85) items.push({ name: AERO_NAME[k], cost: share(aeroPart(b, k).price, h) }); }
   d.eng?.forEach((h, i) => { if (h > 0 && h < 1) items.push({ name: `Seals and filters, ${engineSide(b, i as 0 | 1)} engine`, cost: SEALS }); });
-  if (d.ctl < 0.95) items.push({ name: `${ctl.name} repair`, cost: Math.round(ctl.price * 0.4) });
+  if (d.ctl < 0.95) items.push({ name: `${ctl.name} repair`, cost: share(ctl.price, d.ctl) });
   return { items, cost: items.reduce((s, x) => s + x.cost, 0) };
 }
+/** what putting a part right costs: the share of it that is broken (a part half gone costs half its price); only a lost part is bought new at full price */
+const share = (price: number, health: number) => (health <= 0 ? price : Math.round((price * (1 - health)) / 1000) * 1000);
 /** what the garage has to put right after a session (same thresholds as `repairPlan`), for the mechanic to talk about */
 export interface Broken { emitters: number; lost: string[]; hurt: string[]; control: boolean; engines?: number }
 export function brokenParts(d: Damage): Broken {
