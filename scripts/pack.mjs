@@ -3,3 +3,4 @@ import { readFileSync, writeFileSync, copyFileSync, cpSync } from 'node:fs';
 copyFileSync('src/page.html', 'dist/hover.html');
 writeFileSync('dist/test.html', '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}[hidden]{display:none!important}</style>' + readFileSync('src/page.html', 'utf8'));
 cpSync('assets/clips', 'dist/clips', { recursive: true }); // the Handbook's films, published beside the page
+cpSync('assets/sound', 'dist/sound', { recursive: true }); // recorded sound, published the same way

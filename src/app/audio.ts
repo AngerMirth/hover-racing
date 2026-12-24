@@ -288,6 +288,9 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
 
   const hiss = loop('bandpass', 950, 0.6), rumble = loop('lowpass', 140, 0.7);
   const world = createAmbience(ctx, outside, air);
+  // the crowd is a real recording, published beside the page; without it the rest still plays
+  const loadCrowd = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => world.recording(b));
+  if (!context) void fetch('sound/crowd.mp3').then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status))))).then(loadCrowd).catch((e) => console.warn('crowd recording not loaded', e));
   let muted = false, held = false, then = ctx.currentTime, lifted = 0, popAt = 0, was = 0;
   let before = 0, strain = 0, kick = 0, flare = 0, offFor = 9, onFor = 0, airtime = 0, landed = 0, waiting = false;
   /** a short shaped breath of noise (the intake gulping, the exhaust letting go) */
@@ -427,6 +430,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
     hush(on: boolean) { for (const g of [engine, outside]) g.gain.setTargetAtTime(on ? 0 : 1, ctx.currentTime, on ? 0.02 : 0.25); },
     /** two soft thumps: a heart going */
     cheer(strength: number) { world.cheer(strength); },
+    loadCrowd,
     gasp(level: number) { world.gasp(level); },
     heartbeat() {
       for (const [delay, peak] of [[0, 0.55], [0.17, 0.36]]) {

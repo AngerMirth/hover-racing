@@ -1,6 +1,6 @@
 /**
  * The living world round the track: crowds in the stands (chatter, cheering, chants, drums, air horns), the pit lane, and out in the
- * country, birds. All of it is made up here rather than recorded. Everything is kept low in pitch.
+ * country, birds. The cheering is a real recording; everything else is made up here. Everything is kept low in pitch.
  */
 export interface Surroundings {
   /** how near the stands are, 0..1, and which side they are on (-1 left, 1 right) */ crowd: number; side: number;
@@ -37,22 +37,42 @@ function voice(out: Float32Array[], sr: number, at: number, secs: number, pitch:
   }
 }
 
-type Kind = 'murmur' | 'cheer' | 'ooh' | 'clap' | 'hey';
+type Kind = 'ooh' | 'clap';
 const made = new Map<string, AudioBuffer>();
+
+/** Where the parts of the recording (assets/sound/crowd.mp3) lie, in seconds: the full roar, and the calmer cheering after it. */
+export const TAKES = { full: [1.1, 8.6], steady: [9.4, 15.1], roar: [0, 10] } as const;
+/** A stretch of the recording made to go round for ever, its end faded into its start, with another part of the same stretch in the other ear. */
+export function looped(src: Float32Array, sr: number, from: number, to: number, fade = 1) {
+  const seg = src.subarray(Math.round(from * sr), Math.round(to * sr)), x = Math.round(fade * sr), n = seg.length - x, one = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const u = (i / x) * 1.5708; one[i] = i < x ? seg[n + i] * Math.cos(u) + seg[i] * Math.sin(u) : seg[i]; }
+  const other = new Float32Array(n); for (let i = 0; i < n; i++) other[i] = one[(i + (n >> 1)) % n];
+  return [one, other];
+}
+/** The loops and the one great eruption, cut from the recording and set to the same loudness. */
+function takes(ctx: BaseAudioContext, rec: AudioBuffer) {
+  const sr = rec.sampleRate, src = rec.getChannelData(0), key = `rec@${sr}`;
+  const have = (k: string) => made.get(`${k}-${key}`);
+  if (!have('full')) {
+    const loud = (d: Float32Array) => Math.sqrt(d.reduce((t, v) => t + v * v, 0) / (d.length || 1));
+    for (const k of ['full', 'steady'] as const) {
+      const ears = looped(src, sr, TAKES[k][0], TAKES[k][1]), scale = 0.16 / (loud(ears[0]) || 1), buf = ctx.createBuffer(2, ears[0].length, sr);
+      ears.forEach((d, c) => { const out = buf.getChannelData(c); for (let i = 0; i < d.length; i++) out[i] = d[i] * scale; }); made.set(`${k}-${key}`, buf);
+    }
+    // the eruption keeps its own build and dies away on its own
+    const [from, to] = TAKES.roar, cut = src.subarray(Math.round(from * sr), Math.min(src.length, Math.round(to * sr))), buf = ctx.createBuffer(1, cut.length, sr), out = buf.getChannelData(0);
+    const scale = 0.16 / (loud(src.subarray(Math.round(TAKES.full[0] * sr), Math.round(TAKES.full[1] * sr))) || 1), tail = 5 * sr;
+    for (let i = 0; i < cut.length; i++) out[i] = cut[i] * scale * Math.min(1, (cut.length - i) / tail);
+    made.set(`roar-${key}`, buf);
+  }
+  return { full: have('full')!, steady: have('steady')!, roar: have('roar')! };
+}
 function crowdBuffer(ctx: BaseAudioContext, kind: Kind) {
   const sr = ctx.sampleRate, key = `${kind}@${sr}`, have = made.get(key); if (have) return have;
-  const secs = { murmur: 9, cheer: 8, ooh: 1.7, clap: 0.12, hey: 0.55 }[kind], buf = ctx.createBuffer(2, Math.round(secs * sr), sr), d = [buf.getChannelData(0), buf.getChannelData(1)];
+  const secs = { ooh: 1.7, clap: 0.12 }[kind], buf = ctx.createBuffer(2, Math.round(secs * sr), sr), d = [buf.getChannelData(0), buf.getChannelData(1)];
   let seed = 7 + kind.length; const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647), pick = <T,>(a: T[]) => a[Math.floor(r() * a.length)];
-  if (kind === 'murmur') for (let i = 0; i < 240; i++) voice(d, sr, r() * secs, 0.09 + r() * 0.24, 105 + r() * 170, pick(['ah', 'oh', 'uh', 'ey']), 0.3 + r() * 0.7, r() * 2 - 1, (r() - 0.5) * 0.25, r);
-  if (kind === 'cheer') for (let i = 0; i < 170; i++) voice(d, sr, r() * secs, 0.5 + r() * 1.3, 190 + r() * 230, pick(['ah', 'ah', 'oh', 'ey']), 0.3 + r() * 0.7, r() * 2 - 1, 0.05 + r() * 0.2, r);
   if (kind === 'ooh') for (let i = 0; i < 70; i++) voice(d, sr, r() * 0.18, 0.8 + r() * 0.6, 170 + r() * 200, 'oh', 0.4 + r() * 0.6, r() * 2 - 1, -0.05 - r() * 0.2, r);
-  if (kind === 'hey') for (let i = 0; i < 60; i++) voice(d, sr, r() * 0.05, 0.25 + r() * 0.18, 210 + r() * 180, 'ey', 0.4 + r() * 0.6, r() * 2 - 1, 0.1, r);
   if (kind === 'clap') for (let i = 0; i < 40; i++) { const at = Math.round(r() * r() * 0.05 * sr), c = r() < 0.5 ? 0 : 1; let soft = 0; for (let k = 0; k < sr * 0.03; k++) { soft += ((r() * 2 - 1) - soft) * 0.25; const j = at + k; if (j < d[0].length) { const v = soft * Math.exp(-k / (sr * 0.006)); d[c][j] += v; d[1 - c][j] += v * 0.4; } } }
-  if (kind === 'murmur' || kind === 'cheer') for (let c = 0; c < 2; c++) { // the wash of everyone too far off to tell apart
-    let a = 0, b = 0, sum = 0; for (let i = 0; i < d[c].length; i++) sum += d[c][i] * d[c][i];
-    const level = Math.sqrt(sum / d[c].length) * (kind === 'cheer' ? 3 : 2);
-    for (let i = 0; i < d[c].length; i++) { const w = r() * 2 - 1; a += (w - a) * 0.16; b += (w - b) * 0.035; d[c][i] += (a - b) * level * (1 + 0.25 * Math.sin((6.2832 * 3 * i) / d[c].length + c * 2)); }
-  }
   // spread the people out: what differs between the ears is turned up, so a stand is a wall of them and not a huddle
   for (let i = 0; i < d[0].length; i++) { const mid = (d[0][i] + d[1][i]) / 2, side = (d[0][i] - d[1][i]) * 0.8; d[0][i] = mid + side; d[1][i] = mid - side; }
   // the same loudness for each, so the mix is set in one place
@@ -64,19 +84,24 @@ function crowdBuffer(ctx: BaseAudioContext, kind: Kind) {
 
 export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: AudioBuffer) {
   const node = (v: number, to: AudioNode) => { const g = ctx.createGain(); g.gain.value = v; g.connect(to); return g; };
-  const all = node(0.8, out); // under the cars: the world is around them, not on top
+  const all = node(0.42, out); // under the cars: the world is around them, not on top
   // the near stands lean to their side without being squeezed into it: each ear keeps its own crowd, one just quieter
   const place = ctx.createGain(), split = ctx.createChannelSplitter(2), join = ctx.createChannelMerger(2); place.channelCount = 2; place.channelCountMode = 'explicit'; place.connect(split); join.connect(all);
   const ears = [0, 1].map((c) => { const g = ctx.createGain(); split.connect(g, c); g.connect(join, 0, c); return g; });
   const spot = (x: number) => { const p = ctx.createStereoPanner(); p.pan.value = x; p.connect(all); return p; }; // one thing, somewhere out there
-  const loop = (buffer: AudioBuffer, to: AudioNode, offset = 0, rate = 1, type?: BiquadFilterType, freq = 1000) => {
-    const src = ctx.createBufferSource(); src.buffer = buffer; src.loop = true; src.playbackRate.value = rate; const g = node(0, to);
-    if (type) { const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; src.connect(f); f.connect(g); } else src.connect(g);
-    src.start(0, offset); return g;
+  /** a level of its own for something that goes round, and the way to start it going (now, or when the recording arrives) */
+  const bed = (to: AudioNode, offset = 0, rate = 1, type?: BiquadFilterType, freq = 1000) => {
+    const g = node(0, to);
+    return { g, play(buffer: AudioBuffer) {
+      const src = ctx.createBufferSource(); src.buffer = buffer; src.loop = true; src.playbackRate.value = rate;
+      if (type) { const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; src.connect(f); f.connect(g); } else src.connect(g);
+      src.start(0, offset % buffer.duration);
+    } };
   };
-  const murmur = loop(crowdBuffer(ctx, 'murmur'), place), cheerA = loop(crowdBuffer(ctx, 'cheer'), place, 0, 1, 'lowpass', 2400), cheerB = loop(crowdBuffer(ctx, 'cheer'), place, 3.3, 0.87, 'lowpass', 2000);
-  const far = loop(crowdBuffer(ctx, 'cheer'), all, 5.1, 0.74, 'lowpass', 520); // the whole circuit, round the hill and back
-  const breeze = [-0.9, 0.9].map((x, i) => loop(noise, spot(x), 0.7 + i * 0.6, 0.5, 'lowpass', 380)); // one at each ear
+  const murmur = bed(place, 0, 1, 'lowpass', 5000), cheerA = bed(place, 0, 1, 'lowpass', 5000), cheerB = bed(place, 2.6, 0.93, 'lowpass', 4000);
+  const far = bed(all, 1.7, 0.82, 'lowpass', 1100); // the whole circuit, round the hill and back
+  let roar: AudioBuffer | null = null;
+  const breeze = [-0.9, 0.9].map((x, i) => { const b = bed(spot(x), 0.7 + i * 0.6, 0.5, 'lowpass', 380); b.play(noise); return b.g; }); // one at each ear
 
   const once = (buffer: AudioBuffer, when: number, level: number, rate = 1, to: AudioNode = place) => { const src = ctx.createBufferSource(); src.buffer = buffer; src.playbackRate.value = rate; src.connect(node(level, to)); src.start(when); };
   /** a shaped note: horns, drums, birds, clanks */
@@ -94,19 +119,23 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
   /** an air horn: two flat notes together, once or twice */
   function horn(when: number, level: number) {
     const base = 196 + Math.random() * 60, blasts = Math.random() < 0.5 ? 1 : 2, from = spot((Math.random() < 0.5 ? -1 : 1) * (0.35 + Math.random() * 0.6));
-    for (let i = 0; i < blasts; i++) for (const k of [1, 1.19]) note(when + i * 0.42, 'sawtooth', base * k, base * k * 0.98, 0.16 * level, 0.03, i ? 0.7 : 0.34, 1500, from);
+    for (let i = 0; i < blasts; i++) for (const k of [1, 1.19]) note(when + i * 0.42, 'sawtooth', base * k, base * k * 0.98, 0.24 * level, 0.03, i ? 0.7 : 0.34, 1500, from);
   }
   /** the stands keeping time: claps or drums, sometimes with a shout at the end */
   function chant(when: number, level: number) {
     const beats = Math.random() < 0.5 ? [0, 0.46, 0.92, 1.15, 1.38] : [0, 0.4, 0.8, 1.6, 2.0, 2.4], drums = Math.random() < 0.5, bars = 2 + Math.floor(Math.random() * 2), span = beats[beats.length - 1] + 0.62;
     for (let n = 0; n < bars; n++) {
       for (const b of beats) { const t = when + n * span + b; if (drums) note(t, 'sine', 95, 52, 0.3 * level, 0.008, 0.26, 400, place); once(crowdBuffer(ctx, 'clap'), t + 0.004, (drums ? 0.28 : 0.6) * level, 0.9 + Math.random() * 0.2); }
-      once(crowdBuffer(ctx, 'hey'), when + n * span + beats[beats.length - 1] + 0.3, 0.55 * level, 0.95 + Math.random() * 0.1);
     }
   }
 
-  let bump = 0, excited = 0, nextChant = 0, nextHorn = 0, nextPit = 0, nextBird = 0, opened = false;
+  let bump = 0, excited = 0, nextChant = 0, nextHorn = 0, nextPit = 0, nextBird = 0, opened = false, stands = 0;
   return {
+    /** the cheering has arrived */
+    recording(buffer: AudioBuffer) {
+      const t = takes(ctx, buffer); roar = t.roar;
+      murmur.play(t.steady); far.play(t.steady); cheerA.play(t.full); cheerB.play(t.full);
+    },
     update(s: Surroundings, speed: number, grid: boolean, now: number, dt: number) {
       const here = s.country ? 0 : s.crowd;
       // the grid is when they are loudest; after that they rise as cars come past, and jump at anything worth seeing
@@ -115,10 +144,11 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
       const reach = s.country ? 0 : Math.max(here, grid ? 0.7 : 0, bump * 0.6);
       const lean = s.side * 0.7 * (1 - bump * 0.6);
       ears[0].gain.setTargetAtTime(1 - Math.max(0, lean), now, 0.15); ears[1].gain.setTargetAtTime(1 + Math.min(0, lean), now, 0.15);
-      murmur.gain.setTargetAtTime(0.55 * reach, now, 0.3);
-      cheerA.gain.setTargetAtTime(0.85 * excited * excited * (s.country ? 0 : 1), now, 0.12);
-      cheerB.gain.setTargetAtTime(0.6 * excited * excited * (s.country ? 0 : 1), now, 0.2);
-      far.gain.setTargetAtTime(s.country ? 0 : 0.09 + 0.1 * excited, now, 0.6);
+      stands = reach;
+      murmur.g.gain.setTargetAtTime(0.55 * reach, now, 0.3);
+      cheerA.g.gain.setTargetAtTime(0.85 * excited * excited * (s.country ? 0 : 1), now, 0.12);
+      cheerB.g.gain.setTargetAtTime(0.6 * excited * excited * (s.country ? 0 : 1), now, 0.2);
+      far.g.gain.setTargetAtTime(s.country ? 0 : 0.09 + 0.1 * excited, now, 0.6);
       for (const b of breeze) b.gain.setTargetAtTime(s.country ? 0.07 : 0.025, now, 0.6);
       if (grid && !opened) { opened = true; horn(now + 0.1, 1); horn(now + 0.9, 0.7); chant(now + 0.3, 0.9); nextChant = now + 7; nextHorn = now + 3; }
       if (!grid) opened = false;
@@ -138,7 +168,13 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
       }
     },
     /** something worth shouting about: 1 is a start or a finish */
-    cheer(strength: number) { bump = Math.max(bump, clamp01(strength)); if (strength > 0.8) { horn(ctx.currentTime + 0.2, 1); horn(ctx.currentTime + 0.8, 0.8); } },
+    cheer(strength: number) {
+      bump = Math.max(bump, clamp01(strength));
+      if (strength <= 0.8) return;
+      horn(ctx.currentTime + 0.2, 1); horn(ctx.currentTime + 0.8, 0.8);
+      // the whole place going up: two halves of the stand, a hair apart so it is all around
+      if (roar) [1, 0.95].forEach((rate, i) => { const side = spot(i ? 0.8 : -0.8); once(roar!, ctx.currentTime, 0.55 * (0.5 + 0.5 * stands), rate, side); });
+    },
     /** the whole stand drawing breath at a hit */
     gasp(level: number) { if (level > 0.02) once(crowdBuffer(ctx, 'ooh'), ctx.currentTime + 0.12, 0.9 * clamp01(level)); },
   };
