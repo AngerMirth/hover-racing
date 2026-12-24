@@ -6,7 +6,7 @@ import { CATALOGUE, LEAGUE_NAMES, money } from '../core/parts.ts';
 import { BOND_NAMES, COMPANIES, LOAN_LIMIT, LOAN_SHARE, PARTNER_PERKS, PERKS, RIVALRIES, TARGETS, asksFor, blocker, bondLevel, easier, exitFeeOf, feeOf, fitOf, imageOf, isMaker, minorSlots, prizeFor, type Ask, type CompanyId, type Contract, type Offer, type Style } from '../world/sponsors.ts';
 import { REPS, TEMPERS } from '../world/reps.ts';
 import { drawLogo } from '../art/logos.ts';
-import { carries, ensureAssets, ensureEcon, extendDeal, finalTerm, haggle, leaveDeal, levelOf, offers, partsAtRisk, payOffLoan, running, signDeal } from '../world/finance.ts';
+import { carries, ensureAssets, ensureEcon, exitPayer, extendDeal, finalTerm, haggle, leaveDeal, levelOf, offers, partsAtRisk, payOffLoan, running, signDeal } from '../world/finance.ts';
 import type { SaveGame } from '../core/types.ts';
 
 export interface SponsorDeps {
@@ -78,18 +78,19 @@ export function createSponsors(d: SponsorDeps) {
       const x = mk('div', 'ext'); x.append(mk('p', 'up', `They offer to extend for next season: ${money(c.extend.fee)} a race, ${money(c.extend.win)} a win.`));
       const btn = mk('button', 'primary', 'Accept extension'); btn.onclick = () => { if (extendDeal(save, c.company)) d.changed(`${COMPANIES[c.company].name} are staying on.`); render(); }; x.append(btn); card.append(x);
     } else if (finalTerm(save)) card.append(mk('p', 'warn', 'Ends after this season.'));
-    const lose = partsAtRisk(save, [c.company]), cant = a.cash < c.exitFee;
-    const leave = twice(`leave:${c.company}`, `Leave (exit fee ${money(c.exitFee)})`, `Really leave? Pay ${money(c.exitFee)}${lose.length ? ` and lose ${lose.join(', ')}` : ''}. Press again`, () => { const r = leaveDeal(save, c.company); if (r.ok) d.changed(`We have left ${COMPANIES[c.company].name}.${r.off.length ? ` Off the car: ${r.off.join(', ')}.` : ''}`); render(); });
+    const lose = partsAtRisk(save, [c.company]), payer = exitPayer(save, c), cant = !payer, fee = payer === 'lender' ? `the lender adds ${money(c.exitFee)} and interest to your loan` : `pay ${money(c.exitFee)}`;
+    const leave = twice(`leave:${c.company}`, `Leave (exit fee ${money(c.exitFee)})`, `Really leave? You ${payer === 'lender' ? 'will owe more: ' : ''}${fee}${lose.length ? `, and lose ${lose.join(', ')}` : ''}. Press again`, () => { const r = leaveDeal(save, c.company); if (r.ok) d.changed(`We have left ${COMPANIES[c.company].name}.${r.off.length ? ` Off the car: ${r.off.join(', ')}.` : ''}`); render(); });
     leave.disabled = cant; card.append(leave);
     if (lose.length) card.append(mk('p', 'dim', `Leaving or ending this deal takes off: ${lose.join(', ')}.`));
     if (cant) card.append(mk('p', 'dim', 'Not enough cash for the exit fee.'));
+    else if (payer === 'lender') card.append(mk('p', 'dim', 'You cannot pay the exit fee, so the lender would add it to your loan.'));
     return card;
   }
   function offered(o: Offer): HTMLElement {
     const save = d.save(), e = ensureEcon(save), why = blocker(e, o, levelOf(save)), card = mk('section', 'fcard deal offer');
     const r = REPS[o.company], fit = fitOf(e, o.company), key = `${o.company}:${o.role}`;
     card.append(...head(o), person(o.company, o.talk && o.talk !== 'walk' ? r[o.talk] : r.pitch), terms(o));
-    if (fit) card.append(mk('p', fit > 0 ? 'up' : 'warn', fit > 0 ? 'They like how you drive, and it shows in the money.' : 'They are wary of how you drive, so they offer less.'));
+    if (fit) card.append(mk('p', fit > 0 ? 'up' : 'warn', fit > 0 ? 'They like how you drive, and it shows in the money.' : o.style === 'safe' ? 'They are wary of how you drive.' : 'They are wary of how you drive, so they offer less.'));
     const rivals = RIVALRIES.filter((r) => r.includes(o.company)).map(([x, y]) => COMPANIES[x === o.company ? y : x].name);
     if (rivals.length) card.append(mk('p', 'dim', `Will not share a car with ${rivals.join(' or ')}.`));
     card.append(mk('p', 'dim', `Runs to the end of the season. Leaving early costs ${money(exitFeeOf(o))}.`));
@@ -124,7 +125,7 @@ export function createSponsors(d: SponsorDeps) {
     if (e.loan) {
       const l = mk('section', 'fcard loan'); l.append(mk('h3', '', 'Emergency loan'), mk('p', '', `Owed ${money(e.loan.owed)}. ${Math.round(LOAN_SHARE * 100)}% of everything you earn goes to the lender, and full servicing is not allowed until it is paid.`),
         mk('p', 'warn', e.loan.taken >= LOAN_LIMIT ? 'The lender will not help again. Run out of money once more and the team folds.' : `Bail-out ${e.loan.taken} of ${LOAN_LIMIT}.`),
-        mk('p', 'dim', 'To get out: sign safe deals, fill every slot, and race a cheaper car until it is paid off.'));
+        mk('p', 'dim', 'To get out: swap deals that pay for results for safe ones (the lender will add an exit fee you cannot pay to the loan), fill every slot, and race a cheaper car until it is paid off.'));
       const pay = mk('button', '', `Pay it off now (${money(e.loan.owed)})`); pay.disabled = ensureAssets(save).cash < e.loan.owed; pay.onclick = () => { if (payOffLoan(save)) d.changed('The loan is paid off.'); render(); }; l.append(pay); body.append(l);
     }
     const slots = mk('div', 'deals'), major = e.contracts.find((c) => c.role === 'major'), minors = e.contracts.filter((c) => c.role === 'minor'), n = minorSlots(lvl);

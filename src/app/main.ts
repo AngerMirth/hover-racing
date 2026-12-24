@@ -59,6 +59,7 @@ const WHERE_ICON: Record<WhereKind, string> = {
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
 import { HEAVY, noteClashes } from '../world/rival.ts';
+import * as cheats from '../world/cheats.ts';
 import { addRepairs, ensureAssets, ensureEcon, nextBill, settleTerms, syncMoney, accessOf, crewOf, payDay, raceFacts, reportLine, moneyWarnings, endingDeals, repairShare } from '../world/finance.ts';
 import { createCompare, withPart } from './compare.ts';
 import { createFinance } from './financeWin.ts';
@@ -745,6 +746,26 @@ async function start() {
     ['The opening', [['Create driver and rival', openSetup], ['Opening race', () => startStory()], ['Crash cut-scene', () => startStory(true)]]],
     ['Other', [['Handbook', () => { dbgOpen(false); book.open(); }]]],
   ];
+  // things that take many races to reach (testing only): each runs the real rules, then the panel stays open to say what happened
+  const skipped = (n: number) => `Skipped ${n} race${n === 1 ? '' : 's'}.${!save.world || nextRound(save.world) ? '' : ' The season is over: open Standings for the promotion sprints.'}`;
+  const SHORTCUTS: [string, [string, () => string][]][] = [
+    ['Skip ahead', [['1 race, mid-field', () => skipped(Number(cheats.skipRace(save, 10)))], ['To next bill, mid-field', () => skipped(cheats.skipTerm(save, 10))], ['Season, mid-field', () => skipped(cheats.skipSeason(save, 10))], ['Season, winning', () => skipped(cheats.skipSeason(save, 1))], ['Season, at the back', () => skipped(cheats.skipSeason(save, 19))]]],
+    ['Sponsors and people', [['Reach Partner', () => cheats.toPartner(save)], ['Offer extensions', () => cheats.offerExtensions(save)], ['Known as clean', () => cheats.setImage(save, 0.9)], ['Known as rough', () => cheats.setImage(save, -0.9)], ['Start a feud', () => cheats.startFeud(save)]]],
+    ['Money trouble', [['Go broke', () => cheats.goBroke(save)]]],
+  ];
+  for (const [title, list] of SHORTCUTS) {
+    const h = document.createElement('h4'), grid = document.createElement('div'); h.textContent = title; grid.className = 'dbg-grid';
+    for (const [label, act] of list) {
+      const b = document.createElement('button'); b.textContent = label;
+      b.onclick = () => {
+        b.blur(); if (simming) return dbgNote('A simulation is running. Wait for it to finish.');
+        if (!save.world) return dbgNote('Start a career first.');
+        clearScreen(); toHq(); const said = act(); markDirty(); weekendUi(); refresh(); updateApprove(); checkFolded(); dbgNote(said);
+      };
+      grid.append(b);
+    }
+    $('dbg-go').append(h, grid);
+  }
   for (const [title, list] of PLACES) {
     const h = document.createElement('h4'), grid = document.createElement('div'); h.textContent = title; grid.className = 'dbg-grid';
     for (const [label, jump] of list) { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { b.blur(); if (simming) return dbgNote('A simulation is running. Wait for it to finish.'); dbgOpen(false); jump(); }; grid.append(b); }

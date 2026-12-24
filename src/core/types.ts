@@ -72,7 +72,7 @@ export interface RaceFormat { kind: 'sprint' | 'endurance' | 'qualifying'; laps:
 export interface RaceRelation { from: string; to: string; regard: number; respect: number }
 /** cars are in grid order (first = pole). */
 export interface RaceEntry { format: RaceFormat; cars: CarEntry[]; drivers: DriverProfile[]; seed: number; relations?: RaceRelation[] }
-export interface RaceEvent { time: number; kind: string; cars: string[]; detail?: string }
+export interface RaceEvent { time: number; kind: string; cars: string[]; detail?: string; /** for a contact: the car that drove into the other */ by?: string }
 export interface RaceReport { order: string[]; events: RaceEvent[] }
 
 export interface CareerState {

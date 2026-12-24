@@ -7,7 +7,7 @@ import type { RaceState } from '../race/sim.ts';
 import { DEFAULT_CONFIG, leagueOf } from './config.ts';
 import { configOf, currentSeason, nextRound, playerLeague } from './advance.ts';
 import { leagueStandings } from './standings.ts';
-import { COMPANIES, bondLevel, counter, emergencyLoan, isMaker, newEcon, offersFor, partnersOf, payRace, perksOf, quit, repay, rollSeason, seasonPrize, sign, type Ask, type CompanyId, type Contract, type Econ, type Offer, type RaceFacts, type Report } from './sponsors.ts';
+import { COMPANIES, HARD, LOAN_INTEREST, bondLevel, feeOf, prizeFor, counter, emergencyLoan, isMaker, newEcon, offersFor, partnersOf, payRace, perksOf, quit, repay, rollSeason, seasonPrize, sign, type Ask, type CompanyId, type Contract, type Econ, type Offer, type RaceFacts, type Report } from './sponsors.ts';
 
 /** 0 in the Feeder League .. 4 in League 1 */
 export function levelOf(save: SaveGame): number {
@@ -142,12 +142,16 @@ export function haggle(save: SaveGame, o: Offer, ask: Ask) {
 }
 export function signDeal(save: SaveGame, o: Offer): boolean { const ok = sign(ensureEcon(save), o, levelOf(save)); if (ok) { if (o.supply) fitSupply(carOf(save), o.supply.part); syncMoney(save); } return ok; }
 export function extendDeal(save: SaveGame, id: CompanyId): boolean { const c = ensureEcon(save).contracts.find((x) => x.company === id); if (!c?.extend) return false; c.extended = true; return true; }
-/** walk out of a deal: pay the exit fee, lose what came with it */
+/** who would pay to get out of a deal: the team, the lender (who adds it to the loan) when the team is in debt and cannot, or nobody */
+export function exitPayer(save: SaveGame, c: Contract): 'team' | 'lender' | null { return ensureAssets(save).cash >= c.exitFee ? 'team' : ensureEcon(save).loan ? 'lender' : null; }
+/** walk out of a deal: pay the exit fee, lose what came with it. A team already in debt is never trapped in a deal it cannot afford to leave. */
 export function leaveDeal(save: SaveGame, id: CompanyId): { ok: boolean; off: string[] } {
   const e = ensureEcon(save), a = ensureAssets(save), c = e.contracts.find((x) => x.company === id);
-  if (!c || a.cash < c.exitFee) return { ok: false, off: [] };
+  const payer = c ? exitPayer(save, c) : null; if (!c || !payer) return { ok: false, off: [] };
   const lent = c.supply && !a.owned[c.supply.part] ? c.supply.part : null;
-  quit(e, id); note(save, `${COMPANIES[id].name}: exit fee`, -c.exitFee, 'sponsor');
+  quit(e, id);
+  if (payer === 'team') note(save, `${COMPANIES[id].name}: exit fee`, -c.exitFee, 'sponsor');
+  else e.loan!.owed += Math.round(c.exitFee * (1 + LOAN_INTEREST));
   const off = refit(carOf(save), (p) => (p.sponsor && p.maker === id) || p.id === lent, a.owned);
   syncMoney(save); return { ok: true, off };
 }
@@ -162,7 +166,8 @@ export function raceFacts(r: RaceState, id: string, start: number): RaceFacts {
   const me = r.cars.find((c) => c.id === id), place = r.finishOrder.indexOf(id) + 1, best = Math.min(...r.cars.map((c) => c.bestClean));
   return {
     place: me?.finished && place ? place : null, start,
-    contacts: r.events.filter((e) => e.kind === 'contact' && e.cars.includes(id)).length,
+    contacts: r.events.filter((e) => e.kind === 'contact' && e.by === id && Number(e.detail) >= HARD).length,
+    scraps: r.events.filter((e) => e.kind === 'contact' && e.cars.includes(id) && Number(e.detail) >= HARD).length,
     penalty: r.events.some((e) => e.kind === 'limit' && e.detail === 'penalty' && e.cars[0] === id),
     fastest: !!me && Number.isFinite(best) && me.bestClean === best,
   };
@@ -239,6 +244,8 @@ export function moneyWarnings(save: SaveGame): string[] {
   const e = ensureEcon(save), b = carOf(save), out: string[] = [];
   if (!e.contracts.length) out.push('No sponsors signed: prize money alone will not cover the running costs.');
   for (const c of e.contracts) if (c.supply && !carries(b, c.supply.part, c.supply.qty)) out.push(`${COMPANIES[c.company].name} will not pay: their ${CATALOGUE[c.supply.part].name} is not on the car.`);
+  if (e.loan && e.contracts.some((c) => c.style !== 'safe')) out.push('You are in debt on deals that pay mostly for results. The Sponsors window lets you swap to safer ones.');
+  else if (e.contracts.length) { const sure = e.contracts.reduce((x, c) => x + feeOf(e, c), 0) + prizeFor(20, levelOf(save)); if (sure < running(save)) out.push(`Your sure income (${money(sure)} a race) does not cover running costs (${money(running(save))}): you are counting on results.`); }
   if (finalTerm(save) && e.contracts.length) { const x = endingDeals(save); if (x.names.length) out.push(`Deals ending after this season: ${x.names.join(', ')}.${x.parts.length ? ` You would lose: ${x.parts.join(', ')}.` : ''}`); }
   return out;
 }

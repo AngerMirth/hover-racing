@@ -4,19 +4,21 @@ import { newSave, parseSave } from '../src/core/build.ts';
 import { ensureWorld } from '../src/world/save.ts';
 import * as F from '../src/world/finance.ts';
 import { configOf } from '../src/world/advance.ts';
-import { LOAN_LIMIT, blocker, emergencyLoan, fitOf, imageOf, minorSlots, newEcon, payRace, prizeFor, refuses, repay, rivalOf, type RaceFacts } from '../src/world/sponsors.ts';
+import * as cheats from '../src/world/cheats.ts';
+import { LOAN_LIMIT, targetMet, blocker, emergencyLoan, fitOf, imageOf, minorSlots, newEcon, payRace, prizeFor, refuses, repay, rivalOf, type RaceFacts } from '../src/world/sponsors.ts';
 import { buyMissing, lockReason, CATALOGUE } from '../src/core/parts.ts';
 import type { SaveGame } from '../src/core/types.ts';
 
 const fresh = (n = 0) => { const s = ensureWorld(newSave()); s.world!.seed += n * 977; return s; };
-/** the team a cautious newcomer would put together: the safest offers, every slot filled */
+/** the team a cautious newcomer would put together: safe offers, every slot filled, counting what a perk saves as well as the fee */
+const worth = (o: { fee: number; perk?: string }) => o.fee + ({ servicing: 55_000, cooling: 88_000, emitters: 63_000 }[o.perk ?? ''] ?? 0);
 function playSafe(s: SaveGame) {
   for (const role of ['major', 'minor', 'minor'] as const) {
-    const pick = F.offers(s).filter((o) => o.role === role && o.style === 'safe' && !blocker(s.econ!, o, 0)).sort((a, b) => b.fee - a.fee)[0];
+    const pick = F.offers(s).filter((o) => o.role === role && o.style === 'safe' && !blocker(s.econ!, o, 0)).sort((a, b) => worth(b) - worth(a))[0];
     assert.ok(pick, `a safe ${role} offer is always there`); assert.ok(F.signDeal(s, pick));
   }
 }
-const last: RaceFacts = { place: 20, start: 20, contacts: 9, penalty: true, fastest: false };
+const last: RaceFacts = { place: 20, start: 20, contacts: 9, scraps: 12, penalty: true, fastest: false };
 const sure = (s: SaveGame) => s.econ!.contracts.reduce((x, c) => x + c.fee, 0) + prizeFor(20, 0);
 
 test('a team that finishes last every race can stay afloat on safe deals, but cannot live on prize money', () => {
@@ -28,7 +30,7 @@ test('a team that finishes last every race can stay afloat on safe deals, but ca
 
 test('winning a few races more than finishing 4th is worth about an extra part, not a new car', () => {
   const s = fresh(); playSafe(s);
-  const earn = (place: number) => { const e = structuredClone(s.econ!); return payRace(e, `x${place}`, { place, start: 10, contacts: 0, penalty: false, fastest: false }, 0, () => true, 9)!.total; };
+  const earn = (place: number) => { const e = structuredClone(s.econ!); return payRace(e, `x${place}`, { place, start: 10, contacts: 0, scraps: 0, penalty: false, fastest: false }, 0, () => true, 9)!.total; };
   const extra = earn(1) - earn(4);
   assert.ok(extra > 80_000 && extra < 350_000, `a win is worth ${extra} more than 4th`);
 });
@@ -83,7 +85,7 @@ test('the lender bails the team out a few times, takes a share of what comes in,
   const e = newEcon(1);
   assert.equal(emergencyLoan(e, 100, 0), 0);
   for (let i = 0; i < LOAN_LIMIT; i++) assert.ok(emergencyLoan(e, -200_000, 500_000) >= 700_000);
-  assert.ok(!e.folded); const owed = e.loan!.owed; assert.equal(repay(e, 1_000_000), 350_000); assert.equal(e.loan!.owed, owed - 350_000);
+  assert.ok(!e.folded); const owed = e.loan!.owed; assert.equal(repay(e, 1_000_000), 200_000); assert.equal(e.loan!.owed, owed - 200_000);
   assert.equal(emergencyLoan(e, -1, 0), 0); assert.ok(e.folded);
 });
 
@@ -113,7 +115,7 @@ test('however rough or clean you drive there are safe deals that keep a last-pla
 });
 
 test('driving decides who likes you: tidy firms back a clean driver and turn from a rough one', () => {
-  const e = newEcon(); const clean: RaceFacts = { place: 8, start: 8, contacts: 0, penalty: false, fastest: false };
+  const e = newEcon(); const clean: RaceFacts = { place: 8, start: 8, contacts: 0, scraps: 0, penalty: false, fastest: false };
   assert.equal(imageOf(e), 'open'); assert.equal(fitOf(e, 'nightingale'), 0);
   for (let i = 0; i < 4; i++) payRace(e, `c${i}`, clean, 0, () => true, 9);
   assert.equal(imageOf(e), 'clean'); assert.equal(fitOf(e, 'nightingale'), 1); assert.equal(fitOf(e, 'riot'), -1);
@@ -148,5 +150,28 @@ test('Partner brings the maker\u2019s own part, their paint and a stronger perk,
   assert.ok(F.leaveDeal(s, 'brannoch').ok);
   assert.notEqual(s.career.team.entries[0].build.livery, 'co-brannoch');
   assert.notEqual(s.career.team.entries[0].build.aeroStyles?.fenders, 'keepsake');
+  assert.ok(parseSave(JSON.stringify(s)));
+});
+
+test('only hard hits count against a driver, and only the ones they drove into', () => {
+  const race = { cars: [{ id: 'me', finished: true, bestClean: 60 }], finishOrder: ['me'], events: [
+    { time: 1, kind: 'contact', cars: ['me', 'a'], detail: '4.0', by: 'me' }, { time: 2, kind: 'contact', cars: ['a', 'me'], detail: '20.0', by: 'a' }, { time: 3, kind: 'contact', cars: ['me', 'b'], detail: '15.0', by: 'me' }] };
+  const f = F.raceFacts(race as unknown as Parameters<typeof F.raceFacts>[0], 'me', 1);
+  assert.equal(f.contacts, 1); assert.equal(f.scraps, 2); assert.ok(targetMet('clean', f)); assert.ok(!targetMet('fight', f));
+});
+
+test('a team in debt is never trapped in a deal: the lender covers an exit fee it cannot pay, and adds it to the loan', () => {
+  const s = fresh(); playSafe(s); const a = F.ensureAssets(s), e = F.ensureEcon(s), c = e.contracts[0];
+  a.cash = 0; assert.equal(F.leaveDeal(s, c.company).ok, false, 'not in debt: no help');
+  e.loan = { owed: 500_000, taken: 1 }; assert.equal(F.exitPayer(s, c), 'lender');
+  assert.ok(F.leaveDeal(s, c.company).ok); assert.equal(a.cash, 0); assert.ok(e.loan.owed > 500_000 + c.exitFee);
+});
+
+test('testing shortcuts run the real season: races are paid, bills billed, the season ends, and the lender gives up after three', () => {
+  const s = fresh(); playSafe(s); const start = F.ensureAssets(s).cash;
+  assert.equal(cheats.skipTerm(s, 10), 3); assert.ok(F.ensureAssets(s).charged.length === 1); assert.ok(F.ensureAssets(s).cash !== start);
+  assert.equal(cheats.skipSeason(s, 1), 9); assert.equal(cheats.skipRace(s, 1), false);
+  assert.match(cheats.toPartner(s), /Partner/); assert.ok(F.ensureEcon(s).contracts.every((c) => (F.ensureEcon(s).bond[c.company] ?? 0) >= 70));
+  for (let i = 0; i < 3; i++) assert.match(cheats.goBroke(s), /stepped in/); assert.match(cheats.goBroke(s), /folded/);
   assert.ok(parseSave(JSON.stringify(s)));
 });

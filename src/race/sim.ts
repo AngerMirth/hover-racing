@@ -220,7 +220,7 @@ function collide(r: RaceState, dt: number) {
       for (const [idx, c, nx, nz, ffx, ffz, lv] of [[i, a, dx, dz, fax, faz, la], [j, b, -dx, -dz, fbx, fbz, lb]] as const) { const lat = nx * ffz - nz * ffx; if (Math.abs(lat) > 0.6 && !c.airborne) { grindOn[idx] = 1; grindLat[idx] = lat; grindLev[idx] = lv; } }
       const key = `${i}-${j}`;
       if (power > 1.2 && !r.touch.has(key)) {
-        r.touch.set(key, 0.4); r.events.push({ time: r.time, kind: 'contact', cars: [a.id, b.id], detail: power.toFixed(1) });
+        r.touch.set(key, 0.4); r.events.push({ time: r.time, kind: 'contact', cars: [a.id, b.id], detail: power.toFixed(1), by: (vax + vbx) * dx + (vaz + vbz) * dz > 0 ? a.id : b.id }); // whoever was moving into the other
         for (const [c, nx, nz, ffx, ffz, lv] of [[a, dx, dz, fax, faz, la], [b, -dx, -dz, fbx, fbz, lb]] as const) hurt(r, c, { kind: 'car', power, fwd: nx * ffx + nz * ffz, lat: nx * ffz - nz * ffx, lever: lv });
       }
     }

@@ -1,6 +1,7 @@
 /**
  * The money side of a season: series prize money, sponsor offers and contracts, partnership standing, extensions, exit fees and the emergency loan.
- * Pure rules over a plain `Econ` record; world/finance.ts joins them to the save and the parts. All figures are first-pass numbers to be tuned by play.
+ * Pure rules over a plain `Econ` record; world/finance.ts joins them to the save and the parts. The figures were set against simulated seasons (Dec 2026): in the
+ * Feeder League a season's spare money is roughly $0.5M for a back-marker, $1.3M in midfield, $2.3M for a contender and $4M for a winner. Play will tune them further.
  */
 import { MAKERS, type MakerId } from '../core/models.ts';
 import { rng } from './rng.ts';
@@ -16,7 +17,7 @@ export type Perk = 'servicing' | 'cooling' | 'emitters' | 'repairs' | 'pit' | 'p
 
 export const TARGETS: Record<TargetKind, string> = {
   finish: 'Finish the race', top10: 'Finish in the top 10', top5: 'Finish in the top 5', quali8: 'Qualify in the top 8', climb: 'Finish 3 or more places ahead of where you started',
-  clean: 'A clean race: finish with 2 contacts at most and no penalty', fight: 'Put on a show: 4 or more contacts', fastest: 'Set the fastest lap',
+  clean: 'A clean race: no more than 1 hard hit of your own making, and no penalty', fight: 'Put on a show: be in 4 or more hard hits', fastest: 'Set the fastest lap',
 };
 export const PERKS: Record<Perk, string> = {
   servicing: 'Half price engine servicing', cooling: 'Cooling units supplied free', emitters: 'Half price emitter replacements', repairs: '40% off repairs',
@@ -90,7 +91,7 @@ export interface Econ {
 export const newEcon = (season = 1): Econ => ({ contracts: [], appeal: 30, bond: {}, gone: [], season, paid: [] });
 
 /** how much bigger the money is at each league level (0 Feeder .. 4 League 1) */
-export const SCALE = [1, 1.7, 2.8, 4.2, 6];
+export const SCALE = [1,1.3,1.7,2.3,2.8];
 const PRIZE = [220, 185, 150, 120, 105, 95, 85, 75, 68, 60, 54, 48, 43, 38, 34, 30, 27, 24, 22, 20];
 const SEASON_PRIZE = [1500, 1200, 1000, 850, 750, 650, 580, 520, 470, 420, 380, 340, 300, 270, 240, 210, 180, 150, 120, 100];
 const k = (v: number, lvl: number) => Math.round((v * 1000 * SCALE[lvl]) / 5000) * 5000;
@@ -126,12 +127,13 @@ export function fitOf(e: Econ, id: CompanyId): number {
 export const refuses = (e: Econ, id: CompanyId) => fitOf(e, id) < 0 && Math.abs(e.image ?? 0) > 0.65;
 
 const BASE = {
-  major: { safe: { fee: 220, win: 30, podium: 10, bonus: 25 }, mixed: { fee: 180, win: 80, podium: 35, bonus: 50 }, results: { fee: 120, win: 220, podium: 140, bonus: 30 } },
-  minor: { safe: { fee: 60, win: 10, podium: 0, bonus: 5 }, mixed: { fee: 45, win: 25, podium: 10, bonus: 15 }, results: { fee: 25, win: 70, podium: 40, bonus: 10 } },
+  major: { safe: { fee: 175, win: 30, podium: 10, bonus: 25 }, mixed: { fee: 140, win: 80, podium: 35, bonus: 50 }, results: { fee: 110, win: 220, podium: 140, bonus: 30 } },
+  minor: { safe: { fee: 45, win: 10, podium: 0, bonus: 5 }, mixed: { fee: 34, win: 25, podium: 10, bonus: 15 }, results: { fee: 24, win: 70, podium: 40, bonus: 10 } },
 };
 function makeOffer(id: CompanyId, role: Role, lvl: number, appeal: number, r: () => number, style?: Style, fit = 0): Offer {
   const c = COMPANIES[id], st = style ?? c.styles[Math.floor(r() * c.styles.length)], b = BASE[role][st];
-  const worth = (0.85 + appeal * 0.004) * (0.93 + 0.14 * r()) * (fit > 0 ? 1.1 : fit < 0 ? 0.85 : 1);
+  // a safe deal is the safety net: it pays the same whatever your standing, and dislike of your driving never cuts it. The others follow your results.
+  const u = r(), worth = st === 'safe' ? (1 + 0.08 * u) * (fit > 0 ? 1.1 : 1) : (0.75 + appeal * 0.006) * (0.93 + 0.14 * u) * (fit > 0 ? 1.1 : fit < 0 ? 0.85 : 1);
   // a brand pays more cash than a maker, whose deal is partly in kind; a minor's cost perk comes out of its fee
   const fee = worth * (role === 'major' ? (isMaker(id) ? 0.75 : 1.15) : c.perk === 'fee' ? 1.3 : c.perk === 'parts' ? 0.85 : 0.7);
   return { company: id, role, style: st, fee: k(b.fee * fee, lvl), win: k(b.win * worth, lvl), podium: k(b.podium * worth, lvl), target: c.target, bonus: k(b.bonus * worth, lvl),
@@ -151,7 +153,9 @@ export function offersFor(e: Econ, seed: number, year: number, term: number, lvl
   const lively = brands.find((id) => id !== safe && !refuses(e, id) && COMPANIES[id].styles.some((s) => s !== 'safe'))!;
   const tech = makers.filter((id) => !refuses(e, id)).slice(0, 2), majors: [CompanyId, Style | undefined][] = [[safe, 'safe'], [lively, COMPANIES[lively].styles.find((s) => s !== 'safe')], ...tech.map((id): [CompanyId, undefined] => [id, undefined])];
   const taken = new Set(majors.map((m) => m[0])), rest = order.filter((id) => !taken.has(id));
-  const safeAll = rest.filter((id) => COMPANIES[id].styles.includes('safe')), safeMinors = [...safeAll.filter((id) => !refuses(e, id)), ...safeAll.filter((id) => refuses(e, id))].slice(0, 3), others = rest.filter((id) => !safeMinors.includes(id) && !refuses(e, id)).slice(0, 5);
+  const safeAll = rest.filter((id) => COMPANIES[id].styles.includes('safe')), willing = [...safeAll.filter((id) => !refuses(e, id)), ...safeAll.filter((id) => refuses(e, id))];
+  // one of them always halves engine servicing: with that and safe deals, a team that finishes last still covers its bills
+  const keeper = willing.find((id) => COMPANIES[id].perk === 'servicing')!, safeMinors = [keeper, ...willing.filter((id) => id !== keeper)].filter(Boolean).slice(0, 3), others = rest.filter((id) => !safeMinors.includes(id) && !refuses(e, id)).slice(0, 5);
   const jit = (id: CompanyId) => rng(seed, 'offer', year, term, id);
   return [
     ...majors.filter(([id]) => free(id)).map(([id, s]) => makeOffer(id, 'major', lvl, e.appeal, jit(id), s, fitOf(e, id))),
@@ -214,13 +218,17 @@ export function quit(e: Econ, id: CompanyId): Contract | null {
   const [c] = e.contracts.splice(i, 1); e.gone.push(id); e.bond[id] = 0; return c;
 }
 
+/** how hard a contact has to be to count against anyone: brushes and nudges are part of racing in a pack */
+export const HARD = 12;
 export interface RaceFacts {
   /** finishing place, 1 = the win; null = did not finish */ place: number | null;
   /** grid position */ start: number;
-  contacts: number; penalty: boolean; fastest: boolean;
+  /** hard hits this driver drove into someone with */ contacts: number;
+  /** hard hits this driver was in at all, whoever started them */ scraps: number;
+  penalty: boolean; fastest: boolean;
 }
 export function targetMet(t: TargetKind, f: RaceFacts): boolean {
-  if (t === 'fight') return f.contacts >= 4;
+  if (t === 'fight') return f.scraps >= 4;
   if (t === 'fastest') return f.fastest;
   if (t === 'quali8') return f.start <= 8;
   if (f.place === null) return false;
@@ -228,7 +236,7 @@ export function targetMet(t: TargetKind, f: RaceFacts): boolean {
   if (t === 'top10') return f.place <= 10;
   if (t === 'top5') return f.place <= 5;
   if (t === 'climb') return f.start - f.place >= 3;
-  return f.contacts <= 2 && !f.penalty;
+  return f.contacts <= 1 && !f.penalty;
 }
 
 /** Pays one race. `runs(part, qty)` says whether the car carried a supplier's part. `racesLeft` (after this one) drives extension offers. Returns what came in. */
@@ -247,14 +255,13 @@ export function payRace(e: Econ, key: string, f: RaceFacts, lvl: number, runs: (
     if (result) lines.push({ label: `${co.name}: ${f.place === 1 ? 'win' : 'podium'} bonus`, amount: result });
     if (met && c.bonus) lines.push({ label: `${co.name}: target met`, amount: c.bonus });
   }
-  e.appeal = Math.max(0, Math.min(100, e.appeal + (f.place === null ? -2 : f.place === 1 ? 4 : f.place <= 3 ? 3 : f.place <= 8 ? 1.5 : f.place <= 14 ? 0.5 : -0.5) + (f.place !== null && f.contacts <= 2 && !f.penalty ? 0.5 : 0)));
-  const manner = f.penalty || f.contacts >= 4 ? -1 : f.contacts <= 2 ? 1 : 0;
+  e.appeal = Math.max(0, Math.min(100, e.appeal + (f.place === null ? -2 : f.place === 1 ? 4 : f.place <= 3 ? 3 : f.place <= 8 ? 1.5 : f.place <= 14 ? 0.5 : -0.5) + (f.place !== null && f.contacts <= 1 && !f.penalty ? 0.5 : 0)));
+  const manner = f.penalty || f.contacts >= 3 ? -1 : f.contacts <= 1 ? 1 : 0;
   e.image = (e.image ?? 0) * 0.75 + manner * 0.25;
   if (racesLeft > 0 && racesLeft <= 3) for (const c of e.contracts) {
     // a sponsor that likes what it has seen offers to carry on, a little richer, without going back to the market
     if (c.extend || c.run < 2 || c.met / c.run < 0.5 || (e.bond[c.company] ?? 0) < 30 || refuses(e, c.company)) continue;
-    const up = (v: number) => Math.round((v * 1.12) / 5000) * 5000;
-    c.extend = { company: c.company, role: c.role, style: c.style, fee: up(c.fee), win: up(c.win), podium: up(c.podium), target: c.target, bonus: up(c.bonus), ...(c.perk ? { perk: c.perk } : {}), ...(c.supply ? { supply: c.supply } : {}) };
+    c.extend = extensionOf(c);
     notes.push(`${nameOf(c.company)} would like to extend your deal for next season.`);
   }
   const total = lines.reduce((s, l) => s + l.amount, 0);
@@ -263,6 +270,11 @@ export function payRace(e: Econ, key: string, f: RaceFacts, lvl: number, runs: (
   return e.last;
 }
 const nameOf = (id: CompanyId) => COMPANIES[id].name;
+/** the terms a sponsor offers to carry on with: the same deal, a little richer */
+export function extensionOf(c: Contract): Offer {
+  const up = (v: number) => Math.round((v * 1.12) / 5000) * 5000;
+  return { company: c.company, role: c.role, style: c.style, fee: up(c.fee), win: up(c.win), podium: up(c.podium), target: c.target, bonus: up(c.bonus), ...(c.perk ? { perk: c.perk } : {}), ...(c.supply ? { supply: c.supply } : {}) };
+}
 
 /** a new season: deals end unless their extension was taken. Returns the deals that ended. */
 export function rollSeason(e: Econ, year: number): Contract[] {
@@ -273,7 +285,7 @@ export function rollSeason(e: Econ, year: number): Contract[] {
 }
 
 /** the lender bails the team out this many times without being repaid; the next shortfall folds the team */
-export const LOAN_LIMIT = 3, LOAN_INTEREST = 0.1, LOAN_SHARE = 0.35;
+export const LOAN_LIMIT = 3, LOAN_INTEREST = 0.1, LOAN_SHARE = 0.2;
 /** Cash has gone below zero: cover it (plus `cushion`, so the team can keep going) with an emergency loan, or fold. Returns the cash lent. */
 export function emergencyLoan(e: Econ, cash: number, cushion: number): number {
   if (cash >= 0 || e.folded) return 0;

@@ -67,11 +67,14 @@ export function topics(): Topic[] {
       'Each company has a representative. You may make one counter-offer on each offer: they may agree, meet you halfway, stick to their terms or, on richer deals, walk away.',
       'How you drive gets noticed. Clean driving draws tidy firms and rough driving draws showy brands; a company that dislikes your style offers less or not at all.',
       'Stay loyal and a sponsor makes you a Partner: a stronger perk, their paint scheme and, from a parts maker, a part no one else can buy.',
+      'Safe deals pay the same however well you are doing, and one safe sponsor on offer always halves engine servicing. Take those and even a team that finishes last can pay its bills.',
+      'Only hard hits that you drive into count against you. Brushes and nudges are part of racing in a pack.',
       'Companies that are rivals will not share a car. A parts maker as major supplies parts that must stay on the car, or it does not pay.',
       'A deal lasts the season. A sponsor who likes what it sees may offer an extension near the end.',
       'Leaving a deal early costs an exit fee, and you lose any parts that came with it.'] },
     { id: 'loan', group: 'Money', title: 'Running out of money', text: [
       `If the money runs out, a lender covers you at ${pct(LOAN_INTEREST)} interest and takes ${pct(LOAN_SHARE)} of what comes in until it is repaid. While you owe, full engine service is not allowed.`,
+      'If you are in debt and cannot pay an exit fee, the lender adds it to the loan, so you can always swap to safer deals.',
       `The lender helps ${LOAN_LIMIT} times. Run out again without having cleared the debt and the team folds.`] },
     { id: 'home', group: 'Life', title: 'Your home', text: [
       'Go home from your headquarters. WASD walks, Shift walks briskly, E uses what is in front of you and Esc leaves.',
