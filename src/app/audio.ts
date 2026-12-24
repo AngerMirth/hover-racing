@@ -22,7 +22,7 @@ export interface DriveSound { /** what is round the car: stands, pit lane, count
 /** Another car, as heard from this one. */
 export interface RivalSound { id: string; muscle: number; dist: number; /** -1 left, 1 right */ pan: number; /** m/s, positive while the gap is shrinking */ closing: number; /** metres in front, negative behind */ ahead: number; throttle: number; /** road speed as a share of the player's flat out */ fast: number }
 /** How many recordings there are to wait for before anything is heard. */
-const RECORDINGS = 5;
+const RECORDINGS = 7;
 /** Pitch bend of a passing car: well past what real air does, because the real amount hardly reads. */
 export const doppler = (closing: number) => Math.max(0.82, Math.min(1.2, 1 + closing * 0.006));
 /** How one engine sounds. muscle: 0 = high-revving V6 race engine, 1 = big-block muscle car. spool: how fast the revs answer. whistle: 0..1 turbine note on top. */
@@ -301,10 +301,12 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   const world = createAmbience(ctx, behind, air);
   // the crowd is a real recording, published beside the page; without it the rest still plays
   const loadCrowd = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { world.recording(b); arrived++; });
+  const loadApplause = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { world.applause(b); arrived++; });
+  const loadWin = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { world.winning(b); arrived++; });
   /** fetch a recording published beside the page; a test or a render hands its own over instead */
   const published = (name: string, load: (data: ArrayBuffer) => Promise<void>) => void fetch(`sound/${name}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status))))).then(load).catch((e) => console.warn(`${name} recording not loaded`, e));
   let arrived = 0, raised = false, waited = 0; // recordings in, of RECORDINGS
-  if (!context) published('crowd', loadCrowd);
+  if (!context) { published('crowd', loadCrowd); published('applause', loadApplause); published('win', loadWin); }
   // your engine is a recording too; until it arrives (or if it never does) the made-up one below plays
   const recorded = createRecordedEngine(ctx, curve, shiverLow, bottom, roomSend);
   const loadEngine = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { recorded.load(b); for (const v of voices) v.tape.load(b); arrived++; });
@@ -450,7 +452,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       const vary = () => 0.78 + 0.5 * Math.random(); // the weight under the blow is never quite the same either
       // the recordings carry the metal; the made-up layers step back to being the weight under it
       const metal = hits.ready && kind !== 'land', sc = level * (0.2 + 0.95 * p) * (metal ? 0.45 : 1);
-      if (metal) hits.play(p, level, t);
+      if (metal) hits.play(p, level, t, kind === 'wall');
       const env = (g: GainNode, peak: number, decay: number) => { g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0008, t + decay); };
       const burst = (type: BiquadFilterType, f0: number, f1: number, q: number, peak: number, decay: number, delay = 0) => {
         const s = ctx.createBufferSource(); s.buffer = noise; s.loop = true; const f = ctx.createBiquadFilter(), g = gain(0); f.type = type; f.Q.value = q;
@@ -462,13 +464,15 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
       burst('lowpass', 260 * vary(), 90, 0.7, 0.45 * sc, (0.45 + 0.5 * p) * vary());                                                // rumble tail
       if (p > 0.3 && !metal) for (let i = 0; i < 2 + Math.round(p * 4); i++) burst('bandpass', 1900, 1100, 0.7, (0.2 + 0.15 * Math.random()) * sc, 0.03 + 0.04 * Math.random(), i * (0.012 + 0.02 * Math.random())); // crunch and crackle
       if (p > 0.5 && kind !== 'land' && !metal) for (const m of [1, 1.51, 2.13]) { const o = ctx.createOscillator(), g = gain(0); o.type = 'triangle'; o.frequency.value = (kind === 'wall' ? 230 : 180) * m * (0.94 + 0.12 * Math.random()); env(g, 0.05 * sc, 0.35 + 0.25 * p); o.connect(g); o.start(t); o.stop(t + 0.7); } // metallic ring
-      if (kind === 'wall') burst('bandpass', 850 * vary(), 360, 1.4, 0.16 * sc * vary(), (0.3 + 0.3 * p) * vary(), 0.03);                      // scrape along the barrier
+      if (kind === 'wall' && !metal) burst('bandpass', 850 * vary(), 360, 1.4, 0.16 * sc * vary(), (0.3 + 0.3 * p) * vary(), 0.03);                      // scrape along the barrier
     },
     /** quiet the cars and the wind (a moment held still), or bring them back */
     hush(on: boolean) { for (const g of [engine, outside]) g.gain.setTargetAtTime(on ? 0 : 1, ctx.currentTime, on ? 0.02 : 0.25); },
     /** two soft thumps: a heart going */
     cheer(strength: number) { world.cheer(strength); },
-    loadCrowd, loadEngine, loadAir, loadHits, loadPit,
+    /** you took the flag first */
+    win() { world.win(); },
+    loadApplause, loadWin, loadCrowd, loadEngine, loadAir, loadHits, loadPit,
     gasp(level: number) { world.gasp(level); },
     heartbeat() {
       for (const [delay, peak] of [[0, 0.55], [0.17, 0.36]]) {

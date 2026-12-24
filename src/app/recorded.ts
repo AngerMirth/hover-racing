@@ -123,6 +123,8 @@ export const HITS = {
   knock: { at: 0, secs: 0.54 }, crunch: { at: 0.74, secs: 0.8 }, slam: { at: 1.74, secs: 0.395 },
   smash: { at: 2.335, secs: 0.372 }, clang: { at: 2.907, secs: 0.404 }, bang: { at: 3.511, secs: 0.638 },
 } as const;
+/** The wall's own voice, in the same file: heard together with a blow when it is concrete that was hit. */
+export const CONCRETE = { slab: { at: 4.349, secs: 1.232 }, rubble: { at: 5.781, secs: 0.805 } } as const;
 export type Hit = keyof typeof HITS;
 const STRIKES = Object.keys(HITS) as Hit[];
 /** How one impact sounds: one recorded blow, reshaped. */
@@ -146,18 +148,32 @@ export function strike(p: number, rand: () => number, recent: readonly Hit[]): S
   };
 }
 
+/** The concrete under a wall hit of weight `p`: a touch is a short grit, a big one crumbles all the way out. */
+export function crumble(p: number, rand: () => number) {
+  const name: keyof typeof CONCRETE = rand() < 0.3 + 0.5 * clamp01(p) ? 'slab' : 'rubble', rate = 0.78 + 0.36 * rand();
+  const share = p < 0.4 ? 0.2 + 0.2 * rand() : p < 0.8 ? 0.4 + 0.35 * rand() : 0.8 + 0.2 * rand();
+  return { name, rate, length: Math.max(0.14, (CONCRETE[name].secs / rate) * share), gain: 0.25 + 0.65 * Math.min(1.2, p), top: 2200 + 1800 * clamp01(p) + 900 * rand(), pan: 0.4 * (rand() - 0.5) };
+}
+
 export function createHits(ctx: BaseAudioContext, out: AudioNode) {
   let buffer: AudioBuffer | null = null;
   const recent: Hit[] = [];
   return {
     get ready() { return buffer !== null; },
     load(b: AudioBuffer) { buffer = b; },
-    play(p: number, level: number, now: number) {
+    play(p: number, level: number, now: number, wall = false) {
       if (!buffer || p < 0.08) return;
+      if (wall) { // starts on the very same instant as the blow, so the two are heard as one
+        const c = crumble(p, Math.random), src = ctx.createBufferSource(), top = ctx.createBiquadFilter(), g = ctx.createGain(), place = ctx.createStereoPanner(), peak = c.gain * level * CONCRETE_LEVEL;
+        src.buffer = buffer; src.playbackRate.value = c.rate; top.type = 'lowpass'; top.frequency.value = c.top; top.Q.value = 0.4; place.pan.value = c.pan;
+        g.gain.setValueAtTime(0, now); g.gain.linearRampToValueAtTime(peak, now + 0.004); g.gain.setValueAtTime(peak, now + c.length * 0.4); g.gain.exponentialRampToValueAtTime(peak * 0.02, now + c.length); g.gain.linearRampToValueAtTime(0, now + c.length + 0.02);
+        src.connect(top); top.connect(g); g.connect(place); place.connect(out);
+        src.start(now, CONCRETE[c.name].at, CONCRETE[c.name].secs); src.stop(now + c.length + 0.04);
+      }
       const h = strike(p, Math.random, recent); recent.push(h.name); if (recent.length > 3) recent.shift();
       const src = ctx.createBufferSource(), ring = ctx.createBiquadFilter(), top = ctx.createBiquadFilter(), g = ctx.createGain(), place = ctx.createStereoPanner();
       src.buffer = buffer; src.playbackRate.value = h.rate; ring.type = 'peaking'; ring.frequency.value = h.ring; ring.Q.value = 1; ring.gain.value = h.bright; top.type = 'lowpass'; top.frequency.value = h.top; top.Q.value = 0.4; place.pan.value = h.pan;
-      const peak = h.gain * level * HIT_LEVEL;
+      const peak = h.gain * level * HIT_LEVEL * (wall ? 0.75 : 1); // room for the concrete beside it
       g.gain.setValueAtTime(0, now); g.gain.linearRampToValueAtTime(peak, now + h.attack); g.gain.setValueAtTime(peak, now + h.length * 0.45); g.gain.exponentialRampToValueAtTime(peak * 0.02, now + h.length); g.gain.linearRampToValueAtTime(0, now + h.length + 0.02);
       src.connect(ring); ring.connect(top); top.connect(g); g.connect(place); place.connect(out);
       src.start(now, HITS[h.name].at, HITS[h.name].secs); src.stop(now + h.length + 0.04);
@@ -165,6 +181,7 @@ export function createHits(ctx: BaseAudioContext, out: AudioNode) {
   };
 }
 const HIT_LEVEL = 2.5;
+const CONCRETE_LEVEL = 1.7;
 
 /** The crew at work: the toolbox recording, slowed so the tools sound heavy, from a different moment each stop. */
 export function createPitTools(ctx: BaseAudioContext, out: AudioNode) {

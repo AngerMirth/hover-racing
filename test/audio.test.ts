@@ -1,4 +1,4 @@
-import { strike, HITS, ownTone, rivalNote, engineMix, engineNote, TOP_NOTE, turbineCurve } from '../src/app/recorded.ts';
+import { strike, crumble, CONCRETE, HITS, ownTone, rivalNote, engineMix, engineNote, TOP_NOTE, turbineCurve } from '../src/app/recorded.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cornerCut, launchRevs, EARSHOT, giveWay, ownPitch, rivalReach, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
@@ -99,4 +99,12 @@ test('each impact is one blow, never one of the last three, and heavy ones are s
   const mean = (p: number, f: (h: ReturnType<typeof strike>) => number) => { let t = 0; for (let i = 0; i < 300; i++) t += f(strike(p, rand, [])); return t / 300; };
   assert.ok(mean(1.2, (h) => h.rate) < mean(0.2, (h) => h.rate) - 0.15);
   assert.ok(mean(1.2, (h) => h.length) > mean(0.2, (h) => h.length) * 2);
+});
+
+test('concrete crumbles briefly at a touch and right out in a big wall hit', () => {
+  let seed = 3; const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const mean = (p: number) => { let t = 0; for (let i = 0; i < 300; i++) t += crumble(p, rand).length; return t / 300; };
+  assert.ok(mean(1.3) > mean(0.2) * 2.5);
+  for (let i = 0; i < 100; i++) { const c = crumble(1.3, rand); assert.ok(c.length <= CONCRETE[c.name].secs / c.rate + 1e-9); }
+  assert.equal(new Set(Array.from({ length: 40 }, () => crumble(0.6, rand).name)).size, 2);
 });

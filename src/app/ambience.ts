@@ -82,6 +82,8 @@ function crowdBuffer(ctx: BaseAudioContext, kind: Kind) {
   return buf;
 }
 
+const WIN_LEVEL = 1.1;
+
 export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: AudioBuffer) {
   const node = (v: number, to: AudioNode) => { const g = ctx.createGain(); g.gain.value = v; g.connect(to); return g; };
   const all = node(0.42, out); // under the cars: the world is around them, not on top
@@ -101,6 +103,8 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
     } };
   };
   const murmur = bed(place, 0, 1, 'lowpass', 5000), cheerA = bed(place, 0, 1, 'lowpass', 5000), cheerB = bed(place, 2.6, 0.93, 'lowpass', 4000);
+  const clapping = bed(place, 0, 1, 'lowpass', 4200); // hands and whistling among the cheering
+  let cheering: AudioBuffer | null = null;
   const far = bed(all, 1.7, 0.82, 'lowpass', 1100); // the whole circuit, round the hill and back
   let roar: AudioBuffer | null = null;
   const breeze = [-0.9, 0.9].map((x, i) => { const b = bed(spot(x), 0.7 + i * 0.6, 0.5, 'lowpass', 380); b.play(noise); return b.g; }); // one at each ear
@@ -138,6 +142,16 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
       const t = takes(ctx, buffer); roar = t.roar;
       murmur.play(t.steady); far.play(t.steady); cheerA.play(t.full); cheerB.play(t.full);
     },
+    /** the applause has arrived: made to go round for ever, each ear keeping its own side, and set to the loudness of the rest */
+    applause(buffer: AudioBuffer) {
+      const sr = buffer.sampleRate, ears = [0, 1].map((c) => looped(buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1)), sr, 0, buffer.duration)[0]);
+      const scale = 0.16 / (Math.sqrt(ears[0].reduce((t, v) => t + v * v, 0) / ears[0].length) || 1), loop = ctx.createBuffer(2, ears[0].length, sr);
+      ears.forEach((d, c) => { const o = loop.getChannelData(c); for (let i = 0; i < d.length; i++) o[i] = d[i] * scale; });
+      clapping.play(loop);
+    },
+    winning(buffer: AudioBuffer) { cheering = buffer; },
+    /** the whole place up for the winner */
+    win() { if (cheering) once(cheering, ctx.currentTime + 0.25, WIN_LEVEL, 0.97 + 0.06 * Math.random(), stand); },
     update(s: Surroundings, speed: number, grid: boolean, now: number, dt: number) {
       const here = s.country ? 0 : s.crowd;
       // the grid is when they are loudest; after that they rise as cars come past, and jump at anything worth seeing
@@ -150,6 +164,7 @@ export function createAmbience(ctx: BaseAudioContext, out: AudioNode, noise: Aud
       const nearby = s.country ? 0 : grid ? 1 : smooth(s.crowd, 0.04, 0.5);
       stand.gain.setTargetAtTime(nearby, now, 0.7);
       murmur.g.gain.setTargetAtTime(0.55 * reach, now, 0.3);
+      clapping.g.gain.setTargetAtTime(reach * (0.35 + 0.5 * excited), now, 0.4);
       cheerA.g.gain.setTargetAtTime(0.85 * excited * excited * (s.country ? 0 : 1), now, 0.12);
       cheerB.g.gain.setTargetAtTime(0.6 * excited * excited * (s.country ? 0 : 1), now, 0.2);
       far.g.gain.setTargetAtTime(s.country ? 0 : 0.04 + (0.05 + 0.1 * excited) * nearby, now, 0.7); // only a faint murmur is left out on the far side

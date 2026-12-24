@@ -214,7 +214,7 @@ export function startRace(o: RaceOptions) {
   let phase: 'racing' | 'asked' | 'waiting' | 'closing' | 'over' = 'racing', finishedAt = 0, settling = false;
   const everyoneHome = () => race.cars.every((c) => c.finished);
   function finish() {
-    done = true; say(''); finishedAt = race.time; audio?.cheer(1);
+    done = true; say(''); finishedAt = race.time; audio?.cheer(1); if (!o.qualifying && race.finishOrder[0] === car.id) audio?.win();
     if (everyoneHome()) { phase = 'over'; report(); return; }
     phase = 'asked'; $('finishtitle').textContent = `Race finished: ${ordinal(race.finishOrder.indexOf(car.id) + 1)}!`; $('finishbox').hidden = false;
   }
