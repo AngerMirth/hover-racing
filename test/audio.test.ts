@@ -1,4 +1,4 @@
-import { hitLayers, HITS, ownTone, rivalNote, engineMix, engineNote, TOP_NOTE, turbineCurve } from '../src/app/recorded.ts';
+import { strike, HITS, ownTone, rivalNote, engineMix, engineNote, TOP_NOTE, turbineCurve } from '../src/app/recorded.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cornerCut, launchRevs, EARSHOT, giveWay, ownPitch, rivalReach, createRevs, doppler, engineVoice, firing, pulling, roadRevs, spoolNote, thrusterNote } from '../src/app/audio.ts';
@@ -89,10 +89,14 @@ test('the other cars sing a step below yours and never past your top note, even 
   assert.ok(rivalNote(0.6, 0.5, 0.83, 1) < engineNote(0.6, 0.5));
 });
 
-test('a heavier hit brings in more metal and a deeper knock, and a touch brings none', () => {
-  assert.equal(hitLayers(0).length, 0);
-  assert.deepEqual(hitLayers(0.2).map((l) => l.name), ['base']);
-  assert.deepEqual(hitLayers(1.3).map((l) => l.name), ['base', 'crunch', 'wreck']);
-  assert.ok(hitLayers(1.3)[0].rate < hitLayers(0.2)[0].rate);
-  assert.ok(Object.values(HITS).every((h) => h.secs > 0.3));
+test('each impact is one blow, never one of the last three, and heavy ones are slower and longer', () => {
+  let seed = 1; const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (const p of [0.2, 0.6, 1.2]) {
+    const recent: (keyof typeof HITS)[] = [], used = new Set<string>(), shapes = new Set<string>();
+    for (let i = 0; i < 60; i++) { const h = strike(p, rand, recent); assert.ok(!recent.slice(-3).includes(h.name)); recent.push(h.name); used.add(h.name); shapes.add(`${h.rate.toFixed(3)} ${h.length.toFixed(3)}`); assert.ok(h.length <= HITS[h.name].secs / h.rate + 1e-9 || h.length === 0.14); }
+    assert.equal(used.size, 6); assert.ok(shapes.size > 55);
+  }
+  const mean = (p: number, f: (h: ReturnType<typeof strike>) => number) => { let t = 0; for (let i = 0; i < 300; i++) t += f(strike(p, rand, [])); return t / 300; };
+  assert.ok(mean(1.2, (h) => h.rate) < mean(0.2, (h) => h.rate) - 0.15);
+  assert.ok(mean(1.2, (h) => h.length) > mean(0.2, (h) => h.length) * 2);
 });

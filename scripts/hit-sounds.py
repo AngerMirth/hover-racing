@@ -22,8 +22,11 @@ def write(name, data):
                    input=data.astype(np.float32).tobytes(), check=True)
 
 
-def cut(d, start, end, fade_out):
+def cut(d, start, end, fade_out, settle=None):
     d = d[int(start * SR):int(end * SR)].copy()
+    if settle:  # damp the rattles after the blow, so it cannot be taken for a second one
+        n = int(settle * SR)
+        d[n:] *= np.exp(-np.arange(len(d) - n) / (0.14 * SR))
     a, b = int(0.003 * SR), int(fade_out * SR)
     d[:a] *= np.linspace(0, 1, a)
     d[-b:] *= np.linspace(1, 0, b) ** 2
@@ -31,8 +34,10 @@ def cut(d, start, end, fade_out):
 
 
 base, third, second, pit = (read(p) for p in sys.argv[1:5])
-# each hit starts a breath before it lands, so nothing is lost if a decoder shifts it by a few milliseconds
-hits = [('base', cut(base, 0.03, 0.6, 0.12)), ('crunch', cut(third, 0.05, 0.95, 0.25)), ('wreck', cut(second, 0.18, 2.6, 0.9))]
+# Every entry is ONE blow. The long recording holds several crashes in a row, so each is cut out on its own.
+# Each starts a breath before it lands, so nothing is lost if a decoder shifts it by a few milliseconds.
+hits = [('knock', cut(base, 0.03, 0.57, 0.12)), ('crunch', cut(third, 0.05, 0.85, 0.3, settle=0.07)), ('slam', cut(second, 0.18, 0.575, 0.12)),
+        ('smash', cut(second, 1.448, 1.82, 0.12)), ('clang', cut(second, 1.866, 2.27, 0.15)), ('bang', cut(second, 2.812, 3.45, 0.3))]
 gap, parts, at = np.zeros(int(0.2 * SR)), [], 0.0
 for name, d in hits:
     print(f'{name}: at {at:.3f}, secs {len(d) / SR:.3f}')

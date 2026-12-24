@@ -119,37 +119,52 @@ export function createRecordedAir(ctx: BaseAudioContext, curve: Float32Array<Arr
 }
 
 /** The metal-on-metal hits (assets/sound/hits.mp3) and the pit crew's tools (assets/sound/pit.mp3), both cut by scripts/hit-sounds.py. */
-export const HITS = { base: { at: 0, secs: 0.57 }, crunch: { at: 0.77, secs: 0.9 }, wreck: { at: 1.87, secs: 2.42 } } as const;
+export const HITS = {
+  knock: { at: 0, secs: 0.54 }, crunch: { at: 0.74, secs: 0.8 }, slam: { at: 1.74, secs: 0.395 },
+  smash: { at: 2.335, secs: 0.372 }, clang: { at: 2.907, secs: 0.404 }, bang: { at: 3.511, secs: 0.638 },
+} as const;
 export type Hit = keyof typeof HITS;
-/** Which recordings make up a hit of this weight (p: 0 a touch, about 1.4 a huge one): a knock, then a crunch with it, then metal tearing. */
-export function hitLayers(p: number): { name: Hit; gain: number; rate: number }[] {
-  if (p < 0.08) return [];
-  const layers: { name: Hit; gain: number; rate: number }[] = [{ name: 'base', gain: 1, rate: 1.08 - 0.18 * p }]; // the heavier the hit, the deeper the knock
-  const crunch = smooth(p, 0.3, 0.7), wreck = smooth(p, 0.7, 1.1);
-  if (crunch > 0) layers.push({ name: 'crunch', gain: 0.9 * crunch, rate: 0.95 });
-  if (wreck > 0) layers.push({ name: 'wreck', gain: 0.8 * wreck, rate: 0.9 });
-  return layers;
+const STRIKES = Object.keys(HITS) as Hit[];
+/** How one impact sounds: one recorded blow, reshaped. */
+export interface Strike { name: Hit; rate: number; /** how long it is let ring, s */ length: number; /** 0..1 */ gain: number; attack: number; ring: number; bright: number; top: number; pan: number }
+/**
+ * Picks and shapes the blow for an impact of weight `p` (0 a touch, about 1.4 a huge one). One impact is one blow. So that it is never
+ * heard as "that sound again": none of the last three is used, and speed, length, edge, ring, colour and side are all drawn afresh.
+ * Heavier hits are slower, deeper, longer and brighter.
+ */
+export function strike(p: number, rand: () => number, recent: readonly Hit[]): Strike {
+  const heavy = clamp01(p), free = STRIKES.filter((n) => !recent.slice(-3).includes(n));
+  // light hits lean to the short blows, heavy ones to the long
+  const odds = free.map((n) => 0.25 + (HITS[n].secs > 0.45 ? heavy : 1 - heavy));
+  let roll = rand() * odds.reduce((t, v) => t + v, 0), k = 0;
+  while (k < free.length - 1 && roll >= odds[k]) roll -= odds[k++];
+  const name = free[k], rate = Math.max(0.66, Math.min(1.32, (1.18 - 0.34 * heavy) * (0.85 + 0.3 * rand())));
+  const share = p < 0.4 ? 0.3 + 0.35 * rand() : p < 0.8 ? 0.55 + 0.45 * rand() : 0.85 + 0.15 * rand(); // a tap is cut short, a wreck rings out
+  return {
+    name, rate, length: Math.max(0.14, (HITS[name].secs / rate) * share), gain: 0.3 + 0.7 * Math.min(1.2, p), attack: 0.002 + 0.012 * rand() ** 2,
+    ring: 550 * 2 ** (1.8 * rand()), bright: 9 * rand(), top: 2400 + 1600 * heavy + 1100 * rand(), pan: 0.5 * (rand() - 0.5),
+  };
 }
 
 export function createHits(ctx: BaseAudioContext, out: AudioNode) {
-  // a lift where metal rings, and nothing sharp above it
-  const ring = ctx.createBiquadFilter(), top = ctx.createBiquadFilter(); ring.type = 'peaking'; ring.frequency.value = 1100; ring.Q.value = 0.8; ring.gain.value = 5; top.type = 'lowpass'; top.frequency.value = 4800; top.Q.value = 0.4; ring.connect(top); top.connect(out);
-  let buffer: AudioBuffer | null = null, last = -1, weight = 0;
+  let buffer: AudioBuffer | null = null;
+  const recent: Hit[] = [];
   return {
     get ready() { return buffer !== null; },
     load(b: AudioBuffer) { buffer = b; },
     play(p: number, level: number, now: number) {
-      if (!buffer) return;
-      if (now - last < 0.12 && p * level <= weight) return; // a grinding contact must not machine-gun
-      last = now; weight = p * level;
-      for (const l of hitLayers(p)) {
-        const src = ctx.createBufferSource(), g = ctx.createGain(); src.buffer = buffer; src.playbackRate.value = l.rate * (0.94 + 0.12 * Math.random());
-        g.gain.value = l.gain * level * (0.25 + 0.75 * Math.min(1.2, p)) * HIT_LEVEL; src.connect(g); g.connect(ring); src.start(now, HITS[l.name].at, HITS[l.name].secs);
-      }
+      if (!buffer || p < 0.08) return;
+      const h = strike(p, Math.random, recent); recent.push(h.name); if (recent.length > 3) recent.shift();
+      const src = ctx.createBufferSource(), ring = ctx.createBiquadFilter(), top = ctx.createBiquadFilter(), g = ctx.createGain(), place = ctx.createStereoPanner();
+      src.buffer = buffer; src.playbackRate.value = h.rate; ring.type = 'peaking'; ring.frequency.value = h.ring; ring.Q.value = 1; ring.gain.value = h.bright; top.type = 'lowpass'; top.frequency.value = h.top; top.Q.value = 0.4; place.pan.value = h.pan;
+      const peak = h.gain * level * HIT_LEVEL;
+      g.gain.setValueAtTime(0, now); g.gain.linearRampToValueAtTime(peak, now + h.attack); g.gain.setValueAtTime(peak, now + h.length * 0.45); g.gain.exponentialRampToValueAtTime(peak * 0.02, now + h.length); g.gain.linearRampToValueAtTime(0, now + h.length + 0.02);
+      src.connect(ring); ring.connect(top); top.connect(g); g.connect(place); place.connect(out);
+      src.start(now, HITS[h.name].at, HITS[h.name].secs); src.stop(now + h.length + 0.04);
     },
   };
 }
-const HIT_LEVEL = 1.5;
+const HIT_LEVEL = 2.5;
 
 /** The crew at work: the toolbox recording, slowed so the tools sound heavy, from a different moment each stop. */
 export function createPitTools(ctx: BaseAudioContext, out: AudioNode) {

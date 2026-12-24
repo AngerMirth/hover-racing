@@ -316,6 +316,7 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
   const loadHits = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { hits.load(b); arrived++; });
   const loadPit = (data: ArrayBuffer) => ctx.decodeAudioData(data).then((b) => { tools.load(b); arrived++; });
   if (!context) { published('engine', loadEngine); published('air', loadAir); published('hits', loadHits); published('pit', loadPit); }
+  let hitAt = -1, hitWeight = 0;
   let muted = false, held = false, then = ctx.currentTime, lifted = 0, popAt = 0, was = 0;
   let before = 0, strain = 0, kick = 0, flare = 0, offFor = 9, onFor = 0, airtime = 0, landed = 0, waiting = false;
   /** a short shaped breath of noise (the intake gulping, the exhaust letting go) */
@@ -444,6 +445,9 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
      */
     impact(kind: 'car' | 'wall' | 'land', power: number, level = 1) {
       const t = ctx.currentTime, p = Math.max(0, Math.min(1.4, power / 14));
+      // one crash is heard once: what follows at once (the wall behind the car, a second car) is part of it unless it is far bigger
+      if (kind !== 'land') { if (t - hitAt < 0.3 && p * level < hitWeight * 2) return; hitAt = t; hitWeight = p * level; }
+      const vary = () => 0.78 + 0.5 * Math.random(); // the weight under the blow is never quite the same either
       // the recordings carry the metal; the made-up layers step back to being the weight under it
       const metal = hits.ready && kind !== 'land', sc = level * (0.2 + 0.95 * p) * (metal ? 0.45 : 1);
       if (metal) hits.play(p, level, t);
@@ -453,12 +457,12 @@ export function createAudio(car: CarSound, context?: BaseAudioContext) {
         f.frequency.setValueAtTime(f0, t + delay); f.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t + delay + decay);
         g.gain.setValueAtTime(peak, t + delay); g.gain.exponentialRampToValueAtTime(0.0008, t + delay + decay); s.connect(f); f.connect(g); s.start(t + delay); s.stop(t + delay + decay + 0.05);
       };
-      const sub = ctx.createOscillator(), sg = gain(0); sub.type = 'sine'; sub.frequency.setValueAtTime(70 + 55 * (1 - p), t); sub.frequency.exponentialRampToValueAtTime(34, t + 0.32); env(sg, 0.7 * sc, 0.38); sub.connect(sg); sub.start(t); sub.stop(t + 0.42);
-      burst('bandpass', kind === 'wall' ? 950 : 600, 240, 0.9, 0.55 * sc, 0.12 + 0.12 * p);                       // body
-      burst('lowpass', 260, 90, 0.7, 0.45 * sc, 0.45 + 0.5 * p);                                                // rumble tail
+      const sub = ctx.createOscillator(), sg = gain(0); sub.type = 'sine'; sub.frequency.setValueAtTime((70 + 55 * (1 - p)) * vary(), t); sub.frequency.exponentialRampToValueAtTime(34, t + 0.32); env(sg, 0.7 * sc, 0.38 * vary()); sub.connect(sg); sub.start(t); sub.stop(t + 0.42);
+      burst('bandpass', (kind === 'wall' ? 950 : 600) * vary(), 240, 0.9, 0.55 * sc, (0.12 + 0.12 * p) * vary());                       // body
+      burst('lowpass', 260 * vary(), 90, 0.7, 0.45 * sc, (0.45 + 0.5 * p) * vary());                                                // rumble tail
       if (p > 0.3 && !metal) for (let i = 0; i < 2 + Math.round(p * 4); i++) burst('bandpass', 1900, 1100, 0.7, (0.2 + 0.15 * Math.random()) * sc, 0.03 + 0.04 * Math.random(), i * (0.012 + 0.02 * Math.random())); // crunch and crackle
       if (p > 0.5 && kind !== 'land' && !metal) for (const m of [1, 1.51, 2.13]) { const o = ctx.createOscillator(), g = gain(0); o.type = 'triangle'; o.frequency.value = (kind === 'wall' ? 230 : 180) * m * (0.94 + 0.12 * Math.random()); env(g, 0.05 * sc, 0.35 + 0.25 * p); o.connect(g); o.start(t); o.stop(t + 0.7); } // metallic ring
-      if (kind === 'wall') burst('bandpass', 850, 360, 1.4, 0.16 * sc, 0.3 + 0.3 * p, 0.03);                      // scrape along the barrier
+      if (kind === 'wall') burst('bandpass', 850 * vary(), 360, 1.4, 0.16 * sc * vary(), (0.3 + 0.3 * p) * vary(), 0.03);                      // scrape along the barrier
     },
     /** quiet the cars and the wind (a moment held still), or bring them back */
     hush(on: boolean) { for (const g of [engine, outside]) g.gain.setTargetAtTime(on ? 0 : 1, ctx.currentTime, on ? 0.02 : 0.25); },
