@@ -4,6 +4,7 @@
  */
 import { CATALOGUE, LEAGUE_NAMES, money } from '../core/parts.ts';
 import { BOND_NAMES, COMPANIES, LOAN_LIMIT, LOAN_SHARE, PERKS, RIVALRIES, TARGETS, blocker, bondLevel, exitFeeOf, isMaker, minorSlots, prizeFor, type Contract, type Offer, type Style } from '../world/sponsors.ts';
+import { drawLogo } from '../art/logos.ts';
 import { carries, ensureAssets, ensureEcon, extendDeal, finalTerm, leaveDeal, levelOf, offers, partsAtRisk, payOffLoan, running, signDeal } from '../world/finance.ts';
 import type { SaveGame } from '../core/types.ts';
 
@@ -43,7 +44,8 @@ export function createSponsors(d: SponsorDeps) {
   };
   const head = (o: Offer) => {
     const c = COMPANIES[o.company], h = mk('div', 'ch'); h.append(mk('b', '', c.name), mk('em', '', STYLE[o.style]));
-    return [h, mk('p', 'dim', c.about)];
+    const logo = mk('canvas', 'splogo'); logo.width = 420; logo.height = 130; logo.setAttribute('aria-hidden', 'true'); drawLogo(logo.getContext('2d')!, o.company, 210, 65, 420, 130);
+    return [logo, h, mk('p', 'dim', c.about)];
   };
 
   function signed(c: Contract): HTMLElement {
