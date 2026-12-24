@@ -1,3 +1,4 @@
+import { LIVERIES } from '../core/build.ts';
 import type { Mood } from '../art/mechanic.ts';
 import type { Gesture } from '../art/life.ts';
 import type { ChangeKind } from './garage.ts';
@@ -102,6 +103,8 @@ const SPECIFIC: Record<string, string[]> = {
   'aero:diffuser:on': ['Diffuser is in. Air goes out the back the way it should.'], 'aero:winglets:on': ['Winglets. Tiny, but I have seen them save a race.'],
   'aero:fenders:on': ['Fenders: keeps the rubbish off the engines. Mostly.'], 'aero:frontWing:on': ['Front wing. First thing to hit anything, so do not be precious.'],
 };
+// a sponsor's colours, only ever worn by its Partner
+for (const [id, L] of Object.entries(LIVERIES)) if (L.company) SPECIFIC[`livery:${id}`] = [`${L.name}. You do not get to wear those by asking nicely.`];
 const ASIDES = ['Kettle is on, by the way.', 'Do not lean on that.', 'Mind the cable.', 'Tea has gone cold again.', 'Pass me the small spanner.', 'Quiet in here today.', 'I have seen worse.', 'I have seen better, too.',
   'Nobody tell the boss.', 'That is a job for the afternoon.', 'Remind me to oil that later.', 'Third time I have said that this week.', 'Hope you have got insurance.', 'Never mind me, just muttering.',
   'Now, where did I put that rag?', 'Back in a tick.', 'Bit draughty in here today.', 'Could do with a coat of paint in here.', 'Careful, it is sharper than it looks.', 'It never gets easier. It does get faster.'];

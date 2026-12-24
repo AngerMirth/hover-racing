@@ -135,7 +135,11 @@ body { background:#0c0f14; }
 :is(#finwin,#spwin) .hbars .bar { height:10px; background:#222a37; display:block; } :is(#finwin,#spwin) .hbars .bar i { display:block; height:100%; background:var(--k-accent); } :is(#finwin,#spwin) .hbars .bar i.up { background:#4fc27a; } :is(#finwin,#spwin) .hbars .bar i.dn { background:#e5604f; } :is(#finwin,#spwin) .hbars .bar i.sp { background:#6b8cc9; }
 :is(#finwin,#spwin) .spares { margin:8px 0 0; padding-left:18px; color:var(--k-dim); font-size:13px; }
 #spwin .deals { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:10px; align-items:start; } #spwin .deal { display:grid; gap:6px; } #spwin .deal h3 { margin:0; } #spwin .deal.empty { border-style:dashed; } #spwin .deal p { margin:0; }
-#spwin .ch { display:flex; justify-content:space-between; gap:8px; align-items:baseline; flex-wrap:wrap; } #spwin .splogo { width:100%; max-width:230px; height:auto; display:block; } #spwin .ch b { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+#spwin .ch { display:flex; justify-content:space-between; gap:8px; align-items:baseline; flex-wrap:wrap; } #spwin .rep { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; align-items:center; } #spwin .spface { width:64px; height:64px; border:2px solid var(--ink); grid-row:span 1; }
+#spwin .rep .who { display:grid; } #spwin .rep .who b { font:700 14px var(--display); } #spwin .rep .who span { font-size:12px; opacity:.65; }
+#spwin .rep q { grid-column:1/-1; display:block; margin-top:6px; padding:7px 10px; background:#fbfaf6; color:var(--ink); border-radius:10px; line-height:1.35; font-size:13px; }
+#spwin .asks { display:flex; flex-wrap:wrap; gap:6px; }
+#spwin .splogo { width:100%; max-width:230px; height:auto; display:block; } #spwin .ch b { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 #spwin .ch b { font:700 17px var(--display); } #spwin .ch em { font-style:normal; font-size:12px; color:var(--k-dim); }
 #spwin .terms { margin:0; display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-size:13px; } #spwin .terms dt { color:var(--k-dim); } #spwin .terms dd { margin:0; }
 #spwin .deal .bar { height:8px; background:#222a37; display:block; } #spwin .deal .bar i { display:block; height:100%; background:var(--k-accent); }

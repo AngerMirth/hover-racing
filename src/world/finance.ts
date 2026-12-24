@@ -1,12 +1,13 @@
 /** The team's money: what it may buy, the quarterly bills, sponsor and prize income, loans, and keeping the car legal when a deal ends. The sponsorship rules are in sponsors.ts. */
-import { newSave } from '../core/build.ts';
+import { LIVERIES, newSave } from '../core/build.ts';
 import { CATALOGUE, aeroPart, chassisPart, controlPart, emitterPart, enginePart, newAssets, runningPerRace, unrunnable, money, type Access, type Assets, type Part } from '../core/parts.ts';
 import type { Aero, CarBuild, SaveGame } from '../core/types.ts';
+import type { MakerId } from '../core/models.ts';
 import type { RaceState } from '../race/sim.ts';
 import { DEFAULT_CONFIG, leagueOf } from './config.ts';
 import { configOf, currentSeason, nextRound, playerLeague } from './advance.ts';
 import { leagueStandings } from './standings.ts';
-import { COMPANIES, bondLevel, emergencyLoan, isMaker, newEcon, offersFor, payRace, quit, repay, rollSeason, seasonPrize, sign, type CompanyId, type Contract, type Econ, type Offer, type RaceFacts, type Report } from './sponsors.ts';
+import { COMPANIES, bondLevel, counter, emergencyLoan, isMaker, newEcon, offersFor, partnersOf, payRace, perksOf, quit, repay, rollSeason, seasonPrize, sign, type Ask, type CompanyId, type Contract, type Econ, type Offer, type RaceFacts, type Report } from './sponsors.ts';
 
 /** 0 in the Feeder League .. 4 in League 1 */
 export function levelOf(save: SaveGame): number {
@@ -18,21 +19,27 @@ export function ensureEcon(save: SaveGame): Econ { return (save.econ ??= newEcon
 /** what the team may buy and at what price: its league, its sponsors and the testing switch */
 export function accessOf(save: SaveGame): Access {
   const e = ensureEcon(save), a: Access = { lvl: levelOf(save), sponsors: [], early: [], supplied: {}, off: {}, cuts: {}, all: save.unlockAll };
+  const cut = (k: 'servicing' | 'cooling' | 'emitters', v: number) => (a.cuts![k] = Math.min(a.cuts![k] ?? 1, v));
+  for (const { perk, strong } of perksOf(e)) {
+    if (perk === 'servicing') cut('servicing', strong ? 0 : 0.5);
+    if (perk === 'cooling') { cut('cooling', 0); if (strong) cut('emitters', 0.5); }
+    if (perk === 'emitters') cut('emitters', strong ? 0 : 0.5);
+  }
+  a.colours = partnersOf(e); a.partners = a.colours.filter((id): id is MakerId => isMaker(id as CompanyId));
   for (const c of e.contracts) {
-    if (c.perk === 'servicing') a.cuts!.servicing = 0.5;
-    if (c.perk === 'cooling') a.cuts!.cooling = 0;
-    if (c.perk === 'emitters') a.cuts!.emitters = 0.5;
     if (!isMaker(c.company)) continue;
     a.sponsors.push(c.company);
     if (bondLevel(e.bond[c.company] ?? 0) >= 2) a.early!.push(c.company);
     if (c.supply) a.supplied![c.supply.part] = (a.supplied![c.supply.part] ?? 0) + c.supply.qty;
-    a.off![c.company] = Math.max(a.off![c.company] ?? 0, c.role === 'major' ? 0.25 : 0.15);
+    a.off![c.company] = Math.max(a.off![c.company] ?? 0, (c.role === 'major' ? 0.25 : 0.15) + (a.partners!.includes(c.company) ? 0.15 : 0));
   }
   return a;
 }
-const hasPerk = (save: SaveGame, p: Contract['perk']) => ensureEcon(save).contracts.some((c) => c.perk === p);
+const share = (save: SaveGame, p: Contract['perk'], plain: number, partner: number) => Math.min(1, ...perksOf(ensureEcon(save)).filter((x) => x.perk === p).map((x) => (x.strong ? partner : plain)));
 /** how long the player's pit stops take, as a share of normal */
-export const crewOf = (save: SaveGame) => (hasPerk(save, 'pit') ? 0.75 : 1);
+export const crewOf = (save: SaveGame) => share(save, 'pit', 0.75, 0.65);
+/** what the team still pays of a repair bill */
+export const repairShare = (save: SaveGame) => share(save, 'repairs', 0.6, 0.4);
 const carOf = (save: SaveGame) => save.career.team.entries[0].build;
 /** is a supplier's part on the car */
 export function carries(b: CarBuild, part: string, qty: number): boolean {
@@ -102,6 +109,10 @@ export function syncMoney(save: SaveGame): string[] {
   else if (e.restore) { if (b.upkeep === 'minimum') delete b.upkeep; delete e.restore; }
   const names = [...e.contracts].sort((x, y) => Number(y.role === 'major') - Number(x.role === 'major')).map((c) => COMPANIES[c.company].name.toUpperCase());
   b.decals = names;
+  // a sponsor's colours come off with the partnership
+  const worn = LIVERIES[b.livery]?.company;
+  if (!worn) e.paint = b.livery;
+  else if (!save.unlockAll && !partnersOf(e).includes(worn as CompanyId)) { b.livery = e.paint ?? 'ember'; out.push(`${COMPANIES[worn as CompanyId].name}\u2019s colours have come off the car.`); }
   return out;
 }
 
@@ -123,6 +134,11 @@ function fitSupply(b: CarBuild, part: string) {
   else if (slot === 'control') { b.control = model as CarBuild['control']; b.grades.control = g; }
   else if (slot === 'emitter') { b.emitterModel = model as CarBuild['emitterModel']; b.grades.emitter = g; }
   else if (slot === 'frame') b.frame = model as CarBuild['frame'];
+}
+/** one counter-offer on a deal that is on the table */
+export function haggle(save: SaveGame, o: Offer, ask: Ask) {
+  const w = save.world; if (!w) return null;
+  return counter(ensureEcon(save), o, ask, w.seed, currentSeason(w).year, termNow(save));
 }
 export function signDeal(save: SaveGame, o: Offer): boolean { const ok = sign(ensureEcon(save), o, levelOf(save)); if (ok) { if (o.supply) fitSupply(carOf(save), o.supply.part); syncMoney(save); } return ok; }
 export function extendDeal(save: SaveGame, id: CompanyId): boolean { const c = ensureEcon(save).contracts.find((x) => x.company === id); if (!c?.extend) return false; c.extended = true; return true; }
@@ -208,7 +224,7 @@ export function nextBill(save: SaveGame): { name: string; done: number; total: n
 }
 
 /** record what a race's repairs cost (pit stops plus the workshop afterwards): kept per race, billed at the quarterly tick */
-export function addRepairs(save: SaveGame, year: number, roundId: string, cost: number) { const a = ensureAssets(save); a.repairs ??= {}; a.repairs[`${year}:${roundId}`] = (a.repairs[`${year}:${roundId}`] ?? 0) + Math.round(cost * (hasPerk(save, 'repairs') ? 0.6 : 1)); }
+export function addRepairs(save: SaveGame, year: number, roundId: string, cost: number) { const a = ensureAssets(save); a.repairs ??= {}; a.repairs[`${year}:${roundId}`] = (a.repairs[`${year}:${roundId}`] ?? 0) + Math.round(cost * repairShare(save)); }
 
 // ---------------------------------------------------------------------------------------------------- what the player should know
 /** the season's last term: deals that are not extended end soon */

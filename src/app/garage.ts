@@ -28,7 +28,10 @@ export interface GarageHooks {
 export type ChangeKind = 'preset' | 'chassis' | 'mount' | 'engine' | 'emitters' | 'control' | 'finish' | 'livery' | 'aero';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-export const lockText = (p: Part, why: 'league' | 'sponsor') => (why === 'league' ? `Opens in ${LEAGUE_NAMES[p.lvl]}${p.sponsor ? `, ${MAKERS[p.maker].name} sponsors only` : ''}` : `${MAKERS[p.maker].name} sponsors only`);
+export const lockText = (p: Part, why: 'league' | 'sponsor' | 'partner') => {
+  const who = `${MAKERS[p.maker].name} ${p.partner ? 'Partners' : 'sponsors'} only`;
+  return why === 'league' ? `Opens in ${LEAGUE_NAMES[p.lvl]}${p.sponsor ? `, ${who}` : ''}` : who;
+};
 
 /** one thing that can be chosen: the part that stands for it, how to put it on a build, and whether it is on now */
 interface Choice { key: string; name: string; part: Part | null; note: string; kind: ChangeKind; fit(c: CarBuild): void; on(c: CarBuild): boolean }
@@ -153,7 +156,8 @@ export function buildGarage(root: HTMLElement, h: GarageHooks) {
   paneOf.paint.append(el('p', 'hint', 'Livery'));
   const sw = el('div', 'swatches'); paneOf.paint.append(sw);
   for (const [id, L] of Object.entries(LIVERIES)) {
-    const b = el('button', 'swatch'), bars = el('span', 'bars');
+    const b = el('button', 'swatch'), bars = el('span', 'bars'), maker = L.company;
+    if (maker) syncs.push(() => (b.hidden = !h.access().all && !h.access().colours?.includes(maker)));
     for (const c of [L.base, L.second, L.accent]) { const i = el('i'); i.style.background = c; bars.append(i); }
     b.append(bars, el('span', 'nm', L.name)); b.onclick = () => { h.build().livery = id; h.changed(L.name, 'livery', id); }; sw.append(b);
     syncs.push(() => b.setAttribute('aria-pressed', String(h.build().livery === id)));

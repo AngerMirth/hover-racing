@@ -4,6 +4,7 @@
  */
 import { MAKERS, type MakerId } from '../core/models.ts';
 import { rng } from './rng.ts';
+import { REPS } from './reps.ts';
 
 export type BrandId = 'ferro' | 'skyline' | 'prism' | 'nightingale' | 'riot' | 'bramble' | 'zenko' | 'lumen' | 'harbour' | 'copperpot';
 export type CompanyId = MakerId | BrandId;
@@ -20,6 +21,11 @@ export const TARGETS: Record<TargetKind, string> = {
 export const PERKS: Record<Perk, string> = {
   servicing: 'Half price engine servicing', cooling: 'Cooling units supplied free', emitters: 'Half price emitter replacements', repairs: '40% off repairs',
   pit: 'Their crew makes your pit stops 25% quicker', parts: '15% off their parts', fee: '',
+};
+/** the same perks at Partner level */
+export const PARTNER_PERKS: Record<Perk, string> = {
+  servicing: 'Engine servicing free', cooling: 'Cooling units free and half price emitters', emitters: 'Emitter replacements free', repairs: '60% off repairs',
+  pit: 'Their crew makes your pit stops 35% quicker', parts: 'A further 15% off their parts', fee: '15% more on their race fee',
 };
 
 export interface Company { name: string; about: string; target: TargetKind; styles: Style[]; perk: Perk; /** a parts maker's technical deal as major: the part it supplies and insists on, and how many */ supply?: { part: string; qty: number; lvl: number } }
@@ -49,7 +55,10 @@ export const isMaker = (id: CompanyId): id is MakerId => id in MAKERS;
 export const RIVALRIES: [CompanyId, CompanyId][] = [['aurelle', 'halberd'], ['voltaic', 'okabe'], ['strake', 'vesper'], ['ferrow', 'brannoch'], ['riot', 'copperpot'], ['riot', 'nightingale'], ['skyline', 'harbour'], ['ferro', 'lumen']];
 export const rivalOf = (a: CompanyId, b: CompanyId) => RIVALRIES.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
 
-export interface Offer { company: CompanyId; role: Role; style: Style; /** per race */ fee: number; win: number; podium: number; target: TargetKind; bonus: number; perk?: Perk; supply?: { part: string; qty: number } }
+export interface Offer { company: CompanyId; role: Role; style: Style; /** per race */ fee: number; win: number; podium: number; target: TargetKind; bonus: number; perk?: Perk; supply?: { part: string; qty: number }; /** how a counter-offer on this went */ talk?: Outcome }
+/** what can be asked for in a counter-offer: a bigger race fee, bigger result money, or an easier target */
+export type Ask = 'fee' | 'results' | 'target';
+export type Outcome = 'yes' | 'half' | 'held' | 'walk';
 export interface Contract extends Offer { exitFee: number; /** races run under this deal, and how many met the target */ run: number; met: number; /** an extension on offer for next season, and whether it was taken */ extend?: Offer; extended?: boolean }
 export interface Loan { owed: number; /** emergency loans taken since the team was last debt free */ taken: number }
 export interface Line { label: string; amount: number }
@@ -58,6 +67,12 @@ export interface Econ {
   contracts: Contract[];
   /** how attractive the team is to sponsors, 0..100 */
   appeal: number;
+  /** what you are known for behind the wheel: -1 rough .. 1 clean */
+  image?: number;
+  /** counter-offers made this season, by offer */
+  talks?: Record<string, { ask: Ask; outcome: Outcome }>;
+  /** the paint to go back to when a Partner's colours have to come off */
+  paint?: string;
   /** partnership standing with each company, 0..100 */
   bond: Partial<Record<CompanyId, number>>;
   /** companies walked out on this season: they will not offer again until the next */
@@ -87,14 +102,36 @@ export const minorSlots = (lvl: number) => Math.min(4, 2 + lvl);
 /** partnership level 1..3; level 2 opens a maker's special part one league early */
 export const bondLevel = (bond: number) => (bond >= 65 ? 3 : bond >= 30 ? 2 : 1);
 export const BOND_NAMES = ['New', 'Trusted', 'Partner'];
+/** companies you are signed with and have reached Partner with */
+export const partnersOf = (e: Econ): CompanyId[] => e.contracts.filter((c) => bondLevel(e.bond[c.company] ?? 0) === 3).map((c) => c.company);
+
+/** what a deal pays per race: a company whose perk is money pays its Partner more */
+export const feeOf = (e: Econ, c: Offer) => (COMPANIES[c.company].perk === 'fee' && bondLevel(e.bond[c.company] ?? 0) === 3 ? Math.round((c.fee * 1.15) / 5000) * 5000 : c.fee);
+/** the perks in force: a minor deal's from the start, and the company's own (stronger) from any deal once you are its Partner */
+export function perksOf(e: Econ): { perk: Perk; strong: boolean }[] {
+  return e.contracts.flatMap((c) => { const strong = bondLevel(e.bond[c.company] ?? 0) === 3, perk = c.perk ?? (strong ? COMPANIES[c.company].perk : undefined); return perk ? [{ perk, strong }] : []; });
+}
+
+// ---------------------------------------------------------------- what you are known for
+/** tidy firms want a clean driver, showy ones a fighter; the rest do not mind */
+export const TASTES: Partial<Record<CompanyId, 'tidy' | 'showy'>> = { nightingale: 'tidy', copperpot: 'tidy', aurelle: 'tidy', bramble: 'tidy', harbour: 'tidy', okabe: 'tidy', riot: 'showy', prism: 'showy', halberd: 'showy', brannoch: 'showy', ferrow: 'showy' };
+export type Image = 'clean' | 'rough' | 'open';
+export const imageOf = (e: Econ): Image => ((e.image ?? 0) > 0.35 ? 'clean' : (e.image ?? 0) < -0.35 ? 'rough' : 'open');
+/** 1 = they like how you drive, -1 = they are wary of it, 0 = neither */
+export function fitOf(e: Econ, id: CompanyId): number {
+  const t = TASTES[id], i = imageOf(e); if (!t || i === 'open') return 0;
+  return (t === 'tidy') === (i === 'clean') ? 1 : -1;
+}
+/** so far the wrong way that they will not put their name to you */
+export const refuses = (e: Econ, id: CompanyId) => fitOf(e, id) < 0 && Math.abs(e.image ?? 0) > 0.65;
 
 const BASE = {
   major: { safe: { fee: 220, win: 30, podium: 10, bonus: 25 }, mixed: { fee: 180, win: 80, podium: 35, bonus: 50 }, results: { fee: 120, win: 220, podium: 140, bonus: 30 } },
   minor: { safe: { fee: 60, win: 10, podium: 0, bonus: 5 }, mixed: { fee: 45, win: 25, podium: 10, bonus: 15 }, results: { fee: 25, win: 70, podium: 40, bonus: 10 } },
 };
-function makeOffer(id: CompanyId, role: Role, lvl: number, appeal: number, r: () => number, style?: Style): Offer {
+function makeOffer(id: CompanyId, role: Role, lvl: number, appeal: number, r: () => number, style?: Style, fit = 0): Offer {
   const c = COMPANIES[id], st = style ?? c.styles[Math.floor(r() * c.styles.length)], b = BASE[role][st];
-  const worth = (0.85 + appeal * 0.004) * (0.93 + 0.14 * r());
+  const worth = (0.85 + appeal * 0.004) * (0.93 + 0.14 * r()) * (fit > 0 ? 1.1 : fit < 0 ? 0.85 : 1);
   // a brand pays more cash than a maker, whose deal is partly in kind; a minor's cost perk comes out of its fee
   const fee = worth * (role === 'major' ? (isMaker(id) ? 0.75 : 1.15) : c.perk === 'fee' ? 1.3 : c.perk === 'parts' ? 0.85 : 0.7);
   return { company: id, role, style: st, fee: k(b.fee * fee, lvl), win: k(b.win * worth, lvl), podium: k(b.podium * worth, lvl), target: c.target, bonus: k(b.bonus * worth, lvl),
@@ -109,15 +146,52 @@ export function offersFor(e: Econ, seed: number, year: number, term: number, lvl
   const r = rng(seed, 'offers', year, term), free = (id: CompanyId) => !e.gone.includes(id) && !e.contracts.some((c) => c.company === id);
   const order = (Object.keys(COMPANIES) as CompanyId[]).map((id) => ({ id, u: r() })).sort((a, b) => a.u - b.u).map((x) => x.id);
   const makers = order.filter((id) => isMaker(id) && COMPANIES[id].supply!.lvl <= lvl), brands = order.filter((id) => !isMaker(id));
-  const safe = brands.find((id) => COMPANIES[id].styles.includes('safe'))!, lively = brands.find((id) => id !== safe && COMPANIES[id].styles.some((s) => s !== 'safe'))!;
-  const tech = makers.slice(0, 2), majors: [CompanyId, Style | undefined][] = [[safe, 'safe'], [lively, COMPANIES[lively].styles.find((s) => s !== 'safe')], ...tech.map((id): [CompanyId, undefined] => [id, undefined])];
+  // a safe deal is always to be had, however you drive: the others may keep their distance
+  const safe = brands.find((id) => COMPANIES[id].styles.includes('safe') && !refuses(e, id)) ?? brands.find((id) => COMPANIES[id].styles.includes('safe'))!;
+  const lively = brands.find((id) => id !== safe && !refuses(e, id) && COMPANIES[id].styles.some((s) => s !== 'safe'))!;
+  const tech = makers.filter((id) => !refuses(e, id)).slice(0, 2), majors: [CompanyId, Style | undefined][] = [[safe, 'safe'], [lively, COMPANIES[lively].styles.find((s) => s !== 'safe')], ...tech.map((id): [CompanyId, undefined] => [id, undefined])];
   const taken = new Set(majors.map((m) => m[0])), rest = order.filter((id) => !taken.has(id));
-  const safeMinors = rest.filter((id) => COMPANIES[id].styles.includes('safe')).slice(0, 3), others = rest.filter((id) => !safeMinors.includes(id)).slice(0, 5);
+  const safeAll = rest.filter((id) => COMPANIES[id].styles.includes('safe')), safeMinors = [...safeAll.filter((id) => !refuses(e, id)), ...safeAll.filter((id) => refuses(e, id))].slice(0, 3), others = rest.filter((id) => !safeMinors.includes(id) && !refuses(e, id)).slice(0, 5);
   const jit = (id: CompanyId) => rng(seed, 'offer', year, term, id);
   return [
-    ...majors.filter(([id]) => free(id)).map(([id, s]) => makeOffer(id, 'major', lvl, e.appeal, jit(id), s)),
-    ...[...safeMinors, ...others].filter(free).map((id) => makeOffer(id, 'minor', lvl, e.appeal, jit(id), safeMinors.includes(id) ? 'safe' : undefined)),
-  ];
+    ...majors.filter(([id]) => free(id)).map(([id, s]) => makeOffer(id, 'major', lvl, e.appeal, jit(id), s, fitOf(e, id))),
+    ...[...safeMinors, ...others].filter(free).map((id) => makeOffer(id, 'minor', lvl, e.appeal, jit(id), safeMinors.includes(id) ? 'safe' : undefined, fitOf(e, id))),
+  ].flatMap((o) => {
+    const t = e.talks?.[talkKey(o, year, term)]; if (!t) return [o];
+    return t.outcome === 'walk' ? [] : [{ ...asked(o, t.ask, t.outcome), talk: t.outcome }];
+  });
+}
+
+// ---------------------------------------------------------------- one counter-offer
+const talkKey = (o: Offer, year: number, term: number) => `${year}:${term}:${o.company}:${o.role}`;
+const round5 = (v: number) => Math.round(v / 5000) * 5000;
+const EASIER: Partial<Record<TargetKind, TargetKind>> = { top5: 'top10', top10: 'finish', quali8: 'finish', climb: 'finish', clean: 'finish', fight: 'finish', fastest: 'top10' };
+export const easier = (t: TargetKind): TargetKind | null => EASIER[t] ?? null;
+export const asksFor = (o: Offer): Ask[] => (easier(o.target) ? ['fee', 'results', 'target'] : ['fee', 'results']);
+/** the offer as it stands once a counter-offer has been answered */
+export function asked(o: Offer, ask: Ask, outcome: Outcome): Offer {
+  if (outcome !== 'yes' && outcome !== 'half') return o;
+  const by = outcome === 'yes' ? 1 : 0.5;
+  // whatever is agreed shows: even a small fee moves by at least one step
+  const up = (v: number, share: number) => (v ? Math.max(v + 5000, round5(v * (1 + share * by))) : 0);
+  if (ask === 'fee') return { ...o, fee: up(o.fee, 0.16) };
+  if (ask === 'results') return { ...o, win: up(o.win, 0.5), podium: up(o.podium, 0.5) };
+  return { ...o, target: easier(o.target) ?? o.target, bonus: outcome === 'yes' ? o.bonus : round5(o.bonus * 0.5) };
+}
+/** the chance of a straight yes: a team in demand, a good history and a rep who likes how you drive all help */
+export function yesChance(e: Econ, o: Offer, ask: Ask): number {
+  const temper = { easy: 0.15, firm: 0, hard: -0.15 }[REPS[o.company].temper];
+  return Math.max(0.1, Math.min(0.85, 0.42 + (e.appeal - 30) * 0.006 + (e.bond[o.company] ?? 0) * 0.002 + fitOf(e, o.company) * 0.15 + temper - (ask === 'target' ? 0.05 : 0)));
+}
+/**
+ * Puts one counter-offer to them. The answer is fixed by the save, so reloading does not try again. An easy-going rep, or anyone making a safe
+ * offer, holds firm where others would walk away: a struggling team can never talk itself out of its safety net.
+ */
+export function counter(e: Econ, o: Offer, ask: Ask, seed: number, year: number, term: number): Outcome | null {
+  const key = talkKey(o, year, term); if (e.talks?.[key] || !asksFor(o).includes(ask)) return null;
+  const roll = rng(seed, 'talk', year, term, o.company, o.role)(), yes = yesChance(e, o, ask);
+  const outcome: Outcome = roll < yes ? 'yes' : roll < yes + 0.22 ? 'half' : o.style === 'safe' || REPS[o.company].temper === 'easy' ? 'held' : 'walk';
+  (e.talks ??= {})[key] = { ask, outcome }; return outcome;
 }
 
 /** why an offer cannot be signed right now, or null if it can */
@@ -131,7 +205,8 @@ export function blocker(e: Econ, o: Offer, lvl: number): string | null {
 export const exitFeeOf = (o: Offer) => o.fee * 3;
 export function sign(e: Econ, o: Offer, lvl: number): boolean {
   if (blocker(e, o, lvl)) return false;
-  e.contracts.push({ ...o, exitFee: exitFeeOf(o), run: 0, met: 0 }); e.bond[o.company] ??= 0; return true;
+  const { talk, ...terms } = o; void talk;
+  e.contracts.push({ ...terms, exitFee: exitFeeOf(o), run: 0, met: 0 }); e.bond[o.company] ??= 0; return true;
 }
 /** walk out of a deal (the caller takes the exit fee and settles the parts) */
 export function quit(e: Econ, id: CompanyId): Contract | null {
@@ -167,15 +242,17 @@ export function payRace(e: Econ, key: string, f: RaceFacts, lvl: number, runs: (
     const gain = (c.role === 'major' ? 6 : 3) + (met ? (c.role === 'major' ? 4 : 2) : 0) - (f.place === null ? 3 : 0);
     e.bond[c.company] = Math.max(0, Math.min(100, (e.bond[c.company] ?? 0) + gain));
     if (c.supply && !runs(c.supply.part, c.supply.qty)) { notes.push(`${co.name} held back their money: their part was not on the car.`); continue; }
-    lines.push({ label: `${co.name}: race fee`, amount: c.fee });
+    lines.push({ label: `${co.name}: race fee`, amount: feeOf(e, c) });
     const result = f.place === 1 ? c.win : f.place !== null && f.place <= 3 ? c.podium : 0;
     if (result) lines.push({ label: `${co.name}: ${f.place === 1 ? 'win' : 'podium'} bonus`, amount: result });
     if (met && c.bonus) lines.push({ label: `${co.name}: target met`, amount: c.bonus });
   }
   e.appeal = Math.max(0, Math.min(100, e.appeal + (f.place === null ? -2 : f.place === 1 ? 4 : f.place <= 3 ? 3 : f.place <= 8 ? 1.5 : f.place <= 14 ? 0.5 : -0.5) + (f.place !== null && f.contacts <= 2 && !f.penalty ? 0.5 : 0)));
+  const manner = f.penalty || f.contacts >= 4 ? -1 : f.contacts <= 2 ? 1 : 0;
+  e.image = (e.image ?? 0) * 0.75 + manner * 0.25;
   if (racesLeft > 0 && racesLeft <= 3) for (const c of e.contracts) {
     // a sponsor that likes what it has seen offers to carry on, a little richer, without going back to the market
-    if (c.extend || c.run < 2 || c.met / c.run < 0.5 || (e.bond[c.company] ?? 0) < 30) continue;
+    if (c.extend || c.run < 2 || c.met / c.run < 0.5 || (e.bond[c.company] ?? 0) < 30 || refuses(e, c.company)) continue;
     const up = (v: number) => Math.round((v * 1.12) / 5000) * 5000;
     c.extend = { company: c.company, role: c.role, style: c.style, fee: up(c.fee), win: up(c.win), podium: up(c.podium), target: c.target, bonus: up(c.bonus), ...(c.perk ? { perk: c.perk } : {}), ...(c.supply ? { supply: c.supply } : {}) };
     notes.push(`${nameOf(c.company)} would like to extend your deal for next season.`);
@@ -192,7 +269,7 @@ export function rollSeason(e: Econ, year: number): Contract[] {
   if (e.season === year) return [];
   const ended = e.contracts.filter((c) => !c.extended || !c.extend);
   e.contracts = e.contracts.filter((c) => c.extended && c.extend).map((c) => ({ ...c.extend!, exitFee: exitFeeOf(c.extend!), run: 0, met: 0 }));
-  e.gone = []; e.season = year; return ended;
+  e.gone = []; delete e.talks; e.season = year; return ended;
 }
 
 /** the lender bails the team out this many times without being repaid; the next shortfall folds the team */

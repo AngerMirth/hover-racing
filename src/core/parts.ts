@@ -25,6 +25,8 @@ export interface Part {
   lvl: number;
   /** only sold to a team its maker sponsors */
   sponsor: boolean;
+  /** only sold to a team that has reached Partner with its maker */
+  partner?: boolean;
   /** consumables: replaced every `life` races (billed per race at the quarterly tick) */
   life?: number;
   /** a per-race servicing kit (engines): the engine itself is a major asset and is not replaced */
@@ -76,7 +78,7 @@ for (const g of EMITTER_GRADE_LIST) { const G = EMITTER_GRADES[g]; add({ id: `em
 for (const [model, m] of Object.entries(EMITTER_MODELS)) if (model !== 'emitter') add({ id: `emitter:${model}:std`, slot: 'emitter', model, grade: 'std', maker: m.maker, name: m.name, note: m.note, price: m.price, lvl: m.lvl, sponsor: !!m.sponsor, life: m.life, mods: {} });
 for (const [k, [name, price]] of Object.entries(AERO_PARTS)) for (const [style, s] of Object.entries(AERO_STYLES)) {
   if (s.only && s.only !== k) continue;
-  add({ id: `aero:${k}:${style}`, slot: 'aero', model: k, grade: style, maker: s.maker, name: s.name ? `${s.name} ${name.toLowerCase()}` : name, note: s.note, price: Math.round(price * s.price), lvl: s.lvl, sponsor: !!s.sponsor, mods: {} });
+  add({ id: `aero:${k}:${style}`, slot: 'aero', model: k, grade: style, maker: s.maker, name: s.name ? `${s.name} ${name.toLowerCase()}` : name, note: s.note, price: Math.round(price * s.price), lvl: s.lvl, sponsor: !!s.sponsor, partner: s.partner, mods: {} });
 }
 for (const [model, m] of Object.entries(FRAME_MODELS)) add({ id: `frame:${model}:std`, slot: 'frame', model, grade: 'std', maker: m.maker, name: m.name, note: m.note, price: m.price, lvl: m.lvl, sponsor: false, mods: {} });
 for (const [model, m] of Object.entries(ASSIST_MODELS)) add({ id: `assist:${model}:std`, slot: 'assist', model, grade: 'std', maker: m.maker, name: m.name, note: m.note, price: m.price, lvl: m.lvl, sponsor: !!m.sponsor, mods: {} });
@@ -96,6 +98,8 @@ export const aeroPart = (b: CarBuild, k: keyof Aero) => CATALOGUE[`aero:${k}:${a
 export interface Access {
   /** the team's league level, 0 Feeder .. 4 League 1 */ lvl: number; sponsors: MakerId[]; /** testing only */ all?: boolean;
   /** makers whose partnership is strong enough to open their special parts a league early */ early?: MakerId[];
+  /** makers the team is a Partner of */ partners?: MakerId[];
+  /** companies whose paint the team may wear (it is their Partner) */ colours?: string[];
   /** parts a supplier has lent the team, id -> units */ supplied?: Record<string, number>;
   /** share knocked off each maker's prices */ off?: Partial<Record<MakerId, number>>;
   /** running cost discounts from sponsors: the share still paid */ cuts?: Cuts;
@@ -108,9 +112,10 @@ export function stockOf(owned: Record<string, number>, a?: Access): Record<strin
   const out = { ...owned }; for (const [id, n] of Object.entries(a.supplied)) out[id] = (out[id] ?? 0) + n; return out;
 }
 export const LEAGUE_NAMES = ['the Feeder League', 'League 4', 'League 3', 'League 2', 'League 1'];
-export function lockReason(p: Part, a: Access): 'league' | 'sponsor' | null {
+export function lockReason(p: Part, a: Access): 'league' | 'sponsor' | 'partner' | null {
   if (a.all || a.supplied?.[p.id]) return null;
   if (p.lvl - (p.sponsor && a.early?.includes(p.maker) ? 1 : 0) > a.lvl) return 'league';
+  if (p.partner && !a.partners?.includes(p.maker)) return 'partner';
   return p.sponsor && !a.sponsors.includes(p.maker) ? 'sponsor' : null;
 }
 
@@ -130,7 +135,7 @@ export function shortfall(b: CarBuild, owned: Record<string, number>): { part: P
 }
 export const costOf = (list: { part: Part; qty: number }[], a?: Access) => list.reduce((s, x) => s + priceOf(x.part, a) * x.qty, 0);
 /** sponsor-only parts on the car that the team has no right to run */
-export const unrunnable = (b: CarBuild, a: Access): Part[] => (a.all ? [] : Object.keys(required(b)).map((id) => CATALOGUE[id]).filter((p) => p.sponsor && !a.sponsors.includes(p.maker)));
+export const unrunnable = (b: CarBuild, a: Access): Part[] => (a.all ? [] : Object.keys(required(b)).map((id) => CATALOGUE[id]).filter((p) => p.sponsor && (!a.sponsors.includes(p.maker) || (p.partner && !a.partners?.includes(p.maker)))));
 
 /** Thermal Exchanger Units on the car (set by the engines) */
 export const teuUnits = (b: CarBuild) => ENGINE_MODELS[b.engines[0]].teu + ENGINE_MODELS[b.engines[1]].teu;

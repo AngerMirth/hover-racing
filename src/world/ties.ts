@@ -7,6 +7,7 @@ import { leagueOf } from './config.ts';
 import { grudgeOf, seatOf } from './rival.ts';
 import type { World } from './types.ts';
 import { BOND_NAMES, COMPANIES, RIVALRIES, bondLevel, type CompanyId } from './sponsors.ts';
+import { REPS } from './reps.ts';
 
 export type How = 'public' | 'yours' | 'rumour';
 export type Tone = 'good' | 'bad' | 'plain';
@@ -40,7 +41,7 @@ export function knownTies(save: SaveGame): TieGroup[] {
   const deals: Tie[] = [
     ...signed.map((c): Tie => {
       const lv = bondLevel(e?.bond[c.company] ?? 0);
-      return { a: team, b: name(c.company), word: `${c.role === 'major' ? 'Major' : 'Minor'} sponsor · ${BOND_NAMES[lv - 1]}`, note: ['A new partnership. They are still making up their minds.', 'They trust the team now.', 'As close as a sponsor gets.'][lv - 1], how: 'yours', tone: lv > 1 ? 'good' : 'plain' };
+      return { a: team, b: name(c.company), word: `${c.role === 'major' ? 'Major' : 'Minor'} sponsor · ${BOND_NAMES[lv - 1]}`, note: `${REPS[c.company].name} speaks for them. ${['A new partnership. They are still making up their minds.', 'They trust the team now.', 'As close as a sponsor gets.'][lv - 1]}`, how: 'yours', tone: lv > 1 ? 'good' : 'plain' };
     }),
     ...(e?.gone ?? []).map((id): Tie => ({ a: team, b: name(id), word: 'Walked out on', note: 'You left their deal. No offers from them until next season.', how: 'yours', tone: 'bad' })),
   ];

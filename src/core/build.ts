@@ -16,7 +16,7 @@ export const PANELS: Record<Mount, { panels: PanelClass; hood: boolean; sideProt
   spaced: { panels: 'none', hood: true, sideProtection: 0.2, text: 'Hood panels only. Engine flanks exposed to side contact.' },
 };
 
-export const LIVERIES: Record<string, { name: string; base: string; second: string; accent: string; ink: string }> = {
+export const LIVERIES: Record<string, { name: string; base: string; second: string; accent: string; ink: string; /** a sponsor's colours, worn only by its Partner */ company?: string }> = {
   ember: { name: 'Ember', base: '#d93a1f', second: '#14171d', accent: '#ffc233', ink: '#fff6e8' },
   glacier: { name: 'Glacier', base: '#e9eef2', second: '#0b5cad', accent: '#19d3c5', ink: '#0b1a2b' },
   nightjar: { name: 'Nightjar', base: '#15172b', second: '#6a3df0', accent: '#c8ff3d', ink: '#f2f3ff' },
@@ -27,6 +27,24 @@ export const LIVERIES: Record<string, { name: string; base: string; second: stri
   slate: { name: 'Slate', base: '#5b6573', second: '#f2a900', accent: '#e9eef2', ink: '#fffdf5' },
   saffron: { name: 'Saffron', base: '#ff8a1f', second: '#f4efe2', accent: '#162a52', ink: '#1a1208' },
   crimson: { name: 'Crimson', base: '#8e1830', second: '#e9e6dc', accent: '#ffb21e', ink: '#fff3ee' },
+  'co-okabe': { name: 'Okabe colours', base: '#e9eef3', second: '#14121f', accent: '#b3362b', ink: '#14121f', company: 'okabe' },
+  'co-brannoch': { name: 'Brannoch colours', base: '#b5713f', second: '#3a2a20', accent: '#f1e3d0', ink: '#fff3e4', company: 'brannoch' },
+  'co-halberd': { name: 'Halberd colours', base: '#17181d', second: '#ffb21e', accent: '#f4f1ea', ink: '#fff6e0', company: 'halberd' },
+  'co-aurelle': { name: 'Aurelle colours', base: '#f3eee2', second: '#2a2418', accent: '#b8973f', ink: '#2a2418', company: 'aurelle' },
+  'co-voltaic': { name: 'Voltaic colours', base: '#24123d', second: '#b06bff', accent: '#4fe0e6', ink: '#f4ecff', company: 'voltaic' },
+  'co-strake': { name: 'Strake colours', base: '#0f2b2c', second: '#19d3c5', accent: '#e6fffb', ink: '#e6fffb', company: 'strake' },
+  'co-vesper': { name: 'Vesper colours', base: '#8e1f27', second: '#14121f', accent: '#ffd9a0', ink: '#fff3e8', company: 'vesper' },
+  'co-ferrow': { name: 'Ferrow colours', base: '#8fdc3c', second: '#10210c', accent: '#f0ffe4', ink: '#10210c', company: 'ferrow' },
+  'co-ferro': { name: 'Ferro Grid colours', base: '#2f6fe0', second: '#10213f', accent: '#ffc23d', ink: '#fff3d6', company: 'ferro' },
+  'co-skyline': { name: 'Skyline colours', base: '#cfe8f7', second: '#2f6fe0', accent: '#12243a', ink: '#12243a', company: 'skyline' },
+  'co-prism': { name: 'Prism colours', base: '#4b2a78', second: '#14c4b8', accent: '#ff6b3d', ink: '#fff3d6', company: 'prism' },
+  'co-nightingale': { name: 'Nightingale colours', base: '#1c2745', second: '#e9c46a', accent: '#f4efe0', ink: '#f4efe0', company: 'nightingale' },
+  'co-riot': { name: 'Riot colours', base: '#e0245e', second: '#1a1020', accent: '#ffe14a', ink: '#fff6e6', company: 'riot' },
+  'co-bramble': { name: 'Bramble colours', base: '#1f4a35', second: '#c9e4a6', accent: '#f3f6e8', ink: '#f3f6e8', company: 'bramble' },
+  'co-zenko': { name: 'Zenko colours', base: '#d8432f', second: '#2b1a14', accent: '#f6ead2', ink: '#fff6e8', company: 'zenko' },
+  'co-lumen': { name: 'Lumen colours', base: '#101a2b', second: '#4fe0e6', accent: '#e8fbff', ink: '#e8fbff', company: 'lumen' },
+  'co-harbour': { name: 'Harbourline colours', base: '#f08a24', second: '#14233b', accent: '#f4f1ea', ink: '#14233b', company: 'harbour' },
+  'co-copperpot': { name: 'Copperpot colours', base: '#f3e3cd', second: '#b5653a', accent: '#4a2a1a', ink: '#4a2a1a', company: 'copperpot' },
 };
 
 export const RIDE: Record<RideHeight, number> = { low: 0.62, medium: 0.88, high: 1.18 };

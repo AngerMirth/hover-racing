@@ -98,10 +98,14 @@ export const EMITTER_MODELS: Record<EmitterId, EmitterModel> = {
 };
 
 /** An aero piece comes in these styles. The figures scale what that piece normally does. */
-export type AeroStyle = 'std' | 'bodge' | 'guard' | 'sliver' | 'stack' | 'cathedral';
-export interface AeroStyleModel { name: string; maker: MakerId; note: string; lvl: number; sponsor?: boolean; price: number; grip: number; turn: number; stability: number; drag: number; mass: number; tough: number; only?: string }
+export type AeroStyle = 'std' | 'bodge' | 'guard' | 'sliver' | 'stack' | 'cathedral'
+  | 'concord' | 'keepsake' | 'bulwark' | 'filigree' | 'arc' | 'apex' | 'slipstream' | 'talon';
+export interface AeroStyleModel { name: string; maker: MakerId; note: string; lvl: number; sponsor?: boolean; price: number; grip: number; turn: number; stability: number; drag: number; mass: number; tough: number; only?: string; /** sold only to the maker's Partner */ partner?: boolean }
 const ae = (maker: MakerId, name: string, lvl: number, price: number, grip: number, turn: number, stability: number, drag: number, mass: number, tough: number, note: string, only?: string, sponsor = false): AeroStyleModel =>
   ({ maker, name, lvl, price, grip, turn, stability, drag, mass, tough, note, only, sponsor });
+/** a piece built for a maker's Partner and nobody else */
+const pa = (maker: MakerId, name: string, only: string, lvl: number, price: number, grip: number, turn: number, stability: number, drag: number, mass: number, tough: number, note: string): AeroStyleModel =>
+  ({ ...ae(maker, name, lvl, price, grip, turn, stability, drag, mass, tough, note, only, true), partner: true });
 /** `price` here multiplies the piece's own price */
 export const AERO_STYLES: Record<AeroStyle, AeroStyleModel> = {
   std: ae('okabe', '', 0, 1, 1, 1, 1, 1, 0, 1, 'The standard piece.'),
@@ -110,6 +114,14 @@ export const AERO_STYLES: Record<AeroStyle, AeroStyleModel> = {
   sliver: ae('vesper', 'Low-drag', 1, 1.4, 0.6, 0.8, 0.8, 0.45, 0, 0.9, 'Trimmed right back for speed.'),
   stack: ae('strake', 'Stacked', 2, 1.8, 1.5, 1.2, 1.3, 1.7, 0.006, 0.75, 'Extra elements, extra grip, extra drag. Snaps easily.'),
   cathedral: ae('strake', 'Cathedral', 2, 1.6, 1.75, 1.2, 1.5, 1.45, 0.008, 0.85, 'The towering works wing, for Strake partners only.', 'rearWing', true),
+  concord: pa('okabe', 'Concord', 'diffuser', 1, 1.8, 1.35, 1.1, 1.35, 1, 0.002, 1.3, 'Okabe\u2019s own floor: calm, strong and it lasts.'),
+  keepsake: pa('brannoch', 'Keepsake', 'fenders', 0, 0.6, 1.15, 1.05, 1.1, 0.92, 0.004, 1.7, 'Hand-beaten by the old man of the yard. Better than it has any right to be.'),
+  bulwark: pa('halberd', 'Bulwark', 'frontWing', 1, 1.8, 1.3, 1.05, 1.2, 1.08, 0.01, 2.6, 'A nose plough that happens to make grip.'),
+  filigree: pa('aurelle', 'Filigree', 'winglets', 1, 2.4, 1.45, 1.35, 1.35, 0.8, -0.004, 0.7, 'Jewellery that flies. Do not touch anything with it.'),
+  arc: pa('voltaic', 'Arc', 'canards', 2, 2, 1.55, 1.7, 1, 1.2, 0.002, 0.8, 'Snaps the nose round like a switch.'),
+  apex: pa('strake', 'Apex', 'diffuser', 2, 2.1, 1.8, 1.15, 1.5, 1.35, 0.006, 0.85, 'Glues the tail down. You feel it on the straights.'),
+  slipstream: pa('vesper', 'Slipstream', 'rearWing', 2, 1.7, 1.1, 0.95, 1.15, 0.4, 0, 1, 'Holds the car without asking the engines for anything.'),
+  talon: pa('ferrow', 'Talon', 'frontWing', 2, 1.9, 1.45, 1.6, 0.85, 1.05, 0, 0.9, 'For a driver who wants the front to bite now.'),
 };
 
 export type FrameId = 'light' | 'reinforced';

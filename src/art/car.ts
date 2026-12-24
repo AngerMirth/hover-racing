@@ -138,6 +138,10 @@ export function buildCar(b: CarBuild, damage: boolean | DamageView = false, { em
     else if (style === 'sliver') { holder.scale.x *= 0.72; holder.scale.y = 0.7; holder.position.x = pivot[0]; }
     else if (style === 'stack') { copy(0.17, 0.86, -0.08, M.accent); }
     else if (style === 'cathedral' && S < 4) { copy(0.3, 0.92, -0.1, M.accent); copy(0.58, 0.78, -0.22); }
+    else if (AERO_STYLES[style].partner && S < 4) { // the maker's colour on two extra elements, so a Partner's car is known at a glance
+      const theirs = toon({ color: MAKERS[AERO_STYLES[style].maker].accent, spec: 0.5, size: 0.93, side: THREE.DoubleSide });
+      copy(0.12, 0.93, -0.06, theirs); copy(-0.05, 0.7, 0.07, theirs); if (style === 'bulwark' || style === 'keepsake') holder.scale.y = 1.35; if (style === 'slipstream') holder.scale.y = 0.75;
+    }
   }
   const box = (w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0, z = 0) => mesh(new THREE.BoxGeometry(w, h, d), m, x, y, z);
   const flames: THREE.Mesh[] = [], controls: THREE.Group[] = [], halos: THREE.Mesh[] = [];

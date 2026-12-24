@@ -12,7 +12,7 @@ import { createTrack, PROVING } from '../src/race/track.ts';
 const AERO_BASE: Record<string, [number, number, number, number]> = { frontWing: [1.2, 0.04, 0, 0.016], canards: [0.6, 0.035, 0, 0.01], fenders: [0.4, 0, 0.05, -0.006], rearWing: [1.8, 0, 0.25, 0.026], winglets: [0.4, 0.01, 0.12, 0.006], diffuser: [1.2, 0, 0.08, 0.004] };
 /** everything a part offers, each number turned so that more is better */
 function virtues(p: Part): number[] {
-  const g = p.mods, cost = [-p.price, -p.lvl, p.sponsor ? -1 : 0];
+  const g = p.mods, cost = [-p.price, -p.lvl, p.partner ? -2 : p.sponsor ? -1 : 0]; // a Partner-only part asks the biggest favour of all
   if (p.slot === 'chassis') { const m = CHASSIS_MODELS[p.model as keyof typeof CHASSIS_MODELS]; return [...cost, -m.mass * (g.massMul ?? 1), -m.drag * (g.drag ?? 1), m.stability, m.tough, m.turn, m.grip]; }
   if (p.slot === 'engine') { const m = ENGINE_MODELS[p.model as keyof typeof ENGINE_MODELS]; return [...cost, m.thrust * (g.thrust ?? 1), m.top * (g.top ?? 1), -(m.mass + (g.massAdd ?? 0)), m.spool, -m.teu, -m.risk * (g.risk ?? 1), -p.service!, -m.drag]; }
   if (p.slot === 'control') { const m = CONTROL_MODELS[p.model as keyof typeof CONTROL_MODELS]; return [...cost, m.turn * (g.turn ?? 1), m.stability + (g.stab ?? 0), -m.drag * (g.drag ?? 1), m.steer, m.tough, -m.mass]; }

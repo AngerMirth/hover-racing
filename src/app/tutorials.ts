@@ -64,6 +64,9 @@ export function topics(): Topic[] {
       'Prize money alone will not run a team. Sponsors are the main income.'] },
     { id: 'sponsors', group: 'Money', title: 'Sponsors', text: [
       'You may carry one major sponsor and several minors. Some pay a big fee and little on top; others a small fee and a lot for winning. Each has a target that earns a bonus.',
+      'Each company has a representative. You may make one counter-offer on each offer: they may agree, meet you halfway, stick to their terms or, on richer deals, walk away.',
+      'How you drive gets noticed. Clean driving draws tidy firms and rough driving draws showy brands; a company that dislikes your style offers less or not at all.',
+      'Stay loyal and a sponsor makes you a Partner: a stronger perk, their paint scheme and, from a parts maker, a part no one else can buy.',
       'Companies that are rivals will not share a car. A parts maker as major supplies parts that must stay on the car, or it does not pay.',
       'A deal lasts the season. A sponsor who likes what it sees may offer an extension near the end.',
       'Leaving a deal early costs an exit fee, and you lose any parts that came with it.'] },

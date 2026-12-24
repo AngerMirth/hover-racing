@@ -9,7 +9,7 @@ import { ensureRival } from './rival.ts';
 
 /** Placeholder car designs rivals start from (indexes into PRESETS): a matched pool until the parts catalogue differentiates teams. */
 export const BASES = [0, 1, 4];
-export const LIVERY_IDS = Object.keys(LIVERIES);
+export const LIVERY_IDS = Object.keys(LIVERIES).filter((id) => !LIVERIES[id].company); // sponsor colours are earned
 export interface PlayerSeat { team: Team; driver: DriverProfile; leagueId: string }
 
 export function makeRating(r: () => number, strength: number): Rating {

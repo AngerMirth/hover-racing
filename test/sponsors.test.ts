@@ -4,7 +4,7 @@ import { newSave, parseSave } from '../src/core/build.ts';
 import { ensureWorld } from '../src/world/save.ts';
 import * as F from '../src/world/finance.ts';
 import { configOf } from '../src/world/advance.ts';
-import { LOAN_LIMIT, blocker, emergencyLoan, minorSlots, newEcon, payRace, prizeFor, repay, rivalOf, type RaceFacts } from '../src/world/sponsors.ts';
+import { LOAN_LIMIT, blocker, emergencyLoan, fitOf, imageOf, minorSlots, newEcon, payRace, prizeFor, refuses, repay, rivalOf, type RaceFacts } from '../src/world/sponsors.ts';
 import { buyMissing, lockReason, CATALOGUE } from '../src/core/parts.ts';
 import type { SaveGame } from '../src/core/types.ts';
 
@@ -61,7 +61,7 @@ test('a race pays once, and leaving a deal costs the exit fee and takes its part
 });
 
 test('a sponsor-only part cannot be run once the deal is gone, even if it was bought', () => {
-  const s = fresh(), a = F.ensureAssets(s), p = Object.values(CATALOGUE).find((x) => x.sponsor && x.maker === 'brannoch')!;
+  const s = fresh(), a = F.ensureAssets(s), p = Object.values(CATALOGUE).find((x) => x.sponsor && !x.partner && x.maker === 'brannoch')!;
   a.owned[p.id] = 1; assert.equal(lockReason(p, F.accessOf(s)), 'sponsor');
   s.econ!.contracts.push({ company: 'brannoch', role: 'minor', style: 'safe', fee: 1, win: 0, podium: 0, target: 'finish', bonus: 0, exitFee: 3, run: 0, met: 0 });
   assert.equal(lockReason(p, F.accessOf(s)), null);
@@ -70,7 +70,7 @@ test('a sponsor-only part cannot be run once the deal is gone, even if it was bo
 test('a sponsor that likes what it sees offers to extend; other deals end with the season', () => {
   const s = fresh(); playSafe(s); const e = s.econ!;
   e.contracts.forEach((c) => (c.target = 'finish'));
-  for (let i = 0; i < 9; i++) payRace(e, `r${i}`, { ...last, place: 8 }, 0, () => true, 11 - i);
+  for (let i = 0; i < 9; i++) payRace(e, `r${i}`, { ...last, place: 8, contacts: 1, penalty: false }, 0, () => true, 11 - i);
   const keen = e.contracts.filter((c) => c.extend); assert.ok(keen.length, 'extensions are on the table in the last term');
   assert.ok(keen[0].extend!.fee >= keen[0].fee);
   assert.ok(F.extendDeal(s, keen[0].company));
@@ -103,4 +103,50 @@ test('a save with deals survives a round trip and a broken one is refused', () =
   const s = fresh(); playSafe(s);
   const back = parseSave(JSON.stringify(s)); assert.ok(back); assert.deepEqual(back!.econ, s.econ);
   const bad = JSON.parse(JSON.stringify(s)); bad.econ.contracts[0].company = 'nobody'; assert.equal(parseSave(JSON.stringify(bad)), null);
+});
+
+test('however rough or clean you drive there are safe deals that keep a last-place team afloat', () => {
+  for (const image of [-1, 1]) for (let n = 0; n < 40; n++) {
+    const s = fresh(n); F.ensureEcon(s).image = image;
+    playSafe(s); assert.ok(sure(s) >= F.running(s) * 0.9, `image ${image}, seed ${n}: ${sure(s)} against ${F.running(s)}`);
+  }
+});
+
+test('driving decides who likes you: tidy firms back a clean driver and turn from a rough one', () => {
+  const e = newEcon(); const clean: RaceFacts = { place: 8, start: 8, contacts: 0, penalty: false, fastest: false };
+  assert.equal(imageOf(e), 'open'); assert.equal(fitOf(e, 'nightingale'), 0);
+  for (let i = 0; i < 4; i++) payRace(e, `c${i}`, clean, 0, () => true, 9);
+  assert.equal(imageOf(e), 'clean'); assert.equal(fitOf(e, 'nightingale'), 1); assert.equal(fitOf(e, 'riot'), -1);
+  for (let i = 0; i < 12; i++) payRace(e, `r${i}`, { ...last, place: 8 }, 0, () => true, 9);
+  assert.equal(imageOf(e), 'rough'); assert.equal(fitOf(e, 'riot'), 1); assert.ok(refuses(e, 'nightingale'));
+});
+
+test('one counter-offer each: the answer is fixed by the save, and a safe offer is never lost by asking', () => {
+  const seen = new Set<string>();
+  for (let n = 0; n < 60; n++) {
+    const s = fresh(n), before = F.offers(s), reload = structuredClone(s);
+    for (const o of before) {
+      const got = F.haggle(s, o, 'fee')!; seen.add(got); assert.equal(F.haggle(s, o, 'results'), null, 'only the once');
+      const after = F.offers(s).find((x) => x.company === o.company && x.role === o.role);
+      if (got === 'walk') { assert.notEqual(o.style, 'safe'); assert.equal(after, undefined); }
+      else { assert.equal(after!.talk, got); assert.ok(got === 'held' ? after!.fee === o.fee : after!.fee > o.fee); }
+    }
+    for (const o of before) F.haggle(reload, o, 'fee'); // reloading and asking again gets the same answers
+    assert.deepEqual(F.offers(reload), F.offers(s));
+  }
+  assert.deepEqual([...seen].sort(), ['half', 'held', 'walk', 'yes']);
+});
+
+test('Partner brings the maker\u2019s own part, their paint and a stronger perk, and they go if the deal does', () => {
+  const s = fresh(), e = F.ensureEcon(s), a = F.ensureAssets(s), part = CATALOGUE['aero:fenders:keepsake'];
+  e.contracts.push({ company: 'brannoch', role: 'minor', style: 'safe', fee: 1, win: 0, podium: 0, target: 'finish', bonus: 0, exitFee: 0, perk: 'parts', run: 0, met: 0 });
+  assert.equal(lockReason(part, F.accessOf(s)), 'partner'); assert.equal(F.accessOf(s).off!.brannoch, 0.15);
+  e.bond.brannoch = 70;
+  assert.equal(lockReason(part, F.accessOf(s)), null); assert.equal(F.accessOf(s).off!.brannoch, 0.3); assert.deepEqual(F.accessOf(s).colours, ['brannoch']);
+  const car = s.career.team.entries[0].build; a.owned[part.id] = 1; car.aero.fenders = true; car.aeroStyles = { fenders: 'keepsake' };
+  F.syncMoney(s); car.livery = 'co-brannoch'; F.syncMoney(s); assert.equal(car.livery, 'co-brannoch');
+  assert.ok(F.leaveDeal(s, 'brannoch').ok);
+  assert.notEqual(s.career.team.entries[0].build.livery, 'co-brannoch');
+  assert.notEqual(s.career.team.entries[0].build.aeroStyles?.fenders, 'keepsake');
+  assert.ok(parseSave(JSON.stringify(s)));
 });

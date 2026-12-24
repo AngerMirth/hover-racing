@@ -35,6 +35,7 @@ import { PROVING, createTrack } from '../race/track.ts';
 import { STEP, createRace, setRide, step, type RaceState } from '../race/sim.ts';
 import { createAi } from '../race/ai.ts';
 import { createSponsors } from './sponsorWin.ts';
+import { createPortraits } from './portraits.ts';
 import { createHandbook } from './handbook.ts';
 import { paintPrefs, prefs, setPref } from './prefs.ts';
 const CIRCUITS = [KESTREL, PROVING];
@@ -58,7 +59,7 @@ const WHERE_ICON: Record<WhereKind, string> = {
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
 import { HEAVY, noteClashes } from '../world/rival.ts';
-import { addRepairs, ensureAssets, ensureEcon, nextBill, settleTerms, syncMoney, accessOf, crewOf, payDay, raceFacts, reportLine, moneyWarnings, endingDeals } from '../world/finance.ts';
+import { addRepairs, ensureAssets, ensureEcon, nextBill, settleTerms, syncMoney, accessOf, crewOf, payDay, raceFacts, reportLine, moneyWarnings, endingDeals, repairShare } from '../world/finance.ts';
 import { createCompare, withPart } from './compare.ts';
 import { createFinance } from './financeWin.ts';
 import { ASSIST_MODELS, FRAME_MODELS } from '../core/models.ts';
@@ -170,6 +171,7 @@ async function start() {
     save: () => save,
     changed(said) { markDirty(); refresh(); updateIfAway(); if (said) say({ text: said, mood: 'focused', gesture: 'nod' }, { look: 'viewer' }); },
     news: () => moneyNews, seen: () => (moneyNews = []),
+    face: createPortraits(renderer),
   });
   const updateIfAway = () => { if (atEvent()) updateApprove(); };
   const openSponsors = () => { fin.close(); spons.open(); };
@@ -353,7 +355,7 @@ async function start() {
           place: place || null, start: grid || sim.cars.length, of: sim.cars.length, round: nr.round.name, circuit: layout.name, seed: yr * 100 + configOf(w).calendar.findIndex((x) => x.id === nr.round.id),
           top: order.slice(0, 3).map((id) => ({ id, name: w.drivers[id]?.name ?? '', you: id === me, rival: id === rid })),
           rival: rid && rc ? { name: w.drivers[rid].name, place: rp || null, gap: mine2 !== null && theirs !== null ? mine2 - theirs : null, clashed: sim.events.some((e) => e.kind === 'contact' && e.cars.includes(me) && e.cars.includes(rid) && Number(e.detail) >= HEAVY) } : null,
-          damage: dmg ? describe(dmg, build()) : [], repairs: repairs?.cost ?? 0, pits: repairs?.pits ?? 0, money: pay?.lines ?? [], total: pay?.total ?? 0, notes: pay?.notes ?? [],
+          damage: dmg ? describe(dmg, build()) : [], repairs: Math.round((repairs?.cost ?? 0) * repairShare(save)), pits: repairs?.pits ?? 0, money: pay?.lines ?? [], total: pay?.total ?? 0, notes: pay?.notes ?? [],
           champ: { pos: at + 1, of: rows.length, points: rows[at].points, gained: rows[at].points - had }, seasonOver: currentSeason(r.world).status === 'complete',
         } };
       }
