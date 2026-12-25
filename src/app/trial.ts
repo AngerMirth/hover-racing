@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { createUbc, loadPack, loadMoves, advancePhase, UBC_HAIR, type Pack, type Ubc, type UbcOptions, type Who } from '../art/ubc.ts';
 import { actor } from '../art/podium.ts';
 import type { AvatarLook } from '../art/people.ts';
-import { FACES, blend, type Emotion } from '../art/expression.ts';
+import { FACES, SHAPES, blend, speak, type Emotion } from '../art/expression.ts';
 import { outlineUniforms } from '../art/toon.ts';
 
 /** the ready-made moves on offer: button, clip, how fast the floor runs under it (m/s), how high the seat is under them */
@@ -34,7 +34,7 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
   const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1, 0.45), new THREE.MeshLambertMaterial({ color: 0x59627a })); seat.visible = false; scene.add(seat);
   let clips: THREE.AnimationClip[] = [];
   const THEIR_WALK: (typeof MOVES)[number] = ['Their walk', 'Walk_Loop', 1.0];
-  const set = { who: 'male' as Who, outfit: 'suit' as 'suit' | 'casual', relaxed: false, move: null as null | (typeof MOVES)[number], speed: 0, face: 'neutral' as Emotion, close: false, compare: false, hair: 'Parted' as keyof typeof UBC_HAIR, beard: false, skin: 'light' as 'light' | 'dark' };
+  const set = { shape: null as null | keyof typeof SHAPES | 'kiss', who: 'male' as Who, outfit: 'suit' as 'suit' | 'casual', relaxed: false, move: null as null | (typeof MOVES)[number], speed: 0, face: 'neutral' as Emotion, close: false, compare: false, hair: 'Parted' as keyof typeof UBC_HAIR, beard: false, skin: 'light' as 'light' | 'dark' };
   let turn = 0.5, raf = 0, last = 0, t = 0, phase = 0, myPhase = 0, face = FACES.neutral, blinkAt = 2, talking = 0;
 
   function build() {
@@ -74,10 +74,10 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
     const fit = set.close ? 1.15 : Math.max(5.2, (set.compare ? 2.3 : 1.4) / camera.aspect / 0.42);
     camera.position.set(off.x + Math.sin(turn) * fit, off.y + (set.close ? 0.02 : 0.25), off.z + Math.cos(turn) * fit); camera.lookAt(off.x, off.y, off.z);
     // walk "forward" is +z in his own frame
-    const chat = t < talking ? Math.max(0, Math.sin(t * 17) * 0.45 + Math.sin(t * 29) * 0.25) : 0;
     if (him) {
       him.group.position.x = -spread;
-      const lips = { ...face, open: Math.min(1, face.open + chat) }, blink = t > blinkAt ? 1 : 0;
+      const held = set.shape === 'kiss' ? { open: 0, round: 1, wide: 0 } : set.shape ? SHAPES[set.shape] : null;
+      const lips = t < talking ? speak(t, face) : held ? { ...face, ...held } : face, blink = t > blinkAt ? 1 : 0;
       if (clip) him.play(clip, dt, lips, blink);
       else if (walk) him.stroll(walk, { t, speed: set.speed, phase, face: lips, blink, look: null });
       else him.pose({ t, speed: set.speed, phase, face: lips, blink, look: set.close && Math.cos(turn) > 0.3 ? camera.position : null });
@@ -110,6 +110,7 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
   row('Ready-made moves', MOVES.map((m): [string, () => void, () => boolean] => [m[0], () => { set.move = m; set.speed = 0; }, () => set.move === m]));
   row('View', [['Whole body', () => (set.close = false), () => !set.close], ['Face', () => (set.close = true), () => set.close]]);
   row('Face', FACE_BUTTONS.map(([label, e]): [string, () => void, () => boolean] => [label, () => (set.face = e), () => set.face === e]).concat([['Talk', () => (talking = t + 2.5), () => false]]));
+  row('Hold a mouth shape', ([['Off', null], ['Ah', 'ah'], ['Ee', 'ee'], ['Oh', 'oh'], ['Oo', 'oo'], ['Mm', 'mm'], ['Kiss', 'kiss']] as const).map(([label, k]): [string, () => void, () => boolean] => [label, () => (set.shape = k), () => set.shape === k]));
   row('Hair', (Object.keys(UBC_HAIR) as (keyof typeof UBC_HAIR)[]).map((k): [string, () => void, () => boolean] => [k, () => { set.hair = k; build(); }, () => set.hair === k]).concat([['Beard', () => { set.beard = !set.beard; build(); }, () => set.beard]]));
   row('Skin', [['Light', () => { set.skin = 'light'; build(); }, () => set.skin === 'light'], ['Dark', () => { set.skin = 'dark'; build(); }, () => set.skin === 'dark']]);
   row('Compare', [['Your driver beside him', () => { set.compare = !set.compare; compare(); }, () => set.compare]]);

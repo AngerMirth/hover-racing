@@ -6,14 +6,16 @@ import * as THREE from 'three';
 import { actor } from '../art/podium.ts';
 import { createUbc, loadPack } from '../art/ubc.ts';
 import type { AvatarLook } from '../art/people.ts';
-import { FACES, blend, type Emotion, type FaceParams } from '../art/expression.ts';
+import { FACES, blend, speak, type Emotion, type FaceParams } from '../art/expression.ts';
 import { outlineUniforms } from '../art/toon.ts';
 
 /** whoever is on screen: a figure of the game's own, or the trial character */
-interface Stand { group: THREE.Object3D; head(to: THREE.Vector3): void; animate(t: number, dt: number, face: FaceParams, blink: number, eye: THREE.Vector3 | null): void }
+interface Stand {
+  /** can shape its lips as well as open them */
+  shapes?: boolean; group: THREE.Object3D; head(to: THREE.Vector3): void; animate(t: number, dt: number, face: FaceParams, blink: number, eye: THREE.Vector3 | null): void }
 const rest = { kind: 'rest' as const };
 const figureStand = (p: ReturnType<typeof actor>): Stand => ({ group: p.group, head: (to) => { p.head().getWorldPosition(to); to.y += 0.12; }, animate: (t, dt, face, blink, eye) => p.animate({ t, dt, seed: 3, speed: 0, phase: 0, lean: 0, armL: rest, armR: rest, look: eye, mood: 'focused', blink, gesture: null, face }) });
-const trialStand = (u: ReturnType<typeof createUbc>): Stand => ({ group: u.group, head: (to) => { u.headAt(to); }, animate: (t, _dt, face, blink, eye) => u.pose({ t, speed: 0, phase: 0, face, blink, look: eye }) });
+const trialStand = (u: ReturnType<typeof createUbc>): Stand => ({ shapes: true, group: u.group, head: (to) => { u.headAt(to); }, animate: (t, _dt, face, blink, eye) => u.pose({ t, speed: 0, phase: 0, face, blink, look: eye }) });
 
 export function createLiveFace() {
   const canvas = document.createElement('canvas'); canvas.className = 'ph-live'; canvas.setAttribute('aria-hidden', 'true');
@@ -31,7 +33,7 @@ export function createLiveFace() {
     face = blend(face, FACES[target], 1 - Math.exp(-dt * 9));
     if (t > blinkAt + 0.14) blinkAt = t + 2 + Math.random() * 3;
     const chat = t < talking ? Math.max(0, Math.sin(t * 17) * 0.55 + Math.sin(t * 29) * 0.3) : 0;
-    person.animate(t, dt, { ...face, open: Math.min(1, face.open + chat) }, t > blinkAt ? 1 : 0, eye);
+    person.animate(t, dt, person.shapes && t < talking ? speak(t, face) : { ...face, open: Math.min(1, face.open + chat) }, t > blinkAt ? 1 : 0, eye);
     // ink outlines are a fixed number of screen pixels: tell them the size of this canvas, then put it back
     was.copy(outlineUniforms.uRes.value); outlineUniforms.uRes.value.set(canvas.width, canvas.height);
     renderer.render(scene, camera); outlineUniforms.uRes.value.copy(was);
