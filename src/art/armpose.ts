@@ -6,6 +6,7 @@
  * the sink) keep the hand where figure.ts put it, because the furniture was placed for that.
  */
 import * as THREE from 'three';
+import { carryAt } from './helmet.ts';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
@@ -37,6 +38,10 @@ export function armWish(kind: string, k: number, t: number, L: Landmarks, old: T
   const S = L.shoulder, at = (x: number, y: number, z: number) => V(k * x, y, z), P = L.pelvisY, w = Math.sin(t * 2.3 + k);
   const body = (wrist: THREE.Vector3, pole: THREE.Vector3, fingers: THREE.Vector3, palm: THREE.Vector3): ArmWish => ({ wrist, pole, fingers, palm, space: 'body' });
   if (kind === 'rest') return null;
+  if (kind === 'helmet') { // carried against the hip: the forearm goes under it and the hand cups the front
+    const c = carryAt(S.x, P);
+    return body(at(c.x + 0.055, c.y - 0.105, c.z + 0.075), V(k, 0.15, -0.8), V(-k * 0.55, -0.05, 0.85), V(-k * 0.45, 0.9, 0));
+  }
   if ((kind === 'drink' || kind === 'paint' || kind === 'stir') && k > 0) return null; // one-handed jobs: the other hand hangs
   if (kind in FURNITURE) {
     const [f, p] = FURNITURE[kind];

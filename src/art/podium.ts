@@ -15,7 +15,7 @@ export type Actor = ReturnType<typeof createPerson>;
 export function actor(look?: AvatarLook): Actor {
   if (!look) return createPerson();
   const p = createPerson({ hair: look.hair, gear: false });
-  p.setBuild(frameOf(look)); p.restyle({ hair: look.hair, hairColour: look.hairColour, beard: look.beard, skin: look.skin, iris: look.iris }); p.recolour(look.suit, look.suitD); p.dress(look.wear);
+  p.setBuild(frameOf(look)); p.restyle({ hair: look.hair, hairColour: look.hairColour, beard: look.beard, skin: look.skin, iris: look.iris, helmet: look.helmet ?? 'arm' }); p.recolour(look.suit, look.suitD); p.dress(look.wear);
   return p;
 }
 

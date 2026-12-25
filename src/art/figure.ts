@@ -184,7 +184,7 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
     /** the work clothes in other colours (staff palettes; the old outfit swap) */
     recolour(suit: string, suitD: string) { custom = { ...custom, a: suit, b: suitD }; applyDress(); },
     /** change the person: hair style and colour, skin, eye colour (a character creator or a trip to the salon) */
-    restyle(o: { hair?: HairStyle; hairColour?: string; beard?: BeardStyle; skin?: string; iris?: string }) {
+    restyle(o: { hair?: HairStyle; hairColour?: string; beard?: BeardStyle; skin?: string; iris?: string; helmet?: 'arm' | 'on' | 'away' }) {
       if (o.hairColour) tone.hair = o.hairColour; let skinChanged = false; if (o.skin && o.skin !== tone.skin) skinChanged = true; if (o.skin) tone.skin = o.skin; M.stub.color.set(stubble(tone.skin, tone.hair)); if (skinChanged) applyDress();
       if (o.beard !== undefined) { beardNow = o.beard; setHeadSex(bd.sex); head.remove(beardG); beardG.traverse((m) => { const q = m as THREE.Mesh; if (q.geometry) q.geometry.dispose(); }); beardG = buildBeard(o.beard, part, M.hair, M.stub, head); }
       if (o.hairColour) { M.hair.color.set(o.hairColour); M.hairD.color.set(shadeColour(o.hairColour)); (M.hair as THREE.MeshToonMaterial).emissive.copy(glowColour(o.hairColour)); (M.hairD as THREE.MeshToonMaterial).emissive.copy(glowColour(shadeColour(o.hairColour))).multiplyScalar(0.5); } if (o.skin) M.skin.color.set(o.skin); if (o.iris) mats.iris.color.set(o.iris);

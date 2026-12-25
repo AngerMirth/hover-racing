@@ -758,7 +758,7 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
     const hand = bone(`hand_${s}`), middle = bones.get(`middle_01_${s}`) ?? hand.children[0];
     const bindF = bindP.get(middle)!.clone().sub(bindP.get(hand)!).normalize();
     const fingersAt = g.fingers.clone().applyQuaternion(chest).normalize(), bent = fingersAt.angleTo(lowDir);
-    const give = a.kind === 'cross' ? 1.25 : 0.8;
+    const give = a.kind === 'cross' || a.kind === 'helmet' ? 1.25 : 0.8;
     if (bent > give) fingersAt.copy(lowDir).applyAxisAngle(lowDir.clone().cross(fingersAt).normalize(), give);
     const want = onto(bindF, V(0, -1, 0), fingersAt, g.palm.clone().applyQuaternion(chest)).multiply(bindQ.get(hand)!);
     const loose = qLow.clone().multiply(bindQ.get(hand)!), delta = want.clone().multiply(loose.invert());
@@ -788,7 +788,7 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
       armPose(r, i, s, k, chest);
     }
     for (const b of fingers) {
-      const s = b.name.endsWith('_l') ? 1 : -1, p = bindQ.get(b.parent!)!, arm = r.arms[s > 0 ? 1 : 0], bend = arm.grip ? 0.95 : arm.kind === 'cross' ? 0.55 : 0.3, curl = E(0, 0, -s * (b.name.startsWith('thumb') ? (arm.grip ? 0.3 : 0.12) : bend));
+      const s = b.name.endsWith('_l') ? 1 : -1, p = bindQ.get(b.parent!)!, arm = r.arms[s > 0 ? 1 : 0], bend = arm.grip ? 0.95 : arm.kind === 'cross' || arm.kind === 'helmet' ? 0.5 : 0.3, curl = E(0, 0, -s * (b.name.startsWith('thumb') ? (arm.grip ? 0.3 : 0.12) : bend));
       b.quaternion.copy(p.clone().invert().multiply(curl).multiply(bindQ.get(b)!));
     }
     face(f, blink);

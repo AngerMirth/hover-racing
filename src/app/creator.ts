@@ -1,3 +1,4 @@
+import { HELMET_STATES } from '../art/helmet.ts';
 import { BEARDS, BODIES, BUILDS, EYE_COLOURS, HAIR_COLOURS, HAIR_STYLES, SKIN_TONES, type AvatarLook, type HairStyle } from '../art/people.ts';
 import { GARMENTS, OUTFITS_PRESET, PALS, MECH, STYLES, STYLE_NAME, inSlot, outfitsFor, wearFor, parseRef, randomWear, type Sex, type Slot, type Style, type Wear } from '../art/wardrobe.ts';
 import type { Home } from '../art/home.ts';
@@ -28,6 +29,7 @@ export function createCreator(o: CreatorDeps) {
     const body = mk('div', 'cr-grid two'); for (const b of BODIES) { const c = mk('button', 'cr-chip' + (l.body === b.id ? ' on' : ''), b.name); c.onclick = () => set({ body: b.id }); body.append(c); } sect('Body', body);
     const bd = mk('div', 'cr-grid'); for (const b of BUILDS) { const c = mk('button', 'cr-chip' + (l.build === b.id ? ' on' : ''), b.name); c.onclick = () => set({ build: b.id }); bd.append(c); } sect('Build', bd);
     const fh = mk('div', 'cr-grid'); for (const b of BEARDS) { const c = mk('button', 'cr-chip' + (l.beard === b.id ? ' on' : ''), b.name); c.onclick = () => set({ beard: b.id }); fh.append(c); } sect('Facial hair', fh);
+    if (l.wear.top.startsWith('race-top')) { const hm = mk('div', 'cr-grid'); for (const h of HELMET_STATES) { const c = mk('button', 'cr-chip' + ((l.helmet ?? 'arm') === h.id ? ' on' : ''), h.name); c.onclick = () => set({ helmet: h.id }); hm.append(c); } sect('Helmet', hm); }
     // clothes: ready-made outfits first, then each piece of the outfit with its own colourway
     const fl = mk('div', 'cr-grid'); for (const f of ['all', ...STYLES] as const) { const c = mk('button', 'cr-chip' + (filter === f ? ' on' : ''), f === 'all' ? 'All' : STYLE_NAME[f]); c.onclick = () => { filter = f; draw(); }; fl.append(c); } sect('Clothes style', fl);
     const ready = mk('div', 'cr-grid'); const key = (w: Wear) => JSON.stringify(w);

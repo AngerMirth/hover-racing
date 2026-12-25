@@ -220,7 +220,7 @@ export function createHome(scene: THREE.Scene) {
     },
     /** the character creator: the camera comes in on the avatar, who turns to face it; `turn` spins them (radians) */
     creator(on: boolean) { zoomTo = on ? 1 : 0; if (on) { spin = 0; me.vx = 0; me.vz = 0; me.speed = 0; } }, creating: () => zoomTo === 1, view(d: number, y: number) { cview.d = d; cview.y = y; }, turn(d: number) { spin += d; },
-    look: () => look, setLook(l: AvatarLook) { look = l; fig.setBuild(frameOf(l)); fig.restyle({ hair: l.hair, hairColour: l.hairColour, beard: l.beard, skin: l.skin, iris: l.iris }); fig.recolour(l.suit, l.suitD); fig.dress(l.wear); },
+    look: () => look, setLook(l: AvatarLook) { look = l; fig.setBuild(frameOf(l)); fig.restyle({ hair: l.hair, hairColour: l.hairColour, beard: l.beard, skin: l.skin, iris: l.iris, helmet: l.helmet ?? 'arm' }); fig.recolour(l.suit, l.suitD); fig.dress(l.wear); },
     get shadowHalf() { return 8 * scale; }, head: () => v3(me.x, 1.7, me.z),
     // ---- decorating
     decorating: () => viewTo === 1, setDecorating(on: boolean) { viewTo = on ? 1 : 0; if (!on) marks.clear(); },

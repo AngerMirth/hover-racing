@@ -2,6 +2,7 @@
  * The start of a new career: who is driving, and who the rival is (their name, and one of a few rival-looking faces that can then be changed).
  * The two stand side by side in a small scene of their own, drawn on the game's canvas; the panel beside them changes whichever one is being made.
  */
+import { HELMET_STATES } from '../art/helmet.ts';
 import * as THREE from 'three';
 import { BEARDS, BODIES, BUILDS, DEFAULT_LOOK, EYE_COLOURS, HAIR_COLOURS, HAIR_STYLES, SKIN_TONES, frameOf, type AvatarLook, type HairStyle } from '../art/people.ts';
 import { OUTFITS_PRESET, wearFor, type Wear } from '../art/wardrobe.ts';
@@ -49,7 +50,7 @@ export function createSetup(o: SetupDeps) {
   }
   function apply(i: 0 | 1) {
     const l = who[i].look, p = figs[i];
-    p.setBuild(frameOf(l)); p.restyle({ hair: l.hair, hairColour: l.hairColour, beard: l.beard, skin: l.skin, iris: l.iris }); p.recolour(l.suit, l.suitD); p.dress(l.wear);
+    p.setBuild(frameOf(l)); p.restyle({ hair: l.hair, hairColour: l.hairColour, beard: l.beard, skin: l.skin, iris: l.iris, helmet: l.helmet ?? 'arm' }); p.recolour(l.suit, l.suitD); p.dress(l.wear);
   }
   function set(p: Partial<AvatarLook>) {
     const l = { ...who[step].look, ...p }; l.wear = wearFor(l.wear, BODIES.find((b) => b.id === l.body)?.build.sex === 'f' ? 'f' : 'm'); who[step].look = l; apply(step); draw();
@@ -62,6 +63,7 @@ export function createSetup(o: SetupDeps) {
     const chips = (cls: string, list: { label: string; on: boolean; f: () => void }[]) => { const g = mk('div', cls); for (const c of list) { const b = mk('button', 'cr-chip' + (c.on ? ' on' : ''), c.label); b.type = 'button'; b.setAttribute('aria-pressed', String(c.on)); b.onclick = c.f; g.append(b); } return g; };
     const swatches = (list: { name: string; c: string; on: boolean; f: () => void }[]) => { const g = mk('div', 'dc-row'); for (const s of list) { const b = mk('button', 'dc-sw' + (s.on ? ' on' : '')); b.type = 'button'; b.style.background = s.c; b.title = s.name; b.setAttribute('aria-label', s.name); b.setAttribute('aria-pressed', String(s.on)); b.onclick = s.f; g.append(b); } return g; };
     sect('Race suit', swatches(SUITS.map((s) => ({ name: s.name.replace('Race suit, ', ''), c: ({ red: '#c8383a', blue: '#2a5ab8', lime: '#8fbf2a', gold: '#d9a320', violet: '#5b3fb0', graphite: '#2e323c', emerald: '#1f8a5a' } as Record<string, string>)[s.name.replace('Race suit, ', '')] ?? '#888', on: l.wear.top === s.wear.top, f: () => set({ wear: s.wear }) }))));
+    if (l.wear.top.startsWith('race-top')) sect('Helmet', chips('cr-grid', HELMET_STATES.map((h) => ({ label: h.name, on: (l.helmet ?? 'arm') === h.id, f: () => set({ helmet: h.id }) }))));
     sect('Body', chips('cr-grid two', BODIES.map((b) => ({ label: b.name, on: l.body === b.id, f: () => set({ body: b.id }) }))));
     sect('Build', chips('cr-grid', BUILDS.map((b) => ({ label: b.name, on: l.build === b.id, f: () => set({ build: b.id }) }))));
     sect('Skin', swatches(SKIN_TONES.map((c) => ({ name: c.name, c: c.skin, on: l.skin === c.skin, f: () => set({ skin: c.skin }) }))));
@@ -117,7 +119,8 @@ export function createSetup(o: SetupDeps) {
       camera.position.set(camX, 1.25, d); camera.lookAt(camX, 0.95, 0); camera.updateProjectionMatrix();
       figs.forEach((p, i) => {
         const mine = i === step, gaze = new THREE.Vector3(camera.position.x, 1.6, camera.position.z);
-        p.animate({ t: t + i * 7, dt, seed: 2 + i, speed: 0, phase: 0, lean: 0, armL: { kind: i && !mine ? 'cross' : 'rest' }, armR: { kind: i ? (mine ? 'hip' : 'cross') : 'rest' }, look: mine ? gaze : new THREE.Vector3(PX[1 - i], 1.6, 0.6), mood: i ? 'unimpressed' : 'focused', blink: ((t + i * 1.7) * 0.27) % 1 < 0.035 ? 1 : 0, gesture: null });
+        const holding = (who[i].look.helmet ?? 'arm') === 'arm' && who[i].look.wear.top.startsWith('race-top'); // (arms can't be folded round a helmet)
+        p.animate({ t: t + i * 7, dt, seed: 2 + i, speed: 0, phase: 0, lean: 0, armL: { kind: i && !mine && !holding ? 'cross' : 'rest' }, armR: { kind: i && !holding ? (mine ? 'hip' : 'cross') : 'rest' }, look: mine ? gaze : new THREE.Vector3(PX[1 - i], 1.6, 0.6), mood: i ? 'unimpressed' : 'focused', blink: ((t + i * 1.7) * 0.27) % 1 < 0.035 ? 1 : 0, gesture: null });
       });
       renderer.render(scene, camera);
     },

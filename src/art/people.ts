@@ -1,3 +1,4 @@
+import type { HelmetState } from './helmet.ts';
 import { DEFAULT_WEAR, readWear, wearFor, type Wear } from './wardrobe.ts';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -33,7 +34,7 @@ export const EYE_COLOURS: { name: string; iris: string }[] = [
   { name: 'Brown', iris: '#3a2a20' }, { name: 'Hazel', iris: '#7a5a2a' }, { name: 'Green', iris: '#3a8a5a' }, { name: 'Blue', iris: '#3a6a9a' }, { name: 'Grey', iris: '#7a8a9a' }, { name: 'Violet', iris: '#7a4aa0' },
 ];
 /** everything the character creator changes, as saved */
-export interface AvatarLook { hair: HairStyle; hairColour: string; beard: BeardStyle; skin: string; iris: string; body: string; build: string; suit: string; suitD: string; wear: Wear }
+export interface AvatarLook { hair: HairStyle; hairColour: string; beard: BeardStyle; skin: string; iris: string; body: string; build: string; suit: string; suitD: string; wear: Wear; helmet?: HelmetState }
 export const DEFAULT_LOOK: AvatarLook = { hair: 'side', hairColour: '#2a1f1a', beard: 'none', skin: '#c68a62', iris: '#3a2a20', body: 'male', build: 'average', suit: '#3f6f9a', suitD: '#2b3d58', wear: DEFAULT_WEAR };
 /** the frame a look asks for: the body, its width scaled by the build */
 export function frameOf(l: Pick<AvatarLook, 'body' | 'build'>): Build {
@@ -42,8 +43,9 @@ export function frameOf(l: Pick<AvatarLook, 'body' | 'build'>): Build {
 }
 /** a saved look, anything illegal replaced by the default */
 export function readLook(x: unknown): AvatarLook {
-  const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>, hex = (v: unknown, d: string) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : d), D = DEFAULT_LOOK;
-  return { hair: HAIR_STYLES.includes(o.hair as HairStyle) ? (o.hair as HairStyle) : D.hair, hairColour: hex(o.hairColour, D.hairColour), beard: BEARDS.some((b) => b.id === o.beard) ? (o.beard as BeardStyle) : D.beard, skin: hex(o.skin, D.skin), iris: hex(o.iris, D.iris),
+  const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>, helmet: { helmet?: HelmetState } = o.helmet === 'on' || o.helmet === 'away' ? { helmet: o.helmet } : {}, // (no entry means carried)
+     hex = (v: unknown, d: string) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : d), D = DEFAULT_LOOK;
+  return { ...helmet, hair: HAIR_STYLES.includes(o.hair as HairStyle) ? (o.hair as HairStyle) : D.hair, hairColour: hex(o.hairColour, D.hairColour), beard: BEARDS.some((b) => b.id === o.beard) ? (o.beard as BeardStyle) : D.beard, skin: hex(o.skin, D.skin), iris: hex(o.iris, D.iris),
     body: BODIES.some((b) => b.id === o.body) ? (o.body as string) : D.body, build: BUILDS.some((b) => b.id === o.build) ? (o.build as string) : D.build, suit: hex(o.suit, D.suit), suitD: hex(o.suitD, D.suitD), wear: wearFor(readWear(o.wear), BODIES.find((b) => b.id === o.body)?.build.sex === 'f' ? 'f' : 'm') };
 }
 

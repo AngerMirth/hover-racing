@@ -10,7 +10,9 @@ import { createMechanic } from './figure.ts';
 import { characterClothOutline, characterOutline, toon } from './toon.ts';
 import { createCensor } from './censor.ts';
 import { DERIVED, hairStyle as madeHair } from './hairstyles.ts';
-import type { Dressed } from './wardrobe.ts';
+import { compose, type Dressed } from './wardrobe.ts';
+import { buildSuit, kitFor, type Suit } from './racesuit.ts';
+import { buildHelmet, carryAt, CARRY_TILT, type HelmetState } from './helmet.ts';
 import { drape, type Drape } from './skirt.ts';
 import { createUbc, inkFor, loadPack, relaxed, shoeGeo, type Follow, type Pack, type Ubc, type Who } from './ubc.ts';
 import { frameOfBody, paintOutfit, wearOn, type Frame as ZoneFrame, type Outfit } from './wear3d.ts';
@@ -187,7 +189,8 @@ const GRIPS = new Set(['tablet', 'tool', 'drink', 'stir', 'paint', 'bar']);
 export type AvatarOpts = NonNullable<Parameters<typeof createMechanic>[0]>;
 export function createAvatar(opts: AvatarOpts = {}) {
   const fig = createMechanic(opts), rig = fig.rig, { root, torso } = rig, head = fig.head();
-  const look = { skin: opts.look?.skin ?? '#b87a56', hair: opts.look?.hair ?? '#241b22', iris: opts.look?.iris ?? '#3a2a20' };
+  const look = { skin: opts.look?.skin ?? '#b87a56', hair: opts.look?.hair ?? '#241b22', iris: opts.look?.iris ?? '#3a2a20', helmet: 'arm' as HelmetState };
+  let carried: THREE.Group | null = null; // the helmet under the arm: only there when the arm is free
   let sex: Who = opts.build?.sex === 'f' ? 'female' : 'male', shoulders = opts.build?.shoulders ?? 1;
   let detail: 'high' | 'low' = 'high';
 
@@ -200,15 +203,19 @@ export function createAvatar(opts: AvatarOpts = {}) {
   const censor = createCensor(hips, chest);
   for (const anchor of [hips, chest]) anchor.traverse((o) => { o.userData.mine = true; });
 
-  let model: Ubc | null = null, made: Drape[] = [], built = '', cloth: THREE.Texture | null = null, freed: (() => void) | null = null;
+  let model: Ubc | null = null, made: Drape[] = [], built = '', cloth: THREE.Texture | null = null, freed: (() => void) | null = null, suit: Suit | null = null;
   const hit: THREE.Object3D[] = [];
   const stateKey = () => JSON.stringify([sex, shoulders, look, rig.hairStyle, rig.beardStyle, rig.dressed, fig.bare]);
 
   function build() {
     const key = stateKey(); if (key === built && model) return; built = key;
     scrap();
-    const pack = packs.get(sex)!, body_ = measure(pack), d: Dressed = rig.dressed, bare = fig.bare;
+    const pack = packs.get(sex)!, body_ = measure(pack), bare = fig.bare;
+    // the race suit is a garment of its own (racesuit.ts): the wardrobe paints only what is left
+    const { kit, rest } = bare ? { kit: null, rest: fig.wearing } : kitFor(fig.wearing);
+    const d: Dressed = kit ? compose(rest) : rig.dressed;
     const beardStyle = rig.beardStyle, hairStyle = rig.hairStyle;
+    const helm = !bare && /^race-top/.test(fig.wearing.top) && look.helmet !== 'away' ? kitFor({ ...fig.wearing, outer: '' }).kit!.top! : null, helmed = !!helm && look.helmet === 'on';
     const want = new THREE.Color(look.skin), dark = want.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace).l < 0.34, base = body_.tone[dark ? 'dark' : 'light'];
     const tint = new THREE.Color(want.r / base.r, want.g / base.g, want.b / base.b);
     const packBeard = sex === 'male' && beardStyle !== 'none' && beardStyle !== 'stubble';
@@ -217,7 +224,7 @@ export function createAvatar(opts: AvatarOpts = {}) {
       outfit: 'custom', skin: dark ? 'dark' : 'light', hair: HAIR[hairStyle] ?? 'Parted', hairColour: look.hair, beard: packBeard,
       custom: {
         hair: (pick) => {
-          const parts = DERIVED.has(hairStyle) ? madeHair(hairStyle, pick, body_.skull) : [];
+          const parts = DERIVED.has(hairStyle) && !helmed ? madeHair(hairStyle, pick, body_.skull) : [];
           if (sex === 'female' && beardStyle !== 'none' && beardStyle !== 'stubble') { // her model has no beard of its own: his, moved to her chin
             const theirs = packs.get('male')!.scene.getObjectByName('Hair_Beard') as THREE.Mesh, g = theirs.geometry.clone(), male = measure(packs.get('male')!).skull, him = male.c;
             shapeBeard(g, beardStyle, { slit: him.y - 0.066, corner: 0.024 }, him);
@@ -225,13 +232,13 @@ export function createAvatar(opts: AvatarOpts = {}) {
           }
           return parts;
         },
-        bald: !HAIR[hairStyle], skin: tint, eyes: eyeMap(pack, look.iris),
+        bald: helmed || !HAIR[hairStyle], skin: tint, eyes: eyeMap(pack, look.iris),
         beard: (geo, marks) => shapeBeard(geo, beardStyle, marks, body_.skull.c),
         dress: (body, at, marks) => {
           body.geometry.setAttribute('aBind', body.geometry.getAttribute('position').clone()); // where each point is on the body as modelled: the clothes are found by it
           reshape(body, at, sex, shoulders / (sex === 'female' ? 0.86 : 1.05));
           const sh = d.shoe;
-          const pic = paintOutfit(body_.frame, bare ? null : d, { boot: bare ? undefined : { col: sh.col, from: BOOT_FROM[sh.h] } });
+          const pic = paintOutfit(body_.frame, bare ? null : d, { boot: bare || kit?.boots ? undefined : { col: sh.col, from: BOOT_FROM[sh.h] } });
           cloth = pic.texture;
           let shadow: THREE.DataTexture | null = null;
           if (beardStyle === 'stubble') {
@@ -245,6 +252,12 @@ export function createAvatar(opts: AvatarOpts = {}) {
             for (let i = 0; i < ix.length; i += 3) if (p.getY(ix[i]) > low || p.getY(ix[i + 1]) > low || p.getY(ix[i + 2]) > low) keep.push(ix[i], ix[i + 1], ix[i + 2]);
             body.geometry.setIndex(keep);
           }
+          if (kit) { // and nothing is drawn of what is wholly inside the suit
+            suit = buildSuit(body, at, kit);
+            const p = body.geometry.getAttribute('aBind'), ix = body.geometry.getIndex()!.array, v = V(), inside = (i: number) => suit!.covers(v.fromBufferAttribute(p, i)), keep: number[] = [];
+            for (let i = 0; i < ix.length; i += 3) if (!inside(ix[i]) || !inside(ix[i + 1]) || !inside(ix[i + 2])) keep.push(ix[i], ix[i + 1], ix[i + 2]);
+            body.geometry.setIndex(keep);
+          }
           const done = wearOn(body.material as THREE.MeshToonMaterial, body_.frame, cloth, shadow, loose ? 1 : 0);
           freed = () => { done(); shadow?.dispose(); };
           if (!bare) later.push(extras);
@@ -254,7 +267,12 @@ export function createAvatar(opts: AvatarOpts = {}) {
     // things fixed to bones are added while the body still stands as modelled
     const body = model.group.getObjectByName('body') as THREE.SkinnedMesh, at = (n: string) => body_.joint.get(n)!;
     for (const f of later) f(body, at);
-    gearAndHair(body, at, body_);
+    gearAndHair(body, at, body_, helmed);
+    if (helm) {
+      const h = buildHelmet(helm, body_.skull); h.traverse((o) => { o.userData.mine = true; });
+      if (helmed) { h.position.set(body_.skull.c.x, body_.skull.c.y, body_.skull.c.z); pin(body, 'Head', h); }
+      else { h.position.copy(carryAt(Math.abs(at('upperarm_l').x), at('pelvis').y)); h.rotation.copy(CARRY_TILT); pin(body, 'spine_03', h); carried = h; }
+    }
     model.group.traverse((o) => { o.userData.mine = true; if ((o as THREE.Mesh).isMesh && o.userData.outline) o.visible = detail === 'high'; });
     root.add(model.group);
     hit.length = 0; hit.push(body);
@@ -264,7 +282,7 @@ export function createAvatar(opts: AvatarOpts = {}) {
     /** the shoes, and whatever stands off the body: skirt, coat tails, hood, scarf */
     function extras(body: THREE.SkinnedMesh, at: (n: string) => THREE.Vector3) {
       const sh = d.shoe, fit = sex === 'female' ? 0.88 : 0.96, tall = 0.82 + (sh.hgt - 1) * 0.45;
-      for (const s of ['l', 'r']) {
+      if (!kit?.boots) for (const s of ['l', 'r']) { // (race boots are part of the suit)
         const x = at(`foot_${s}`).x, w = fit * (0.94 + (sh.w - 1) * 0.5), len = fit * (0.96 + (sh.len - 1) * 0.6);
         const upper = solid(shoeGeo().scale(w, tall, len), sh.col, 0.08); upper.position.set(x, 0.0425 * tall + 0.012, -0.01); pin(body, `foot_${s}`, upper);
         const sole = solid(shoeGeo().scale(1.03 * w, 0.18, 1.01 * len), sh.sole); sole.position.set(x, 0.009, -0.01); pin(body, `foot_${s}`, sole);
@@ -285,12 +303,12 @@ export function createAvatar(opts: AvatarOpts = {}) {
   }
 
   /** the mechanic's goggles and headset */
-  function gearAndHair(body: THREE.SkinnedMesh, at: (n: string) => THREE.Vector3, b: Body) {
+  function gearAndHair(body: THREE.SkinnedMesh, at: (n: string) => THREE.Vector3, b: Body, helmed: boolean) {
     const fit = (k = 1) => { const g = new THREE.Group(), s = V(b.skull.r.x / 0.15, b.skull.r.y / 0.17, b.skull.r.z / 0.158).multiplyScalar(k); g.scale.copy(s); g.position.set(b.skull.c.x, b.skull.c.y - 0.17 * s.y, b.skull.c.z); g.userData.mine = true; return g; };
     if (opts.gear === false) return;
     const goggles = fit(1.04); for (const o of rig.gear) if (o.parent === head) { const c = o.clone(); c.traverse((q) => { q.userData.mine = q.userData.shared = true; q.layers.enableAll(); q.visible = true; }); goggles.add(c);
       const g = (c as THREE.Mesh).geometry as THREE.TorusGeometry | undefined; if (g?.type === 'TorusGeometry' && g.parameters.radius > 0.1) { c.scale.x *= 0.87; c.scale.y *= 0.86; } } // the strap was cut for the old, bigger head: on these it floated like a halo
-    pin(body, 'Head', goggles);
+    if (!helmed) pin(body, 'Head', goggles);
     const set = new THREE.Group(), neck = at('neck_01'); set.scale.setScalar(0.68); set.position.set(0, neck.y - 0.5 * 0.68 - 0.012, neck.z - 0.004);
     for (const o of rig.gear) if (o.parent === torso) { const c = o.clone(); c.traverse((q) => { q.userData.mine = q.userData.shared = true; q.layers.enableAll(); q.visible = true; }); set.add(c); }
     pin(body, 'spine_03', set);
@@ -302,7 +320,7 @@ export function createAvatar(opts: AvatarOpts = {}) {
     model.group.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh || o.userData.shared) return; m.geometry.dispose(); if ((m.material as THREE.MeshToonMaterial).isMeshToonMaterial) (m.material as THREE.Material).dispose(); });
     cloth?.dispose(); cloth = null; freed?.(); freed = null;
     for (const o of made) (o.mesh.material as THREE.MeshToonMaterial).map?.dispose();
-    made = []; model = null;
+    made = []; suit?.dispose(); suit = null; carried = null; model = null;
   }
 
   /** hand the rig's solved joints to the body */
@@ -317,6 +335,11 @@ export function createAvatar(opts: AvatarOpts = {}) {
       place(a.up.position, o.shoulder); place(a.fo.position, o.elbow); place(a.hand.position, o.wrist);
       o.kind = goal?.kind ?? 'rest'; o.grip = !!goal && (GRIPS.has(goal.kind) || (i === 0 && f!.prop === 'can'));
     });
+    if (carried) { // held while standing or walking with that arm free; out of sight while the hands are busy
+      const sat = follow.legs[0].knee.y > follow.legs[0].hip.y - 0.22, free = !sat && (follow.arms[1].kind === 'rest' || follow.arms[1].kind === 'hip'); // (arms[1] is the body's left)
+      if (free) follow.arms[1].kind = 'helmet';
+      carried.visible = free;
+    }
     follow.t = f?.t ?? 0; follow.dt = f ? f.dt : 0; follow.lift = f?.gesture?.name === 'shrug' ? 0.04 * Math.sin(Math.PI * Math.min(1, Math.max(0, f.gesture.p))) : 0;
     root.updateMatrixWorld(true);
     const calm = detail === 'high' && opts.gear === false;
@@ -355,7 +378,7 @@ export function createAvatar(opts: AvatarOpts = {}) {
     undress(on: boolean) { if (on === fig.bare) return; fig.undress(on); stand(); },
     get bare() { return fig.bare; },
     recolour(suit: string, suitD: string) { fig.recolour(suit, suitD); },
-    restyle(o: Parameters<typeof fig.restyle>[0]) { fig.restyle(o); if (o.skin) look.skin = o.skin; if (o.hairColour) look.hair = o.hairColour; if (o.iris) look.iris = o.iris; mute(); },
+    restyle(o: Parameters<typeof fig.restyle>[0] & { helmet?: HelmetState }) { fig.restyle(o); if (o.helmet) look.helmet = o.helmet; if (o.skin) look.skin = o.skin; if (o.hairColour) look.hair = o.hairColour; if (o.iris) look.iris = o.iris; mute(); },
     /** an object standing where the head is */
     head: () => face,
     setDetail(dl: 'high' | 'low') { if (dl === detail) return; detail = dl; model?.group.traverse((o) => { if (o.userData.outline) o.visible = dl === 'high'; }); },
