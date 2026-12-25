@@ -36,7 +36,25 @@ export function loadMoves(who: Who = 'male', base = 'models/'): Promise<THREE.An
 export const UBC_HAIR = { Parted: 'Hair_SimpleParted', Buzzed: 'Hair_Buzzed', Long: 'Hair_Long', Buns: 'Hair_Buns' } as const;
 export interface UbcOptions {
   skin?: 'light' | 'dark'; hair?: keyof typeof UBC_HAIR; hairColour?: string; beard?: boolean;
-  outfit?: 'suit' | 'casual'; suit?: string; trim?: string; accent?: string; top?: string; bottom?: string; shoes?: string;
+  outfit?: 'suit' | 'casual' | 'custom'; suit?: string; trim?: string; accent?: string; top?: string; bottom?: string; shoes?: string;
+  /** the game's own characters (avatar.ts) dress the body themselves, before the face is rigged on it */
+  custom?: Custom;
+}
+export interface Custom {
+  /** true: no hair at all */
+  bald?: boolean;
+  skin?: THREE.Color; eyes?: THREE.Texture; hairScale?: number;
+  dress(body: THREE.SkinnedMesh, at: (bone: string) => THREE.Vector3, marks: { slit: number; corner: number; ey: number }): void;
+  /** reshape the beard before it is fixed to the head */
+  beard?(geo: THREE.BufferGeometry, marks: { slit: number; corner: number }): void;
+}
+/** what a pose rig elsewhere (figure.ts) has worked out, for this body to copy, all in the figure's own space */
+export interface Follow {
+  pelvis: { x: number; y: number; yaw: number; roll: number }; torso: { p: THREE.Vector3; q: THREE.Quaternion }; head: THREE.Quaternion;
+  /** index 0 is the figure's right (x < 0), 1 its left */
+  legs: { hip: THREE.Vector3; knee: THREE.Vector3; ankle: THREE.Vector3; foot: THREE.Quaternion }[];
+  /** shoulder, elbow and wrist; `hang` = only the shape of the arm matters, not where the hand is */
+  arms: { shoulder: THREE.Vector3; elbow: THREE.Vector3; wrist: THREE.Vector3; hang: boolean; grip: boolean }[];
 }
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -70,7 +88,7 @@ function slice(tris: Tri[], d: (p: THREE.Vector3) => number): Tri[] {
 const centre = (t: Tri) => V().add(t[0].p).add(t[1].p).add(t[2].p).divideScalar(3);
 
 /** the body's surface, relaxed: grooves between muscles fill out, so cloth hangs over them instead of tracing them */
-function relaxed(pos: THREE.BufferAttribute, nor: THREE.BufferAttribute, index: ArrayLike<number>, rounds: number) {
+export function relaxed(pos: THREE.BufferAttribute, nor: THREE.BufferAttribute, index: ArrayLike<number>, rounds: number) {
   const id = new Map<string, number>(), of: number[] = [], at: THREE.Vector3[] = [], nn: THREE.Vector3[] = [];
   for (let i = 0; i < pos.count; i++) {
     const p = V().fromBufferAttribute(pos, i), k = keyOf(p); let w = id.get(k);
@@ -105,7 +123,7 @@ function skinned(tris: Tri[], colours: THREE.Color[]) {
 }
 
 /** the ink line: the same vertices (so it follows any change to them), pushed out along normals that are smooth across seams */
-function inkFor(m: THREE.SkinnedMesh, leave?: (p: THREE.Vector3) => boolean, ink: THREE.Material = characterSkinOutline) {
+export function inkFor(m: THREE.SkinnedMesh, leave?: (p: THREE.Vector3) => boolean, ink: THREE.Material = characterSkinOutline) {
   const src = m.geometry, pos = src.getAttribute('position'), nor = src.getAttribute('normal'), sum = new Map<string, THREE.Vector3>(), keys: string[] = [];
   for (let i = 0; i < pos.count; i++) { const k = keyOf(V().fromBufferAttribute(pos, i)); keys.push(k); (sum.get(k) ?? sum.set(k, V()).get(k)!).add(V().fromBufferAttribute(nor, i)); }
   const n = new Float32Array(pos.count * 3); keys.forEach((k, i) => { const v = sum.get(k)!.clone().normalize(); n.set([v.x, v.y, v.z], i * 3); });
@@ -249,7 +267,7 @@ function allToHead(m: THREE.SkinnedMesh) {
 }
 
 /** a shoe's upper: rounded, low and narrower at the toe, taller at the ankle where the boot goes into it */
-function shoeGeo() {
+export function shoeGeo() {
   const g = new RoundedBoxGeometry(0.124, 0.1, 0.282, 5, 0.046), p = g.getAttribute('position');
   for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), toe = sm(-0.02, 0.141, z); p.setXYZ(i, x * (1 - 0.12 * toe), y > 0 ? y * (1 - 0.55 * toe) : y * 0.85, z); }
   g.computeVertexNormals(); return g;
@@ -516,10 +534,10 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
   const group = cloneSkinned(pack.scene) as THREE.Group, meshes = new Map<string, THREE.Mesh>();
   group.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh) { meshes.set(m.name, m); m.geometry = m.geometry.clone(); m.frustumCulled = false; m.castShadow = true; } });
   const body = meshes.get('body') as THREE.SkinnedMesh, brows = meshes.get('brows') as THREE.SkinnedMesh, eyes = meshes.get('eyes') as THREE.SkinnedMesh;
-  const hairColour = new THREE.Color(opt.hairColour).multiplyScalar(1.7), mats = new Map<THREE.Texture, THREE.Material>();
+  const custom = o.custom, hairColour = new THREE.Color(opt.hairColour).multiplyScalar(1.7), mats = new Map<THREE.Texture, THREE.Material>();
   const hairMat = (map: THREE.Texture) => mats.get(map) ?? mats.set(map, toon({ color: hairColour, map, spec: 0, rim: 0 })).get(map)!;
-  body.material = toon({ color: opt.skin === 'dark' ? new THREE.Color(0.66, 0.6, 0.58) : new THREE.Color(1.16, 1.14, 1.13), map: opt.skin === 'dark' ? pack.tex.dark : pack.tex.light, vertexColors: true, spec: 0, rim: 0.05 });
-  eyes.material = toon({ color: '#ffffff', map: pack.tex.eye, spec: 0.25, rim: 0 }); brows.material = hairMat(her ? pack.tex.hair2 : pack.tex.hair); eyes.castShadow = false; brows.castShadow = false;
+  body.material = toon({ color: custom?.skin ?? (opt.skin === 'dark' ? new THREE.Color(0.66, 0.6, 0.58) : new THREE.Color(1.16, 1.14, 1.13)), map: opt.skin === 'dark' ? pack.tex.dark : pack.tex.light, vertexColors: true, spec: 0, rim: 0.05 });
+  eyes.material = toon({ color: '#ffffff', map: custom?.eyes ?? pack.tex.eye, spec: 0.25, rim: 0 }); brows.material = hairMat(her ? pack.tex.hair2 : pack.tex.hair); eyes.castShadow = false; brows.castShadow = false;
   jawToHead(body, marks.slit); allToHead(brows); allToHead(eyes);
   const lips = partLips(body, marks);
 
@@ -533,16 +551,17 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
   const toHead = head.matrixWorld.clone().invert();
   let beard: { mesh: THREE.Mesh; rest: Float32Array; toHead: THREE.Matrix4 } | null = null;
   const hang = (name: string) => {
-    const m = meshes.get(name)!; m.material = hairMat(name === 'Hair_Long' || name === 'Hair_Buns' ? pack.tex.hair2 : pack.tex.hair); const g = m.geometry; if (name === 'Hair_Beard') beard = { mesh: m, rest: Float32Array.from((g.getAttribute('position') as THREE.BufferAttribute).array), toHead }; g.applyMatrix4(toHead); head.add(m); m.position.set(0, 0, 0); m.quaternion.identity(); m.scale.set(1, 1, 1);
+    const m = meshes.get(name)!; m.material = hairMat(name === 'Hair_Long' || name === 'Hair_Buns' ? pack.tex.hair2 : pack.tex.hair); const g = m.geometry; if (name === 'Hair_Beard') custom?.beard?.(g, marks); if (name === 'Hair_Beard') beard = { mesh: m, rest: Float32Array.from((g.getAttribute('position') as THREE.BufferAttribute).array), toHead }; g.applyMatrix4(toHead); head.add(m); m.position.set(0, 0, 0); m.quaternion.identity(); m.scale.set(1, 1, 1);
     const hull = new THREE.Mesh(g, characterOutline); hull.userData.outline = true; m.add(hull);
   };
-  for (const n of [...Object.values(UBC_HAIR), 'Hair_Beard']) { const m = meshes.get(n); if (!m) continue; if (n === UBC_HAIR[opt.hair] || (n === 'Hair_Beard' && opt.beard)) hang(n); else m.removeFromParent(); }
+  for (const n of [...Object.values(UBC_HAIR), 'Hair_Beard']) { const m = meshes.get(n); if (!m) continue; if ((n === UBC_HAIR[opt.hair] && !custom?.bald) || (n === 'Hair_Beard' && opt.beard)) hang(n); else m.removeFromParent(); }
 
-  dress(body, opt, (n) => bindP.get(bone(n))!); inkFor(body, (p) => p.z > 0.05 && Math.abs(p.x) < marks.corner + 0.011 && Math.abs(p.y - marks.slit) < 0.012);
+  if (custom) custom.dress(body, (n) => bindP.get(bone(n))!, marks); else dress(body, opt as Dress, (n) => bindP.get(bone(n))!);
+  inkFor(body, (p) => p.z > 0.05 && Math.abs(p.x) < marks.corner + 0.011 && Math.abs(p.y - marks.slit) < 0.012);
   const casual = opt.outfit === 'casual', fit = her ? 0.9 : 1;
   // shoes: a soft last on each foot bone, so no toes show
   const shoeM = toon({ color: casual ? new THREE.Color(opt.shoes) : new THREE.Color(opt.trim).multiplyScalar(0.55), spec: 0 }), soleM = toon({ color: casual ? '#8d8f96' : '#3a3f4e', spec: 0 });
-  for (const s of ['l', 'r']) {
+  for (const s of custom ? [] : ['l', 'r']) {
     const foot = bone(`foot_${s}`), x = bindP.get(foot)!.x, inv = foot.matrixWorld.clone().invert();
     const add = (g: THREE.BufferGeometry, m: THREE.Material, y: number, z: number) => { g.translate(x, y, z); g.applyMatrix4(inv); const mesh = new THREE.Mesh(g, m); mesh.castShadow = true; foot.add(mesh); const hull = new THREE.Mesh(g, characterOutline); hull.userData.outline = true; mesh.add(hull); };
     add(shoeGeo().scale(fit, 1, fit), shoeM, 0.05, -0.012); add(shoeGeo().scale(1.04 * fit, 0.22, 1.02 * fit), soleM, 0.011, -0.012);
@@ -666,8 +685,45 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
     face(f.face, f.blink);
     group.updateMatrixWorld(true);
   }
+  const UPPER = len('upperarm_l', 'lowerarm_l'), FORE = len('lowerarm_l', 'hand_l');
+  /** stand, sit, reach and walk exactly as another rig does, with these bones */
+  function follow(r: Follow, f: FaceParams, blink: number) {
+    if (dirty) { rest(); dirty = false; playing = null; }
+    world.clear(); group.updateMatrixWorld(true);
+    const P = r.pelvis, pelvisQ = E(0, P.yaw, P.roll), chest = r.torso.q;
+    pelvis.position.copy(pelvis.parent!.worldToLocal(V(P.x, P.y + RISE, pelvisZ).applyMatrix4(group.matrixWorld)));
+    by('pelvis', pelvisQ);
+    for (let i = 1; i <= 3; i++) by(`spine_0${i}`, pelvisQ.clone().slerp(chest, i / 3));
+    by('neck_01', chest.clone().multiply(new THREE.Quaternion().slerp(r.head, 0.4)));
+    by('Head', chest.clone().multiply(r.head));
+    group.updateMatrixWorld(true);
+    for (const [s, k] of [['l', 1], ['r', -1]] as const) {
+      const i = k > 0 ? 1 : 0, L = r.legs[i], hip = local(bone(`thigh_${s}`).getWorldPosition(V()));
+      const target = L.ankle.clone(); target.y += ANKLE - ANKLE_Y;
+      const bend = L.knee.clone().sub(L.hip.clone().lerp(L.ankle, 0.5)); bend.z += 0.02;
+      const leg = ik(hip, target, THIGH, SHIN, bend);
+      toward(`thigh_${s}`, `calf_${s}`, leg.mid.clone().sub(hip)); toward(`calf_${s}`, `foot_${s}`, leg.end.clone().sub(leg.mid));
+      by(`foot_${s}`, L.foot); const toe = new THREE.Euler().setFromQuaternion(L.foot, 'YXZ'); by(`ball_${s}`, E(Math.min(0, toe.x), toe.y, 0));
+      // arms: the collar bones ride the chest, then the arm reaches for the same hand position
+      const a = r.arms[i], cl = bone(`clavicle_${s}`);
+      world.set(cl, chest.clone().multiply(bindQ.get(cl)!)); cl.quaternion.copy(parentQ(cl).clone().invert().multiply(world.get(cl)!)); group.updateMatrixWorld(true);
+      const sh = local(bone(`upperarm_${s}`).getWorldPosition(V()));
+      const wrist = a.hang ? sh.clone().add(a.wrist).sub(a.shoulder).add(V(k * 0.015, 0, 0)) : a.wrist.clone();
+      if (a.hang) wrist.x = k * Math.max(k * wrist.x, her ? 0.245 : 0.262); // hanging hands clear the hips
+      const out = a.elbow.clone().sub(a.shoulder.clone().lerp(a.wrist, 0.5)); if (out.lengthSq() < 1e-5) out.set(k * 0.3, -0.2, -1);
+      const arm = ik(sh, wrist, UPPER, FORE, out);
+      toward(`upperarm_${s}`, `lowerarm_${s}`, arm.mid.clone().sub(sh)); toward(`lowerarm_${s}`, `hand_${s}`, arm.end.clone().sub(arm.mid));
+      const hand = bone(`hand_${s}`); hand.quaternion.copy(bindQ.get(hand.parent!)!.clone().invert().multiply(bindQ.get(hand)!)); world.set(hand, parentQ(hand).clone().multiply(hand.quaternion));
+    }
+    for (const b of fingers) {
+      const s = b.name.endsWith('_l') ? 1 : -1, p = bindQ.get(b.parent!)!, grip = r.arms[s > 0 ? 1 : 0].grip, curl = E(0, 0, -s * (b.name.startsWith('thumb') ? (grip ? 0.3 : 0.12) : grip ? 0.95 : 0.3));
+      b.quaternion.copy(p.clone().invert().multiply(curl).multiply(bindQ.get(b)!));
+    }
+    face(f, blink);
+    group.updateMatrixWorld(true);
+  }
   return {
-    group, pose, play, stroll, strollSpeed,
+    group, pose, play, stroll, strollSpeed, follow, bone,
     /** where his face is, for a camera */
     headAt: (to: THREE.Vector3) => head.getWorldPosition(to).add(V(0, 0.085, 0.02)),
     dispose() { group.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh) m.geometry.dispose(); }); },

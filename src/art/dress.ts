@@ -14,6 +14,7 @@ export interface PartSpec { zone: Zone; y0: number; y1: number; w: number; h: nu
  */
 function skinCanvas(spec: PartSpec, skin: string, female: boolean): HTMLCanvasElement {
   const el = document.createElement('canvas'); el.width = spec.w; el.height = spec.h; const c = el.getContext('2d')!;
+  if (!skin) return el; // no skin asked for: a clear picture, for laying over a body that has its own
   c.fillStyle = skin; c.fillRect(0, 0, spec.w, spec.h);
   if (spec.zone === 'skirt') return el;
   const SHADE = '95,32,18', LIGHT = '255,240,225';
@@ -89,11 +90,14 @@ export function paintCanvas(spec: PartSpec, ops: Op[], skin: string, female = fa
   const el = document.createElement('canvas'); el.width = spec.w; el.height = spec.h; const c = el.getContext('2d')!;
   // the skin itself has some modelling painted on it; anything cut back to skin (necklines, rips, cut-outs) is filled from the same picture so it keeps it
   const bareSkin = skinCanvas(spec, skin, female), skinFill = c.createPattern(bareSkin, 'no-repeat') ?? skin;
-  const colour = (s: string) => (s === SKIN ? skinFill : s);
+  const colour = (s: string) => (s === SKIN ? (skin ? skinFill : '#000') : s);
+  /** on a clear picture, cutting back to skin rubs the cloth out */
+  const cut = (s: string) => { c.globalCompositeOperation = !skin && s === SKIN ? 'destination-out' : 'source-over'; };
   c.drawImage(bareSkin, 0, 0);
   const wrap = (f: (dx: number) => void) => { f(0); f(-spec.w); f(spec.w); };
   for (const o of ops) {
     if (o.z !== spec.zone) continue;
+    cut('col' in o ? o.col : '');
     if (o.k === 'band') {
       const y0 = Math.max(o.y0, spec.y0), y1 = Math.min(o.y1, spec.y1); if (y1 <= y0) continue;
       const ya = row(spec, y1), yb = row(spec, y0), a0 = o.az === undefined ? -180 : o.az - (o.hw ?? 0), a1 = o.az === undefined ? 180 : o.az + (o.hw ?? 0), x0 = px(spec, a0), w = Math.max(1, px(spec, a1) - x0);
@@ -104,8 +108,9 @@ export function paintCanvas(spec: PartSpec, ops: Op[], skin: string, female = fa
       c.fillStyle = colour(o.col); const ry = (o.r / (spec.y1 - spec.y0)) * spec.h, rx = (o.r / (2 * Math.PI * spec.rad)) * spec.w;
       for (const y of o.ys) if (y >= spec.y0 && y <= spec.y1) wrap((dx) => { c.beginPath(); c.ellipse(px(spec, o.az) + dx, row(spec, y), rx, ry, 0, 0, 7); c.fill(); });
     } else if (o.k === 'pat') {
-      const y0 = Math.max(o.y0, spec.y0), y1 = Math.min(o.y1, spec.y1); if (y1 > y0) pattern(c, o.pat, o.col === SKIN ? skin : o.col, o.sz, 0, row(spec, y1), spec.w, row(spec, y0) - row(spec, y1), spec);
+      const y0 = Math.max(o.y0, spec.y0), y1 = Math.min(o.y1, spec.y1); if (y1 > y0 && (skin || o.col !== SKIN)) pattern(c, o.pat, o.col === SKIN ? skin : o.col, o.sz, 0, row(spec, y1), spec.w, row(spec, y0) - row(spec, y1), spec);
     }
   }
+  c.globalCompositeOperation = 'source-over';
   return el;
 }

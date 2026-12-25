@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createMechanic } from './figure.ts';
+import { avatarsReady, createAvatar } from './avatar.ts';
 import { characterOutline, outlineHull, skinnedHull, toon } from './toon.ts';
 import { paintTexture, type PartSpec } from './dress.ts';
 import { createCensor } from './censor.ts';
@@ -29,7 +30,11 @@ const sm = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 -
 const bindInv = (s: number) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(v3(0, 0, s), v3(0, -1, 0), v3(s, 0, 0))).invert();
 
 export type PersonOpts = NonNullable<Parameters<typeof createMechanic>[0]>;
-export function createPerson(opts: PersonOpts = {}) {
+export function createPerson(opts: PersonOpts = {}): Person {
+  // the new bodies once they have loaded (main.ts); the older drawn figure only where they cannot be (the tests run without a browser)
+  return avatarsReady() ? (createAvatar(opts) as unknown as Person) : createDrawnPerson(opts);
+}
+function createDrawnPerson(opts: PersonOpts) {
   const fig = createMechanic(opts), rig = fig.rig, { root, torso } = rig, A = rig.A, B = rig.B, T = rig.T;
   // ---- skeleton
   const mk = (parent: THREE.Object3D) => { const b = new THREE.Bone(); parent.add(b); return b; };
@@ -178,4 +183,4 @@ export function createPerson(opts: PersonOpts = {}) {
     rig, bodyMesh, shellMesh, bones,
   };
 }
-export type Person = ReturnType<typeof createPerson>;
+export type Person = ReturnType<typeof createDrawnPerson>;

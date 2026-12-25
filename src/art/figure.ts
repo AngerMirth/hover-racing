@@ -192,7 +192,7 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
     },
     head: () => head,
     /** the rig's own parts and numbers, for person.ts (the skinned body copies their poses each frame) */
-    rig: { get pelvis() { return pelNow; }, root, torso, legs, arms, A, B, T, get dressed() { return dressed; }, get skin() { return tone.skin; }, get fit() { return fitNow; }, get build() { return bd; } },
+    rig: { get pelvis() { return pelNow; }, root, torso, legs, arms, A, B, T, get dressed() { return dressed; }, get skin() { return tone.skin; }, get fit() { return fitNow; }, get build() { return bd; }, legJ, gear: gearBits, props: [tablet, can, spanner] as THREE.Object3D[], get hair() { return hairG; }, get beard() { return beardG; }, get hairStyle() { return hairNow; }, get beardStyle() { return beardNow; } },
     /** 'low' for a character far from the camera or one of a crowd; 'high' for the player and close shots */
     setDetail, get detail() { return detail; },
     /** the joints in the figure's own frame (+z forward), as last posed: used to check the standing alignment against the plumb line (pose.ts, test/pose.test.ts) */

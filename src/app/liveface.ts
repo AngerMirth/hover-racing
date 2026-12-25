@@ -14,7 +14,7 @@ interface Stand {
   /** can shape its lips as well as open them */
   shapes?: boolean; group: THREE.Object3D; head(to: THREE.Vector3): void; animate(t: number, dt: number, face: FaceParams, blink: number, eye: THREE.Vector3 | null): void }
 const rest = { kind: 'rest' as const };
-const figureStand = (p: ReturnType<typeof actor>): Stand => ({ group: p.group, head: (to) => { p.head().getWorldPosition(to); to.y += 0.12; }, animate: (t, dt, face, blink, eye) => p.animate({ t, dt, seed: 3, speed: 0, phase: 0, lean: 0, armL: rest, armR: rest, look: eye, mood: 'focused', blink, gesture: null, face }) });
+const figureStand = (p: ReturnType<typeof actor>): Stand => ({ shapes: (p as { shapes?: boolean }).shapes, group: p.group, head: (to) => { p.head().getWorldPosition(to); to.y += 0.12; }, animate: (t, dt, face, blink, eye) => p.animate({ t, dt, seed: 3, speed: 0, phase: 0, lean: 0, armL: rest, armR: rest, look: eye, mood: 'focused', blink, gesture: null, face }) });
 const trialStand = (u: ReturnType<typeof createUbc>): Stand => ({ shapes: true, group: u.group, head: (to) => { u.headAt(to); }, animate: (t, _dt, face, blink, eye) => u.pose({ t, speed: 0, phase: 0, face, blink, look: eye }) });
 
 export function createLiveFace() {

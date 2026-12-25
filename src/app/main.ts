@@ -14,6 +14,7 @@ import { type LookTarget, workshopArt } from '../art/workshop.ts';
 import { DIO, MON_BEZEL, SCREEN_H, SCREEN_W, createDiorama } from '../art/diorama.ts';
 import { standingsScreen } from './standscreen.ts';
 import { createHome } from '../art/home.ts';
+import { loadAvatars } from '../art/avatar.ts';
 import { defaultHome, readHomes, type HomeSave } from '../home/grid.ts';
 import { createDecor } from './decor.ts';
 import { createCreator } from './creator.ts';
@@ -88,6 +89,8 @@ const build = () => save.career.team.entries[0].build;
 
 async function start() {
   await Promise.race([Promise.all([document.fonts.load("italic 700 40px 'Chakra Petch'"), document.fonts.load("700 40px 'Chakra Petch'")]), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
+  // the character models come first: every scene builds its people on them
+  await loadAvatars().catch((e) => console.error('character models did not load', e));
   applyTokens(); const stage = createStage(), { renderer, scene, camera } = stage; (window as unknown as { __hover: unknown }).__hover = { renderer, scene };
   // the workshop has two presentations: the 3D diorama (default) and the older 2D illustrated room, switchable on the Saves page for comparison
   const art2d = workshopArt($('shop')), dio = createDiorama(scene, stage.key, build().number), home = createHome(scene);
