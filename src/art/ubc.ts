@@ -292,27 +292,41 @@ function partLips(body: THREE.Mesh, m: Marks): Edges {
 let teethPaint: THREE.CanvasTexture[] | null = null;
 /**
  * A row of teeth painted flat, so two simple bent strips read as teeth: [upper, lower]. Widest at the middle and smaller toward the
- * back, rounded at the biting edge with a little notch between neighbours, pointed at the eye teeth, and shaded round the curve.
+ * back. Each tooth is rounded off by its own shading, parted from its neighbour by a soft seam and a small notch at the biting edge,
+ * with a little gum between them at the top. No outline round a tooth: hard ones looked frightening.
  */
 function teeth(): THREE.CanvasTexture[] {
   return (teethPaint ??= [false, true].map((lower) => {
-    const W = 512, H = 96, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const W = 512, H = 128, c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d')!;
     if (lower) { g.translate(0, H); g.scale(1, -1); } // drawn as an upper row, hanging from the gum, then turned over
-    // one smooth row: the biting edge only hints at where one tooth ends and the next begins
-    const sizes = lower ? [0.8, 0.86, 0.95, 0.9, 0.85] : [1.18, 0.9, 0.92, 0.82, 0.78], unit = W / 2 / sizes.reduce((a, b) => a + b, 0);
+    const sizes = lower ? [0.8, 0.86, 0.95, 0.9, 0.85] : [1.22, 0.94, 0.94, 0.82, 0.78], unit = W / 2 / sizes.reduce((a, b) => a + b, 0);
     const joins = [W / 2]; for (const side of [1, -1]) { let at = 0; for (const size of sizes) { at += size * unit; joins.push(W / 2 + side * at); } }
     joins.sort((a, b) => a - b);
-    const edge = (x: number) => H - 6 - 7 * Math.abs((2 * x) / W - 1) ** 1.5; // the middle teeth reach a little further
-    g.beginPath(); g.moveTo(0, 0); g.lineTo(0, edge(0));
-    for (let i = 1; i < joins.length; i++) { const a = joins[i - 1], b = joins[i]; g.bezierCurveTo(a + (b - a) * 0.12, edge(a) + 5, b - (b - a) * 0.12, edge(b) + 5, b, edge(b)); }
+    const edge = (x: number) => H - 5 - 9 * Math.abs((2 * x) / W - 1) ** 1.5; // the middle teeth reach a little further
+    /** how far the tooth left of join i reaches: the one beside each front tooth is a touch short, the eye tooth comes to a point */
+    const reach = (i: number) => { const n = Math.abs(i - 0.5 - (joins.length - 1) / 2) - 0.5; return n === 1 && !lower ? -5 : n === 2 ? 3 : 0; };
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(0, edge(0) - 9);
+    for (let i = 1; i < joins.length; i++) {
+      const a = joins[i - 1], b = joins[i], w = b - a, low = edge((a + b) / 2) + reach(i) + 3;
+      g.lineTo(a + w * 0.04, edge(a) - 9); g.bezierCurveTo(a + w * 0.1, low, a + w * 0.3, low, (a + b) / 2, low); g.bezierCurveTo(b - w * 0.3, low, b - w * 0.1, low, b - w * 0.04, edge(b) - 9); g.lineTo(b, edge(b) - 9);
+    }
     g.lineTo(W, 0); g.closePath();
-    const down = g.createLinearGradient(0, 0, 0, H);
-    down.addColorStop(0, '#8f7670'); down.addColorStop(0.26, '#c0b0a5'); down.addColorStop(0.46, '#e6ded2'); down.addColorStop(1, '#ebe4d9');
-    g.fillStyle = down; g.fill();
+    g.fillStyle = '#e9e1d4'; g.fill();
     g.globalCompositeOperation = 'source-atop';
-    g.lineCap = 'round';
-    for (const x of joins.slice(1, -1)) { const line = g.createLinearGradient(0, H * 0.35, 0, H); line.addColorStop(0, 'rgba(120,88,80,0)'); line.addColorStop(1, 'rgba(120,88,80,0.34)'); g.strokeStyle = line; g.lineWidth = 3; g.beginPath(); g.moveTo(x, H * 0.35); g.lineTo(x, edge(x) + 2); g.stroke(); }
+    for (let i = 1; i < joins.length; i++) { // each tooth is round: brighter down its middle, greyer toward its neighbours
+      const a = joins[i - 1], b = joins[i], round = g.createLinearGradient(a, 0, b, 0);
+      round.addColorStop(0, 'rgba(118,84,82,0.36)'); round.addColorStop(0.24, 'rgba(150,116,104,0.08)'); round.addColorStop(0.44, 'rgba(255,252,244,0.4)'); round.addColorStop(0.62, 'rgba(255,252,244,0.1)'); round.addColorStop(1, 'rgba(118,84,82,0.36)');
+      g.fillStyle = round; g.fillRect(a, 0, b - a, H);
+    }
+    g.lineCap = 'round'; g.strokeStyle = 'rgba(112,70,68,0.52)'; g.lineWidth = 3.5;
+    for (const x of joins.slice(1, -1)) { g.beginPath(); g.moveTo(x, H * 0.3); g.lineTo(x, edge(x) - 7); g.stroke(); }
+    // the gum: mostly under the lip, coming down to a soft point between each pair
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(0, H * 0.4);
+    for (let i = 1; i < joins.length; i++) { const a = joins[i - 1], b = joins[i]; g.quadraticCurveTo(a + (b - a) * 0.12, H * 0.27, (a + b) / 2, H * 0.27); g.quadraticCurveTo(b - (b - a) * 0.12, H * 0.27, b, H * 0.47); }
+    g.lineTo(W, 0); g.closePath(); g.fillStyle = '#b06466'; g.fill();
+    const under = g.createLinearGradient(0, 0, 0, H * 0.5); under.addColorStop(0, 'rgba(60,20,24,0.6)'); under.addColorStop(0.55, 'rgba(60,20,24,0.28)'); under.addColorStop(1, 'rgba(60,20,24,0)'); // shade from the lip
+    g.fillStyle = under; g.fillRect(0, 0, W, H * 0.5);
     // toward the corners they fall into shadow
     const side = g.createLinearGradient(0, 0, W, 0), dark = (a: number) => `rgba(66,28,28,${a})`;
     side.addColorStop(0, dark(0.78)); side.addColorStop(0.18, dark(0.28)); side.addColorStop(0.34, dark(0)); side.addColorStop(0.66, dark(0)); side.addColorStop(0.82, dark(0.28)); side.addColorStop(1, dark(0.78));
