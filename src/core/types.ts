@@ -69,10 +69,12 @@ export interface Team { id: string; name: string; entries: CarEntry[] } // playe
 
 export interface RaceFormat { kind: 'sprint' | 'endurance' | 'qualifying'; laps: number; trackId: string }
 /** How one driver feels about another (0..1, 0.5 neutral). Rivals consult this when deciding whether to challenge. Filled in by the relationship system later. */
-export interface RaceRelation { from: string; to: string; regard: number; respect: number }
+export interface RaceRelation { from: string; to: string; regard: number; respect: number; /** how much air they leave (1 = as for anyone) and how hard they contest every corner (0..1) */ room?: number; fight?: number }
 /** cars are in grid order (first = pole). */
-export interface RaceEntry { format: RaceFormat; cars: CarEntry[]; drivers: DriverProfile[]; seed: number; relations?: RaceRelation[] }
-export interface RaceEvent { time: number; kind: string; cars: string[]; detail?: string; /** for a contact: the car that drove into the other */ by?: string }
+export interface RaceEntry { format: RaceFormat; cars: CarEntry[]; drivers: DriverProfile[]; seed: number; relations?: RaceRelation[]; /** two drivers whose time spent running together is counted (the player and their rival) */ watch?: [string, string] }
+export interface RaceEvent { time: number; kind: string; cars: string[]; detail?: string; /** for a contact: the car that drove into the other */ by?: string; /** for a contact: how the two stood the instant before (see race/judge.ts) */ snap?: ContactSnap }
+/** `gap`: metres the first car is ahead along the road; `side`: metres it is to one side; `v`: speeds; `toward`: how fast each was moving sideways into the other; `loose`: already out of control */
+export interface ContactSnap { gap: number; side: number; v: [number, number]; toward: [number, number]; loose: [boolean, boolean] }
 export interface RaceReport { order: string[]; events: RaceEvent[] }
 
 export interface CareerState {

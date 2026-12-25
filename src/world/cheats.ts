@@ -3,6 +3,9 @@
  * a player would have got by playing there: races are decided by the same simulation the other leagues use, and pay, bills, loans and seasons follow as usual.
  */
 import { rivalPace } from '../core/adaptive.ts';
+import { bondOf, newBond, remember } from './people.ts';
+import { type Topic, quietTopic, ring, EXCHANGES } from './calls.ts';
+import { moodOf } from './people.ts';
 import { advance, currentSeason, nextRound, playerLeague } from './advance.ts';
 import { playRound, simulateLeagueRound } from './simulate.ts';
 import { FEUD } from './rival.ts';
@@ -100,4 +103,22 @@ export function crashBill(save: SaveGame): string {
 export function setPace(save: SaveGame, index: number): string {
   save.career.adapt = { index };
   return `The field now treats you as ${index ? `${Math.round(index * 100)}% quicker than the reference driver` : 'a new driver'}: the best rival aims for ${Math.round(rivalPace(index, save.career.league, 1) * 1000) / 10}% of the reference lap.`;
+}
+
+/** the rival rings about something that "happened": the memory is added as if it had, then the call */
+export function rivalCall(save: SaveGame, what: Topic | 'quiet'): string {
+  const w = save.world!, b = bondOf(w, w.rivalId!), at = { season: currentSeason(w).year, round: 'Testing round', circuit: 'Kestrel Ridge' };
+  delete b.call; delete b.talked;
+  const kind = what === 'blame' ? { fault: 'you' as const } : what === 'unsure' ? { fault: 'unsure' as const } : what === 'sorry' || what === 'shrug' ? { fault: 'them' as const } : null;
+  const m = kind ? remember(b, { kind: 'contact', heavy: true, ...kind, ...at }) : what === 'clean' ? remember(b, { kind: 'cleanFight', fault: 'none', ...at }) : what === 'gloat' ? remember(b, { kind: 'theyBeat', fault: 'none', ...at }) : what === 'sore' ? remember(b, { kind: 'youBeat', fault: 'none', ...at }) : undefined;
+  let topic: Topic = what === 'quiet' ? quietTopic(moodOf(b)) : what === 'sorry' && moodOf(b) === 'bitter' ? 'shrug' : what;
+  if (!ring(w, topic, m?.id)) { b.said = b.said.filter((id) => !EXCHANGES.some((e) => e.id === id && e.topic === topic)); ring(w, topic, m?.id); } // testing may hear them again
+  return 'Your rival is calling.';
+}
+export function rivalFeels(save: SaveGame, how: 'bitter' | 'warm' | 'fresh' | 'week'): string {
+  const w = save.world!, b = bondOf(w, w.rivalId!);
+  if (how === 'fresh') { (w.bonds ??= {})[w.rivalId!] = newBond(currentSeason(w).year); return 'The rivalry is back to how a career starts.'; }
+  if (how === 'week') { delete b.talked; return 'You can ring them again.'; }
+  Object.assign(b.feel, how === 'bitter' ? { resentment: 85, trust: 5, friendship: 8, respect: 30 } : { resentment: 8, trust: 72, friendship: 68, respect: 72 });
+  return how === 'bitter' ? 'They are furious with you. Expect no room.' : 'You are on good terms. Expect a clean fight.';
 }

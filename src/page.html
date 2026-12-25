@@ -108,7 +108,7 @@ body { background:#0c0f14; }
 .hot[aria-pressed=true]::before { animation:none; }
 @keyframes ping { 0% { box-shadow:0 0 0 0 rgba(226,163,54,.55); } 80%,100% { box-shadow:0 0 0 .6em rgba(226,163,54,0); } }
 #shop.inspect .hot { display:none; }
-#cashnow, #sponsorbtn { color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 13px var(--display); letter-spacing:.06em; background:none !important; border:0 !important; padding:2px 4px !important; cursor:pointer; text-transform:none; } #cashnow:hover, #sponsorbtn:hover { color:var(--k-accent); } #sponsorbtn.alert::after { content:""; display:inline-block; width:8px; height:8px; margin-left:5px; border-radius:50%; background:var(--k-accent); vertical-align:middle; } #cashnow.neg { color:#ff8a7a; }
+#cashnow, #sponsorbtn, #phonebtn { color:var(--k-text); paint-order:stroke fill; -webkit-text-stroke:4px var(--ink); font:700 13px var(--display); letter-spacing:.06em; background:none !important; border:0 !important; padding:2px 4px !important; cursor:pointer; text-transform:none; } #cashnow:hover, #sponsorbtn:hover, #phonebtn:hover { color:var(--k-accent); } #sponsorbtn.alert::after, #phonebtn.alert::after { content:""; display:inline-block; width:8px; height:8px; margin-left:5px; border-radius:50%; background:var(--k-accent); vertical-align:middle; } #cashnow.neg { color:#ff8a7a; }
 #hot-fin { display:none; } #shop[data-gate="1"][data-focus="office"]:not(.inspect) #hot-fin { display:block; }
 /* part comparison card */
 #cmp { position:fixed; z-index:80; width:min(300px,86vw); padding:12px 14px; background:rgba(17,21,28,.98); border:1px solid var(--k-line2); border-left:3px solid var(--k-accent); box-shadow:0 10px 30px rgba(0,0,0,.55); color:var(--k-text); font:13px/1.35 var(--body,system-ui); pointer-events:none; } #cmp[hidden] { display:none; }
@@ -176,6 +176,15 @@ body { background:#0c0f14; }
 
 /* ---- Step 5: the page and the race HUD follow the car's language: dark graphite panels, a hard ink edge, amber accent, inked lettering ---- */
 :root { --ink:#14121f; }
+#phonebtn.alert { color:var(--k-accent); }
+#phone { position:fixed; inset:0; z-index:74; display:grid; place-items:center; background:rgba(6,8,12,.66); color:var(--k-text); } #phone[hidden], #phone [hidden] { display:none !important; }
+#phone .ph { width:min(560px,92vw); max-height:90vh; overflow:auto; box-sizing:border-box; display:grid; gap:12px; padding:16px 18px; }
+#phone .ph-who { display:flex; gap:14px; align-items:center; } #phone .ph-face canvas { width:96px; height:96px; border:1px solid var(--k-line2); border-radius:2px; display:block; } #phone .ph-who b { display:block; font:700 18px var(--display); letter-spacing:.06em; } #phone .ph-who small { color:var(--k-dim); font-size:12px; letter-spacing:.1em; text-transform:uppercase; }
+#phone .ph-line { margin:0; font-size:17px; line-height:1.45; } #phone .ph-replies { display:grid; gap:8px; }
+#phone button { display:flex; gap:10px; align-items:baseline; text-align:left; font:15px/1.4 var(--body); color:var(--k-text); background:#1c2330; border:1px solid var(--k-line2); border-radius:2px; padding:9px 12px; cursor:pointer; box-shadow:none; }
+#phone button:hover { background:#273041; border-color:#8795ad; transform:none; } #phone button:focus-visible { outline:2px solid var(--k-accent); outline-offset:1px; } #phone button.primary { background:var(--k-accent); border-color:var(--k-accent); color:#16110a; font-weight:700; } #phone button.quiet { color:var(--k-dim); }
+#phone button i { flex:0 0 58px; font:700 11px var(--display); font-style:normal; letter-spacing:.1em; text-transform:uppercase; color:var(--k-accent); }
+#hb-ties .rivalpage { display:flex; gap:14px; flex-wrap:wrap; } #hb-ties .rivalpage canvas { width:96px; height:96px; border:1px solid var(--k-line); } #hb-ties .rivalpage > div { flex:1; min-width:220px; font-size:14px; line-height:1.5; } #hb-ties .rivalpage p { margin:0 0 6px; } #hb-ties .rivalpage ul { margin:0 0 8px; padding-left:18px; color:var(--k-dim); font-size:13px; } #hb-ties .rivalpage h4 { margin:8px 0 4px; font:700 11px var(--display); letter-spacing:.14em; text-transform:uppercase; color:var(--k-dim); }
 #handbook { position:fixed; inset:0; z-index:75; display:grid; place-items:center; background:rgba(6,8,12,.66); color:var(--k-text); } #handbook[hidden], #handbook [hidden] { display:none !important; }
 #handbook .fw { width:min(1100px,88vw); height:min(760px,84vh); min-width:0; box-sizing:border-box; display:flex; flex-direction:column; gap:10px; padding:14px 18px; }
 #handbook .fh { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; } #handbook .fh h2 { margin:0; font-size:18px; }
@@ -336,7 +345,7 @@ body { background:#0c0f14; }
 #debug button:hover { background:#273041; border-color:#8795ad; } #debug button[aria-pressed=true] { background:#3b2f19; border-color:#e2a336; } #debug button.armed { background:#7a2a22; border-color:#e0604f; }
 #debug .dbg-hint, #dbg-note { font-size:11.5px; color:#8c98ac; margin:10px 0 0; } #dbg-note:empty { display:none; } #dbg-note { color:#ffd27a; }
 #dock[hidden] { display:none; }
-#shop.inspect #roombar > :not(#cashnow, #sponsorbtn), #shop.inspect #roomchips, #shop.inspect #bubble { display:none; }
+#shop.inspect #roombar > :not(#cashnow, #sponsorbtn, #phonebtn), #shop.inspect #roomchips, #shop.inspect #bubble { display:none; }
 /* after a race: the scene, the card and the words, nothing else */
 body.aftering :is(#shop .hot, #roombar, #roomchips, #dock, #hint, #talk, #bubble, #drawer) { display:none !important; }
 #after { position:absolute; inset:0; z-index:6; pointer-events:none; }
@@ -434,7 +443,7 @@ body:has(#standwin:not([hidden])) :is(#shop .hot, #roombar, #roomchips, #dock, #
     <div id="shopcar"></div>
     <div id="bubble" role="status" aria-live="polite"></div>
     <div id="ui">
-      <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="cashnow" title="Open the finances">$0</button><button id="sponsorbtn" title="Sponsorship deals and offers">Sponsors</button><button id="gohome" hidden title="Walk around your place">Go home</button></div>
+      <div id="roombar"><button id="roomback" hidden>&#9666; Whole facility</button><span id="roomtitle"></span><button id="cashnow" title="Open the finances">$0</button><button id="sponsorbtn" title="Sponsorship deals and offers">Sponsors</button><button id="phonebtn" title="Calls with the people in your life">Phone</button><button id="gohome" hidden title="Walk around your place">Go home</button></div>
       <div id="roomchips"></div>
       <div id="homeui" hidden><button id="homeback">&#9666; Back to HQ</button><button id="homedeco">Decorate</button><button id="homechar">Character</button><span id="hometitle"></span><span id="homehint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <kbd>Shift</kbd> brisk <kbd>E</kbd> use</span></div><button id="homeprompt" hidden></button>
       <div id="creator" hidden></div>
@@ -495,7 +504,7 @@ body:has(#standwin:not([hidden])) :is(#shop .hot, #roombar, #roomchips, #dock, #
         <h2>Save backup</h2>
         <p class="note">There is no automatic save. A backup is plain text you can store anywhere and paste back.</p>
         <textarea id="backup" aria-label="Save backup text" spellcheck="false"></textarea>
-        <div class="row"><button id="copy">Copy backup</button><button id="restore">Load pasted backup</button></div>
+        <div class="row"><button id="copy">Copy backup</button><button id="restore">Load pasted backup</button><button id="loadlast" title="Throw away everything since your last save">Load last save</button></div>
         <p id="savemsg" aria-live="polite"></p>
       </div>
     </div>

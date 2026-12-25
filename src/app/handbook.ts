@@ -4,10 +4,11 @@
  */
 import type { SaveGame } from '../core/types.ts';
 import { knownTies, type How } from '../world/ties.ts';
+import { rivalPage } from '../world/notebook.ts';
 import { topics } from './tutorials.ts';
 import { paintPrefs } from './prefs.ts';
 
-export interface HandbookDeps { save(): SaveGame; write(): void; opened(): void; closed(): void; replay(): void; racing(): boolean }
+export interface HandbookDeps { save(): SaveGame; write(): void; opened(): void; closed(): void; replay(): void; racing(): boolean; rivalFace(): HTMLCanvasElement | null }
 const HOW: Record<How, string> = { public: 'Public knowledge', yours: 'You know first hand', rumour: 'Rumour' };
 
 export function createHandbook(d: HandbookDeps) {
@@ -42,6 +43,16 @@ export function createHandbook(d: HandbookDeps) {
   }
   function relationships() {
     const host = $('hb-ties'); host.replaceChildren();
+    const r = rivalPage(d.save());
+    if (r) {
+      const sec = mk('section'), page = mk('div', 'rivalpage'), text = mk('div'), pic = d.rivalFace();
+      sec.append(mk('h3', '', `Your rival: ${r.name}`)); if (pic) page.append(pic);
+      for (const line of r.standing) text.append(mk('p', '', line));
+      if (r.mechanic) text.append(mk('p', 'dim', `Your mechanic: “${r.mechanic}”`));
+      if (r.last) text.append(mk('h4', '', 'The last thing they said to you'), mk('p', '', `“${r.last}”`));
+      const list = mk('ul'); for (const m of r.memories) list.append(mk('li', '', m));
+      text.append(mk('h4', '', 'What you remember'), list); page.append(text); sec.append(page); host.append(sec);
+    }
     for (const g of knownTies(d.save())) {
       const sec = mk('section'); sec.append(mk('h3', '', g.title));
       if (!g.ties.length) sec.append(mk('p', 'dim', g.empty));

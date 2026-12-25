@@ -59,6 +59,9 @@ const WHERE_ICON: Record<WhereKind, string> = {
 import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
 import { HEAVY, noteClashes } from '../world/rival.ts';
+import { createPhone } from './phone.ts';
+import { afterRace } from '../world/calls.ts';
+import { incidents, worst } from '../race/judge.ts';
 import * as cheats from '../world/cheats.ts';
 import { addRepairs, ensureAssets, ensureEcon, nextBill, settleTerms, syncMoney, accessOf, crewOf, payDay, raceFacts, reportLine, moneyWarnings, endingDeals } from '../world/finance.ts';
 import { createCompare, withPart } from './compare.ts';
@@ -104,7 +107,7 @@ async function start() {
   const input = createInput({ ride: () => { if (race) return race.cycleRide(nextRide); save.settings.rideHeight = nextRide(save.settings.rideHeight); markDirty(); hud(); }, pause: () => setPause(!paused), paused: () => paused, pit: () => race?.togglePit() });
   // the Handbook holds the game still while it is open, and gives it back as it found it
   const book = createHandbook({
-    save: () => save, write: () => void doSave(), replay: () => startStory(), racing: () => !!race,
+    save: () => save, write: () => void doSave(), replay: () => startStory(), racing: () => !!race, rivalFace: () => { const b = save.world?.rivalId ? save.world.bonds?.[save.world.rivalId] : null; return rivalFace(b && b.feel.resentment >= 55 ? 'angry' : 'calm'); },
     opened: () => { paused = true; race?.pause(true); input.clear(); homeKeys.clear(); },
     closed: () => { if ($('pause').hidden) { paused = false; race?.pause(false); } else $('resume').focus(); },
   });
@@ -168,12 +171,22 @@ async function start() {
   let pendingRepair: Broken | null = null, seenFor = 0;
   function noteRepair(d: Damage) { const b = brokenParts(d); if (b.emitters || b.lost.length || b.hurt.length || b.control || b.engines) pendingRepair = mergeBroken(pendingRepair, b); }
   const cmp = createCompare((b) => { const ac = accessOf(save); return { cost: costOf(shortfall(b, stockOf(assets().owned, ac)), ac), running: runningPerRace(b, ac.cuts) }; });
+  const portraits = createPortraits(renderer);
   const spons = createSponsors({
     save: () => save,
     changed(said) { markDirty(); refresh(); updateIfAway(); if (said) say({ text: said, mood: 'focused', gesture: 'nod' }, { look: 'viewer' }); },
     news: () => moneyNews, seen: () => (moneyNews = []),
-    face: createPortraits(renderer),
+    face: portraits,
   });
+  const rivalLook = () => (save.story?.rivalLook ? readLook(save.story.rivalLook) : RIVALS[0].look);
+  const rivalFace = (mood: 'angry' | 'calm') => { const l = rivalLook(); return portraits.person(`${JSON.stringify(l)}|${mood}`, l, mood === 'angry' ? 'unimpressed' : 'pleased'); };
+  const phone = createPhone({
+    save: () => save, face: rivalFace, changed: () => { markDirty(); ringMark(); },
+    opened: () => { input.clear(); homeKeys.clear(); }, closed: () => ringMark(),
+  });
+  /** the phone button says when someone is trying to reach you */
+  function ringMark() { const on = phone.waiting(); $('phonebtn').classList.toggle('alert', on); $('phonebtn').textContent = on ? 'Phone · calling' : 'Phone'; }
+  $('phonebtn').onclick = () => { $('phonebtn').blur(); phone.open(); };
   const updateIfAway = () => { if (atEvent()) updateApprove(); };
   const openSponsors = () => { fin.close(); spons.open(); };
   const fin = createFinance({
@@ -346,7 +359,9 @@ async function start() {
     return { layout, laps: (window as unknown as { __hover: { laps?: number } }).__hover.laps ?? nr.round.laps, seed, index, field, season: { onRace: ({ order, dnf, repairs, dmg, sim }: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage; sim?: RaceState }) => {
       if (dmg) noteRepair(dmg);
       const table = () => leagueStandings(save.world!, currentSeason(save.world!), lid), had = table().find((x) => x.driverId === me)?.points ?? 0;
-      const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; if (sim) noteClashes(save.world, me, sim.events); const fixed = repairs && repairs.cost > 0 ? addRepairs(save, yr, nr.round.id, repairs.cost) : { billed: 0, covered: 0 };
+      const r = playRound(save.world!, { [lid]: { order, dnf } }); save.world = r.world; if (sim) { noteClashes(save.world, me, sim.events); const rid = save.world.rivalId!, theirs = order.indexOf(rid) + 1;
+        afterRace(save.world, { circuit: layout.name, round: nr.round.name, together: sim.cars.some((c) => c.id === rid) ? { incident: worst(incidents(sim.events, me, rid)), watched: sim.watched, place: order.indexOf(me) + 1 || null, theirPlace: theirs || null } : null }); }
+      const fixed = repairs && repairs.cost > 0 ? addRepairs(save, yr, nr.round.id, repairs.cost) : { billed: 0, covered: 0 };
       const pay = sim ? payDay(save, nr.round.id, raceFacts(sim, me, grid || sim.cars.length), yr) : null; markDirty();
       const rows = leagueStandings(r.world, currentSeason(r.world), lid), at = rows.findIndex((x) => x.driverId === me);
       if (sim) { // kept for the scene after the race
@@ -391,8 +406,10 @@ async function start() {
     after.podium?.dispose(); after = null; panelAfter.close(); dio.setGuests(null); document.body.classList.remove('aftering'); camera.clearViewOffset();
     for (const a of cheers) a.pause(); cheers = [];
     if (quiet) return;
-    rebuild(); show(); shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); checkFolded();
+    rebuild(); show(); shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); checkFolded(); ringAfter();
   }
+  /** they chase you: home from a race, the phone goes */
+  function ringAfter() { ringMark(); if (phone.waiting() && !save.econ?.folded) phone.open(); }
   /** a face and overalls for a driver we have no portrait of, the same every time for the same person */
   function strangerLook(id: string) {
     const h = (k: number, n: number) => (hash(k, 7, id) >>> 0) % n, f2 = h(1, 2) === 1, suits = [['#b8433a', '#7e2b25'], ['#2f7d6b', '#1e544a'], ['#6b55a8', '#47386f'], ['#c07a22', '#875314'], ['#3d6fb4', '#294d80'], ['#4a5262', '#2c3240']];
@@ -625,7 +642,7 @@ async function start() {
   }
   /** wherever this save had got to in the opening */
   const resumeStory = () => { if (save.story?.step === 'setup') openSetup(); else if (save.story?.step === 'race') startStory(); };
-  function leave() { if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(); if (was) shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); if (was && pendingAfter) { const p = pendingAfter; pendingAfter = null; openAfter(p.f, p.dmg); } else checkFolded(); }
+  function leave() { if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(); if (was) shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); if (was && pendingAfter) { const p = pendingAfter; pendingAfter = null; openAfter(p.f, p.dmg); } else { checkFolded(); if (was) ringAfter(); } }
   function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(renderScale()); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
@@ -682,9 +699,17 @@ async function start() {
   async function doSave() { save.savedAt = Date.now(); dirty = false; backup.value = JSON.stringify(save); $('savestate').textContent = 'Saving…'; const m = await write(save); note(m); $('savestate').textContent = m.startsWith('Could not') ? 'Not saved' : 'Saved'; }
   $('savebtn').onclick = doSave;
   $('copy').onclick = async () => { backup.value = JSON.stringify(save); try { await navigator.clipboard.writeText(backup.value); note('Backup copied. Paste it into a text file to keep it.'); } catch { backup.select(); note('Copy is blocked here. The text is selected: press Ctrl+C or Cmd+C.'); } };
-  $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = ensureWorld(s); moneyNews = []; markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); };
+  $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = ensureWorld(s); moneyNews = []; markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); ringMark(); };
+  // reloading is allowed: back to the last save, after a second click to be sure
+  let sure = 0;
+  $('loadlast').onclick = async () => {
+    if (Date.now() - sure > 6000) { sure = Date.now(); return note('Anything since your last save will be lost. Press again to load it.'); }
+    sure = 0; const a = readLocal(), b = await readCloud(), s = a && b ? (a.savedAt >= b.savedAt ? a : b) : a ?? b;
+    if (!s) return note('There is no save to load yet.');
+    clearScreen(); save = ensureWorld(s); moneyNews = []; dirty = false; moneyTick(); refresh(); toHq(); ringMark(); backup.value = JSON.stringify(save); $('savestate').textContent = 'Save loaded'; note('Your last save is loaded.');
+  };
 
-  $('loading').hidden = true; show(); modeUi(); moneyTick(); refresh(); backup.value = JSON.stringify(save); checkFolded();
+  $('loading').hidden = true; show(); modeUi(); moneyTick(); refresh(); backup.value = JSON.stringify(save); checkFolded(); ringMark();
   if (!ensureEcon(save).contracts.length && !moneyNews.length) say({ text: 'We have no sponsors signed. The Sponsors button by the cash shows who is offering.', mood: 'focused', gesture: 'nod' }, { look: 'viewer' });
   $('savestate').textContent = save.savedAt ? 'Save loaded' : 'New game';
   // somebody with nothing kept here waits a moment, covered, while their account is checked
@@ -712,7 +737,7 @@ async function start() {
   function clearScreen() {
     starting++; closeAfter(true); $('racecard').hidden = true; qualiOpen = false; story = null; setup.close(); $('newcareer').hidden = true;
     if (race) { race.dispose(); race = null; $('race').hidden = true; seasonRace = false; }
-    setPause(false); closeStandings(true); fin.close(); spons.close(); if (homeOn) setHome(false);
+    setPause(false); closeStandings(true); fin.close(); spons.close(); phone.close(); if (homeOn) setHome(false);
     openPanel(null); confP = 0; awayAtHq = false;
   }
   const toHq = () => { clearScreen(); awayAtHq = atWeekend(); show(); modeUi(); setFocus(null); };
@@ -738,12 +763,14 @@ async function start() {
   }
   const practice = (qual: boolean) => { clearScreen(); if (!nextRound(save.world!)) { dbgNote('The season is over: there is no next round.'); return; } show(); go(false, true, qual, true); };
   const testRun = (circuit: number, ai = false) => { clearScreen(); show(); modeUi(); testCircuit = circuit; go(ai); };
+  const CALLS: [string, Parameters<typeof cheats.rivalCall>[1]][] = [['You hit them', 'blame'], ['Nobody sure', 'unsure'], ['They hit you', 'sorry'], ['Clean fight', 'clean'], ['They beat you', 'gloat'], ['You beat them', 'sore'], ['Quiet week', 'quiet']];
   const PLACES: [string, [string, () => void][]][] = [
     ['HQ', [['Whole HQ', toHq], ['Garage', () => toRoom('garage')], ['Staff room', () => toRoom('staff')], ['Inventory', () => toRoom('inventory')], ['Office', () => toRoom('office')], ['R&D lab', () => toRoom('lab')], ['Home', () => { toHq(); setHome(true); }]]],
     ['Garage screens', [['Configure car', () => { toGarage(); openPanel('configure'); }], ['Standings', () => { toGarage(); openStandings(); }]]],
     ['Race weekend', [['Trackside garage', () => toTrack()], ['Practice qualifying', () => practice(true)], ['Practice race', () => practice(false)], ['After a race: podium', () => sampleAfter(2)], ['After a race: garage', () => sampleAfter(7)]]],
     ['Test runs', [['Drive: Kestrel Ridge', () => testRun(0)], ['Drive: Proving Loop', () => testRun(1)], ['AI drives: Kestrel', () => testRun(0, true)], ['AI drives: Proving', () => testRun(1, true)]]],
     ['The opening', [['Create driver and rival', openSetup], ['Opening race', () => startStory()], ['Crash cut-scene', () => startStory(true)]]],
+    ['Rival calls', CALLS.map(([label, topic]): [string, () => void] => [label, () => { if (!save.world) return; toHq(); const said = cheats.rivalCall(save, topic); markDirty(); ringMark(); if (phone.waiting()) phone.open(); else { dbgOpen(true); dbgNote(said); } }])],
     ['Other', [['Handbook', () => { dbgOpen(false); book.open(); }]]],
   ];
   // things that take many races to reach (testing only): each runs the real rules, then the panel stays open to say what happened
@@ -753,6 +780,7 @@ async function start() {
     ['Sponsors and people', [['Reach Partner', () => cheats.toPartner(save)], ['Offer extensions', () => cheats.offerExtensions(save)], ['Known as clean', () => cheats.setImage(save, 0.9)], ['Known as rough', () => cheats.setImage(save, -0.9)], ['Start a feud', () => cheats.startFeud(save)]]],
     ['Money trouble', [['Go broke', () => cheats.goBroke(save)]]],
     ['Damage cover', [['Cover every race', () => cheats.signCover(save, 'cover')], ['Season pool', () => cheats.signCover(save, 'pool')], ['Bad crash bill', () => cheats.crashBill(save)]]],
+    ['Rival feelings', [['Make them bitter', () => cheats.rivalFeels(save, 'bitter')], ['Make them warm', () => cheats.rivalFeels(save, 'warm')], ['Start afresh', () => cheats.rivalFeels(save, 'fresh')], ['New week (can call again)', () => cheats.rivalFeels(save, 'week')]]],
     ['Rival pace', [['New driver', () => cheats.setPace(save, 0)], ['Quick driver', () => cheats.setPace(save, 0.08)], ['Very quick', () => cheats.setPace(save, 0.16)], ['Flat out', () => cheats.setPace(save, ADAPT.cap)]]],
   ];
   for (const [title, list] of SHORTCUTS) {

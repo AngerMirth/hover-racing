@@ -1,13 +1,13 @@
 import { PAR_LEVEL } from './pace.ts';
 import { engineRisk } from '../core/parts.ts';
 // Deterministic race simulation. No graphics, no career access: RaceEntry in, RaceReport out.
-import type { DriverProfile, RaceEntry, RaceEvent, RaceReport, RideHeight, DriverAssistSpec } from '../core/types.ts';
+import type { ContactSnap, DriverProfile, RaceEntry, RaceEvent, RaceReport, RideHeight, DriverAssistSpec } from '../core/types.ts';
 import { GRAVITY, carStats, handlingAt, type CarStats } from '../core/stats.ts';
 import { RIDE } from '../core/build.ts';
 import type { CarBuild } from '../core/types.ts';
 import { FADED, engineSide, type Damage, type Hit, aeroTough, damagedStats, grind, newDamage, repairPlan, rollHit } from './damage.ts';
 import { PIT, type PitState, lateralRange, pitNear, pitOnRoad, pitService, zoneD } from './pit.ts';
-import { type Track, groundHeight, halfAt, project, roughness, surfaceHeight, elevAt } from './track.ts';
+import { type Track, groundHeight, halfAt, project, roughness, surfaceHeight, elevAt, sampleAt } from './track.ts';
 
 export const STEP = 1 / 60;
 export const MIN_CLEARANCE = 0.36;
@@ -51,7 +51,7 @@ export interface CarState {
 export function applyDamage(c: CarState) { const d = damagedStats(c.build, c.dmg); c.stats = d.stats; c.pull = d.pull; }
 export interface RaceState {
   track: Track; laps: number; flying: boolean; seed: number; time: number; countdown: number; cars: CarState[]; events: RaceEvent[];
-  finishOrder: string[]; touch: Map<string, number>; profiles: Record<string, DriverProfile>; relations: Map<string, { regard: number; respect: number }>;
+  finishOrder: string[]; touch: Map<string, number>; profiles: Record<string, DriverProfile>; relations: Map<string, { regard: number; respect: number; room?: number; fight?: number }>; watch?: [string, string]; watched: number;
   /** a staged race (the opening): nothing breaks, and there is no race control (no catch-up aid, no track limits) */
   exhibition?: boolean;
 }
@@ -94,8 +94,8 @@ export function createRace(entry: RaceEntry, track: Track): RaceState {
       (c.faults ??= []).push({ i, to: u < risk.fail ? 0 : FADED, at: (0.1 + 0.75 * noise(entry.seed, 4600 + n * 10 + i)) * entry.format.laps * track.length });
     }
   });
-  const relations = new Map((entry.relations ?? []).map((x) => [`${x.from}>${x.to}`, { regard: x.regard, respect: x.respect }] as const));
-  return { flying: entry.format.kind === 'qualifying', track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3.2 + 0.8 * noise(entry.seed, 91), cars, events: [], finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
+  const relations = new Map((entry.relations ?? []).map((x) => [`${x.from}>${x.to}`, { regard: x.regard, respect: x.respect, room: x.room, fight: x.fight }] as const));
+  return { flying: entry.format.kind === 'qualifying', track, laps: entry.format.laps, seed: entry.seed, time: 0, countdown: 3.2 + 0.8 * noise(entry.seed, 91), cars, events: [], watch: entry.watch, watched: 0, finishOrder: [], touch: new Map(), profiles: Object.fromEntries(entry.drivers.map((d) => [d.id, d])), relations };
 }
 
 /**
@@ -156,6 +156,10 @@ export function step(r: RaceState, commands: Commands[], dt = STEP) {
     r.events.push({ time: r.time, kind: 'engine', cars: [c.id], detail: `${engineSide(c.build, f.i)} engine ${f.to > 0 ? 'losing power' : 'has failed'}` });
   }
   collide(r, dt);
+  if (r.watch && r.countdown <= 0 && r.time > 15) { // time the two spend racing each other, for what they remember afterwards
+    const a = r.cars.find((c) => c.id === r.watch![0]), b = r.cars.find((c) => c.id === r.watch![1]);
+    if (a && b && !a.finished && !b.finished && !a.pit && !b.pit && Math.abs(a.progress - b.progress) < 12) r.watched += dt;
+  }
 }
 
 // ---- contact between cars -------------------------------------------------------------
@@ -179,6 +183,11 @@ function hurt(r: RaceState, c: CarState, hit: Hit) {
   if (!what.length) return; applyDamage(c);
   for (const w of what) r.events.push({ time: r.time, kind: 'damage', cars: [c.id], detail: w });
 }
+function snapOf(r: RaceState, a: CarState, b: CarState, v: number[]): ContactSnap {
+  const ta = sampleAt(r.track, a.s), tb = sampleAt(r.track, b.s), len = r.track.length, to = Math.sign(b.lat - a.lat) || 1;
+  return { gap: ((((a.s - b.s + len / 2) % len) + len) % len) - len / 2, side: a.lat - b.lat, v: [Math.hypot(v[0], v[1]), Math.hypot(v[2], v[3])],
+    toward: [(v[0] * ta.tz - v[1] * ta.tx) * to, -(v[2] * tb.tz - v[3] * tb.tx) * to], loose: [a.spin > 0 || a.slide > 0.45, b.spin > 0 || b.slide > 0.45] };
+}
 function collide(r: RaceState, dt: number) {
   for (const [k, v] of r.touch) { if (v - dt <= 0) r.touch.delete(k); else r.touch.set(k, v - dt); }
   const cs = r.cars, upsetShake = new Float64Array(cs.length), upsetYaw = new Float64Array(cs.length), grindLat = new Float64Array(cs.length), grindLev = new Float64Array(cs.length), grindOn = new Uint8Array(cs.length);
@@ -186,7 +195,7 @@ function collide(r: RaceState, dt: number) {
     const a = cs[i], b = cs[j];
     if (Math.abs(a.x - b.x) > 7 || Math.abs(a.z - b.z) > 7 || Math.abs(a.y - b.y) > 1.1) continue;
     const ma = a.stats.mass, mb = b.stats.mass, ia = ma * INERTIA, ib = mb * INERTIA;
-    const fax = Math.sin(a.heading), faz = Math.cos(a.heading), fbx = Math.sin(b.heading), fbz = Math.cos(b.heading);
+    const fax = Math.sin(a.heading), faz = Math.cos(a.heading), fbx = Math.sin(b.heading), fbz = Math.cos(b.heading), before = [a.vx, a.vz, b.vx, b.vz];
     for (const oa of OFFSETS) for (const ob of OFFSETS) {
       let dx = b.x + fbx * ob - (a.x + fax * oa), dz = b.z + fbz * ob - (a.z + faz * oa); const d = Math.hypot(dx, dz);
       if (d >= CAR_R * 2) continue;
@@ -221,7 +230,7 @@ function collide(r: RaceState, dt: number) {
       for (const [idx, c, nx, nz, ffx, ffz, lv] of [[i, a, dx, dz, fax, faz, la], [j, b, -dx, -dz, fbx, fbz, lb]] as const) { const lat = nx * ffz - nz * ffx; if (Math.abs(lat) > 0.6 && !c.airborne) { grindOn[idx] = 1; grindLat[idx] = lat; grindLev[idx] = lv; } }
       const key = `${i}-${j}`;
       if (power > 1.2 && !r.touch.has(key)) {
-        r.touch.set(key, 0.4); r.events.push({ time: r.time, kind: 'contact', cars: [a.id, b.id], detail: power.toFixed(1), by: (vax + vbx) * dx + (vaz + vbz) * dz > 0 ? a.id : b.id }); // whoever was moving into the other
+        r.touch.set(key, 0.4); r.events.push({ time: r.time, kind: 'contact', cars: [a.id, b.id], detail: power.toFixed(1), snap: snapOf(r, a, b, before), by: (vax + vbx) * dx + (vaz + vbz) * dz > 0 ? a.id : b.id }); // whoever was moving into the other
         for (const [c, nx, nz, ffx, ffz, lv] of [[a, dx, dz, fax, faz, la], [b, -dx, -dz, fbx, fbz, lb]] as const) hurt(r, c, { kind: 'car', power, fwd: nx * ffx + nz * ffz, lat: nx * ffz - nz * ffx, lever: lv });
       }
     }

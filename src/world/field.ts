@@ -8,6 +8,7 @@ import type { Approach, CarBuild, CarEntry, DriverProfile, RaceEntry, RaceRelati
 import type { FieldCar } from '../core/field.ts';
 import { rng } from './rng.ts';
 import { regardFor } from './rival.ts';
+import { attitude, bondOf } from './people.ts';
 import { currentSeason } from './advance.ts';
 import type { World } from './types.ts';
 
@@ -43,13 +44,13 @@ export function fieldFromWorld(w: World, leagueId: string, seed: number, playerB
     const launchDelay = 0.16 + (1 - d.consistency) * 0.55 * r() + (1 - d.racecraft) * 0.12 - st.launch * 0.06;
     rivals.push({ entry: { teamId: team.id, driverId: id, build: b, ride, launchDelay, level: levelFor(trackId, ride, pace) } as CarEntry, driver: profile, approach, name: team.name });
     const regard = Math.max(0.1, Math.min(0.9, 0.55 - (d.persona.aggression - 0.5) * 0.5 + (r() - 0.5) * 0.3)), respect = 0.35 + 0.3 * r();
-    relations.push({ from: id, to: '', ...regardFor(w, id, regard, respect) });
+    relations.push({ from: id, to: '', ...(id === w.rivalId ? attitude(bondOf(w, id), d.persona.aggression) : regardFor(w, id, regard, respect)) });
   }
   if (!me) throw new Error(`the player is not on the ${leagueId} grid`);
   let order: FieldCar[];
   if (gridOrder) { const all = [...rivals, me], pos = new Map(gridOrder.map((id, i) => [id, i] as const)); order = all.sort((a, b) => (pos.get(a.driver.id) ?? 99) - (pos.get(b.driver.id) ?? 99)); } // set by qualifying
   else { const luck = (f: FieldCar) => f.driver.pace + rng(seed, 'grid', f.driver.id)() * 0.25; order = [...rivals].sort((a, b) => luck(b) - luck(a)); order.splice(Math.min(slot, order.length), 0, me); }
   for (const x of relations) x.to = me.driver.id;
-  const entry: Pick<RaceEntry, 'cars' | 'drivers' | 'relations'> = { cars: order.map((o) => o.entry), drivers: order.map((o) => o.driver), relations };
+  const entry: Pick<RaceEntry, 'cars' | 'drivers' | 'relations' | 'watch'> = { ...(w.rivalId && s.grids[leagueId].includes(w.rivalId) ? { watch: [me.driver.id, w.rivalId] as [string, string] } : {}), cars: order.map((o) => o.entry), drivers: order.map((o) => o.driver), relations };
   return { entry, field: order };
 }

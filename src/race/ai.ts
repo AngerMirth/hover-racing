@@ -128,10 +128,10 @@ export function challengeScore(r: RaceState, me: CarState, target: CarState, app
   // what they are racing for: the hunter goes for it (all the more at the end), the showman any time, the earner only when there is nothing yet to protect, the survivor hardly ever
   const after = outlook === 'hunter' ? 0.07 + (me.lap >= r.laps ? 0.1 : 0) : outlook === 'showman' ? 0.13 : outlook === 'earner' ? (place(r, me) > 10 ? 0.05 : -0.15) : outlook === 'survivor' ? -0.2 : 0;
   const confidence = (p.pace - q.pace) * 0.45 + (me.stats.mass < target.stats.mass ? 0.04 : -0.02) + (me.stats.shield > target.stats.shield ? 0.05 : 0);
-  const grudge = (0.5 - rel.regard) * 0.34 + (0.5 - rel.respect) * 0.34;
+  const grudge = (0.5 - rel.regard) * 0.34 + (0.5 - rel.respect) * 0.34 + (rel.fight ?? 0) * 0.12;
   const lateLap = me.lap >= r.laps ? 0.08 : 0;
   // a car already hurt, or a hit that would break things, is a reason not to go for it
-  const hurtCar = damaged(me) ? 0.25 : 0, closing = Math.hypot(me.vx, me.vz) - Math.hypot(target.vx, target.vz), tooFast = closing > safeClosing(p, approach, me) ? 0.3 : 0;
+  const hurtCar = damaged(me) ? 0.25 : 0, closing = Math.hypot(me.vx, me.vz) - Math.hypot(target.vx, target.vz), tooFast = closing > safeClosing(p, approach, me) + (rel.fight ?? 0) * 4 ? 0.3 : 0;
   const selfPreservation = hurtCar + tooFast + squeeze * 0.3 + (me.slide > 0.25 ? 0.3 : 0) + (p.persona.discipline - 0.5) * 0.3;
   return base + (approach === 'defensive' ? Math.min(0, after) : after) + (p.persona.aggression - 0.5) * 0.5 + grudge + confidence + ownTeam + lateLap - selfPreservation;
 }
@@ -179,11 +179,11 @@ export function createAi(profile: DriverProfile) {
     if (pre) offset += (pre.lat - offset) * pre.w * (1 - toBend); // heading for the pits: get over to the pit side of the track, still watching for other cars below
 
     // other cars: stay out of their way, or go for them, depending on the approach and how this driver feels about them
-    let target: CarState | null = null, targetGap = 99, targetSide = 0, rear: CarState | null = null, rearSide = 0, rearGap = 99, alongside = 0;
+    let target: CarState | null = null, targetGap = 99, targetSide = 0, rear: CarState | null = null, rearSide = 0, rearGap = 99, alongside = 0, beside: CarState | null = null;
     for (const o of r.cars) {
       if (o === c || (o.finished && !c.finished)) continue;
       const dx = o.x - c.x, dz = o.z - c.z, ahead = dx * at.tx + dz * at.tz, side = dx * at.tz - dz * at.tx;
-      if (Math.abs(ahead) < 5 && Math.abs(side) < 4.2) alongside = Math.sign(side) || 1;
+      if (Math.abs(ahead) < 5 && Math.abs(side) < 4.2) { alongside = Math.sign(side) || 1; beside = o; }
       if (ahead > 0 && ahead < 42 && Math.abs(side) < 5 && ahead - 4.4 < targetGap) { targetGap = ahead - 4.4; target = o; targetSide = side; }
       if (ahead < -2 && ahead > -16 && Math.abs(side) < 4 && -ahead < rearGap) { rearGap = -ahead; rear = o; rearSide = side; }
     }
@@ -196,9 +196,11 @@ export function createAi(profile: DriverProfile) {
     const live = r.countdown <= 0;
     if (target && live) {
       const wallRoom = halfAt(t, c.s) - Math.abs(c.lat) - 1.5, squeeze = Math.max(0, 1 - Math.max(0, wallRoom) / 6);
+      // how it is between these two: someone with a score to settle goes for it sooner, from further back and for longer; a friend picks their moments
+      const rel = relation(r, c.id, target.id), fight = rel.fight ?? 0, giving = Math.max(0, (rel.room ?? 1) - 1), keen = Math.min(0.95, (st.outlook === 'showman' ? 0.8 : 0.55) * (1 + fight * 0.8)) * Math.max(0.06, 1 - giving * 2.4);
       if (diving === target.id && r.time < diveUntil) diveNow = true;
-      else if (r.time > 18 && targetGap < 20 && speed > Math.hypot(target.vx, target.vz) - 3 && challengeScore(r, c, target, a, squeeze) > 0.5 && noise(r.seed + salt, Math.floor(r.time * 2)) < (st.outlook === 'showman' ? 0.8 : 0.55)) {
-        diveNow = true; diving = target.id; diveUntil = r.time + 2.2;
+      else if (r.time > 18 && targetGap < 20 + fight * 12 && speed > Math.hypot(target.vx, target.vz) - 3 && challengeScore(r, c, target, a, squeeze) > 0.5 && noise(r.seed + salt, Math.floor(r.time * 2)) < keen) {
+        diveNow = true; diving = target.id; diveUntil = r.time + 2.2 + fight * 1.5;
         r.events.push({ time: r.time, kind: 'dive', cars: [c.id, target.id], detail: a });
       }
       if (diveNow) { // take the inside of the next corner, straight at the gap, and accept the contact
@@ -207,18 +209,18 @@ export function createAi(profile: DriverProfile) {
       } else {
         // give way: swing to the side with more room, earlier and wider for a careful driver
         const early = a === 'defensive' ? 34 : a === 'balanced' ? 26 : 18, push = Math.max(0, Math.min(1, 1 - targetGap / early)) * clamp((r.time - 3) / 5, 0, 1); // off the line, a grid-mate ahead is not an obstacle to swerve around: launch in your lane
-        const dir = Math.abs(targetSide) > 0.6 ? -Math.sign(targetSide) : (c.lat > 0 ? -1 : 1);
-        offset = clampLat(offset * (1 - push * 0.7) + dir * 4.4 * push * (a === 'defensive' ? 1.25 : 1));
-        followGap = (1 + st.room * 0.3) * (5 + Math.max(0, speed - Math.hypot(target.vx, target.vz)) * (a === 'defensive' ? 1.5 : 0.9)) * (Math.abs(targetSide) < 3 ? 1 : 0.2) * (r.time < 18 ? 1.5 : 1);
+        const dir = Math.abs(targetSide) > 0.6 ? -Math.sign(targetSide) : (c.lat > 0 ? -1 : 1), yields = push * (1 - fight * 0.6); // nobody moves far for someone they are furious with
+        offset = clampLat(offset * (1 - yields * 0.7) + dir * 4.4 * yields * (a === 'defensive' ? 1.25 : 1));
+        followGap = (1 + st.room * 0.3) * (5 + Math.max(0, speed - Math.hypot(target.vx, target.vz)) * (a === 'defensive' ? 1.5 : 0.9)) * (Math.abs(targetSide) < 3 ? 1 : 0.2) * (r.time < 18 ? 1.5 : 1) * (rel.room ?? 1);
       }
     }
     // keep a car's width of air to anything alongside; a careful driver leaves more, an aggressive one only just enough (and none when diving)
-    if (alongside && live && !diveNow) offset = clampLat(offset - alongside * (a === 'defensive' ? 2.6 : a === 'balanced' ? 1.8 : 1.0));
+    if (alongside && live && !diveNow) offset = clampLat(offset - alongside * (a === 'defensive' ? 2.6 : a === 'balanced' ? 1.8 : 1.0) * (beside ? relation(r, c.id, beside.id).room ?? 1 : 1));
     // cover the line against a car closing from behind (balanced does so only if the driver has an edge)
     // a team player waves a team-mate through, and a survivor gets out of a faster car's way
     const letBy = !!rear && (st.outlook === 'survivor' || (st.outlook === 'teamman' && rear.team === c.team)) && Math.hypot(rear.vx, rear.vz) > speed - 1;
     if (letBy && live && !diveNow && rearGap < 12) offset = clampLat(offset - (rearSide || 1) * 3);
-    if (rear && !letBy && !diveNow && live && r.time > 6 && (st.block > 0.72 || (st.block > 0.22 && (a === 'aggressive' || (a === 'balanced' && profile.persona.aggression > 0.55)))) && Math.hypot(rear.vx, rear.vz) > speed - 1 && rearGap < 11) {
+    if (rear && !letBy && !diveNow && live && r.time > 6 && ((relation(r, c.id, rear.id).fight ?? 0) > 0.35 || st.block > 0.72 || (st.block > 0.22 && (a === 'aggressive' || (a === 'balanced' && profile.persona.aggression > 0.55)))) && Math.hypot(rear.vx, rear.vz) > speed - 1 && rearGap < 11) {
       offset = clampLat(offset * 0.3 + rearSide * 0.9);
     }
     if (guard) offset = clampLat(-guard * 3.5);

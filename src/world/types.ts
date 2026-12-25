@@ -62,4 +62,6 @@ export interface World {
   rivalId?: string; rivalDrive?: number;
   /** grudges: driver id -> how hot it is between them and the player */
   heat?: Record<string, number>;
+  /** what people feel and remember about the player (see people.ts) */
+  bonds?: Record<string, import('./people.ts').Bond>;
 }

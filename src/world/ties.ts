@@ -2,6 +2,7 @@
  * The relationships the player knows about. Words, never meters (design handoff §15). `how` says where the knowledge comes from:
  * public record, the player's own dealings, or something heard. The paddock holds the childhood rival and any grudges (rival.ts).
  */
+import { moodOf } from './people.ts';
 import type { SaveGame } from '../core/types.ts';
 import { leagueOf } from './config.ts';
 import { grudgeOf, seatOf } from './rival.ts';
@@ -25,7 +26,7 @@ function paddock(w: World, me: string): Tie[] {
   };
   const card = (id: string): Tie => {
     const g = grudgeOf(w, id), b = w.drivers[id].name;
-    if (id === w.rivalId) return { a: 'You', b, word: ['Childhood rival', 'Childhood rival · bad blood', 'Childhood rival · public feud'][g], note: `You have been trying to beat each other since you were kids. ${where(id)}`, how: g === 2 ? 'public' : 'yours', tone: 'bad' };
+    if (id === w.rivalId) return { a: 'You', b, word: w.bonds?.[id] && moodOf(w.bonds[id]) === 'warm' ? 'Childhood rival · friend' : w.bonds?.[id] && moodOf(w.bonds[id]) === 'bitter' && g < 2 ? 'Childhood rival · bad blood' : ['Childhood rival', 'Childhood rival · bad blood', 'Childhood rival · public feud'][g], note: `You have been trying to beat each other since you were kids. ${where(id)}`, how: g === 2 ? 'public' : 'yours', tone: w.bonds?.[id] && moodOf(w.bonds[id]) === 'warm' ? 'good' : 'bad' };
     return g === 2 ? { a: 'You', b, word: 'Public feud', note: `The whole paddock is talking about your run-ins. ${b} will not give you an inch.`, how: 'public', tone: 'bad' }
       : { a: 'You', b, word: 'Bad blood', note: `Word is ${b} has not forgotten your run-ins, and will have a go at you.`, how: 'rumour', tone: 'bad' };
   };
