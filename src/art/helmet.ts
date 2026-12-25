@@ -11,9 +11,17 @@ export type HelmetState = 'arm' | 'on' | 'away';
 export const HELMET_STATES: { id: HelmetState; name: string }[] = [{ id: 'arm', name: 'Carried' }, { id: 'on', name: 'Worn' }, { id: 'away', name: 'Off' }];
 export interface Skull { c: THREE.Vector3; r: THREE.Vector3 }
 
-/** where a carried helmet sits against a standing body: its centre, and how it is tipped (+x side; the body's left) */
-export const carryAt = (shoulderX: number, pelvisY: number) => new THREE.Vector3(shoulderX + 0.085, pelvisY + 0.2, 0.03);
-export const CARRY_TILT = new THREE.Euler(0.22, 0.45, -0.3);
+/**
+ * How a helmet is carried: on its side under the right arm, the rim against the top of the hip and the crown out in the crook of the elbow, visor forward.
+ * These are for the body's left (+x); `k` = -1 mirrors them to the right.
+ */
+const CROWN = new THREE.Vector3(0.56, 0.83, 0).normalize();
+export function carryAt(shoulderX: number, pelvisY: number, k = 1) { return new THREE.Vector3(k * (shoulderX * 0.58 + 0.085), pelvisY + 0.218, -0.005); }
+export function carryTurn(k = 1) {
+  const up = new THREE.Vector3(k * CROWN.x, CROWN.y, CROWN.z), front = new THREE.Vector3(0, 0.1, 1);
+  front.addScaledVector(up, -front.dot(up)).normalize();
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(up, front), up, front));
+}
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const bell = (x: number, c: number, w: number) => Math.exp(-(((x - c) / w) ** 2));

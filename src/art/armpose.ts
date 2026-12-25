@@ -38,9 +38,9 @@ export function armWish(kind: string, k: number, t: number, L: Landmarks, old: T
   const S = L.shoulder, at = (x: number, y: number, z: number) => V(k * x, y, z), P = L.pelvisY, w = Math.sin(t * 2.3 + k);
   const body = (wrist: THREE.Vector3, pole: THREE.Vector3, fingers: THREE.Vector3, palm: THREE.Vector3): ArmWish => ({ wrist, pole, fingers, palm, space: 'body' });
   if (kind === 'rest') return null;
-  if (kind === 'helmet') { // carried against the hip: the forearm goes under it and the hand cups the front
+  if (kind === 'helmet') { // the arm bends round the helmet: elbow out beside the crown, forearm down and forward, hand under the front (fitted so that neither passes through it)
     const c = carryAt(S.x, P);
-    return body(at(c.x + 0.055, c.y - 0.105, c.z + 0.075), V(k, 0.15, -0.8), V(-k * 0.55, -0.05, 0.85), V(-k * 0.45, 0.9, 0));
+    return body(at(c.x + 0.118, c.y - 0.113, c.z + 0.123), V(k, 0.05, -0.38), V(-k * 0.85, -0.1, 0.45), V(-k * 0.55, 0.7, -0.45));
   }
   if ((kind === 'drink' || kind === 'paint' || kind === 'stir') && k > 0) return null; // one-handed jobs: the other hand hangs
   if (kind in FURNITURE) {

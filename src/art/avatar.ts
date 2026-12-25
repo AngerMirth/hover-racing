@@ -12,7 +12,7 @@ import { createCensor } from './censor.ts';
 import { DERIVED, hairStyle as madeHair } from './hairstyles.ts';
 import { compose, type Dressed } from './wardrobe.ts';
 import { buildSuit, kitFor, type Suit } from './racesuit.ts';
-import { buildHelmet, carryAt, CARRY_TILT, type HelmetState } from './helmet.ts';
+import { buildHelmet, carryAt, carryTurn, type HelmetState } from './helmet.ts';
 import { drape, type Drape } from './skirt.ts';
 import { createUbc, inkFor, loadPack, relaxed, shoeGeo, type Follow, type Pack, type Ubc, type Who } from './ubc.ts';
 import { frameOfBody, paintOutfit, wearOn, type Frame as ZoneFrame, type Outfit } from './wear3d.ts';
@@ -271,7 +271,7 @@ export function createAvatar(opts: AvatarOpts = {}) {
     if (helm) {
       const h = buildHelmet(helm, body_.skull); h.traverse((o) => { o.userData.mine = true; });
       if (helmed) { h.position.set(body_.skull.c.x, body_.skull.c.y, body_.skull.c.z); pin(body, 'Head', h); }
-      else { h.position.copy(carryAt(Math.abs(at('upperarm_l').x), at('pelvis').y)); h.rotation.copy(CARRY_TILT); pin(body, 'spine_03', h); carried = h; }
+      else { h.position.copy(carryAt(Math.abs(at('upperarm_l').x), at('pelvis').y, -1)); h.quaternion.copy(carryTurn(-1)); pin(body, 'spine_03', h); carried = h; }
     }
     model.group.traverse((o) => { o.userData.mine = true; if ((o as THREE.Mesh).isMesh && o.userData.outline) o.visible = detail === 'high'; });
     root.add(model.group);
@@ -336,8 +336,8 @@ export function createAvatar(opts: AvatarOpts = {}) {
       o.kind = goal?.kind ?? 'rest'; o.grip = !!goal && (GRIPS.has(goal.kind) || (i === 0 && f!.prop === 'can'));
     });
     if (carried) { // held while standing or walking with that arm free; out of sight while the hands are busy
-      const sat = follow.legs[0].knee.y > follow.legs[0].hip.y - 0.22, free = !sat && (follow.arms[1].kind === 'rest' || follow.arms[1].kind === 'hip'); // (arms[1] is the body's left)
-      if (free) follow.arms[1].kind = 'helmet';
+      const sat = follow.legs[0].knee.y > follow.legs[0].hip.y - 0.22, free = !sat && (follow.arms[0].kind === 'rest' || follow.arms[0].kind === 'hip'); // (arms[0] is the body's right)
+      if (free) follow.arms[0].kind = 'helmet';
       carried.visible = free;
     }
     follow.t = f?.t ?? 0; follow.dt = f ? f.dt : 0; follow.lift = f?.gesture?.name === 'shrug' ? 0.04 * Math.sin(Math.PI * Math.min(1, Math.max(0, f.gesture.p))) : 0;
