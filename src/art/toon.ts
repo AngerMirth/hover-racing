@@ -170,6 +170,16 @@ export const characterSkinOutline = new THREE.ShaderMaterial({
       gl_Position = clip;
     }`,
 });
+/**
+ * The ink for clothes on a skinned body. Cloth folds in on itself, and an ordinary ink shell pokes through the folds as little black
+ * dashes; this one is set back in depth, so it shows round the edges and against whatever is well behind, and not in a crease.
+ */
+export const characterClothOutline = new THREE.ShaderMaterial({
+  side: THREE.BackSide, uniforms: characterOutline.uniforms, fragmentShader: outlineMaterial.fragmentShader,
+  vertexShader: characterSkinOutline.vertexShader.replace('gl_Position = clip;', `vec4 behind = projectionMatrix * (modelViewMatrix * vec4(transformed, 1.0) - vec4(0.0, 0.0, 0.016, 0.0));
+      clip.z = behind.z / behind.w * clip.w;
+      gl_Position = clip;`),
+});
 /** a skinned ink hull for a skinned geometry: smooth normals by position (so seams do not open), bone weights kept */
 export function skinnedHull(g: THREE.BufferGeometry, skinned: THREE.SkinnedMesh) {
   const n = g.index ? g.toNonIndexed() : g.clone(); n.deleteAttribute('uv'); n.deleteAttribute('normal');

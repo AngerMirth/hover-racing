@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { toon, characterOutline, characterSkinOutline } from './toon.ts';
+import { toon, characterOutline, characterSkinOutline, characterClothOutline } from './toon.ts';
 import { TAU, advancePhase, blend as walkBlend, hipJoint, idlePose, stride, walkPose } from './gait.ts';
 import { ANKLE_Y, ANKLE_Z, STAND_HIP, ik } from './pose.ts';
 import type { FaceParams } from './expression.ts';
@@ -94,7 +94,7 @@ function skinned(tris: Tri[], colours: THREE.Color[]) {
     const c = colours[n], tag = c.getHexString();
     for (const v of t) {
       const k = keyOf(v.p) + tag; let i = seen.get(k);
-      if (i === undefined) { i = pos.length / 3; seen.set(k, i); const n = smooth.get(keyOf(v.p))!.clone().normalize(); pos.push(v.p.x, v.p.y, v.p.z); nor.push(n.x, n.y, n.z); col.push(c.r, c.g, c.b); ji.push(...v.j); jw.push(...v.w); }
+      if (i === undefined) { i = pos.length / 3; seen.set(k, i); const n = smooth.get(keyOf(v.p))!.clone().normalize().lerp(v.n, 0.7).normalize() /* mostly the relaxed body's: cloth shades smoothly, not muscle by muscle */; pos.push(v.p.x, v.p.y, v.p.z); nor.push(n.x, n.y, n.z); col.push(c.r, c.g, c.b); ji.push(...v.j); jw.push(...v.w); }
       ix.push(i);
     }
   }
@@ -105,7 +105,7 @@ function skinned(tris: Tri[], colours: THREE.Color[]) {
 }
 
 /** the ink line: the same vertices (so it follows any change to them), pushed out along normals that are smooth across seams */
-function inkFor(m: THREE.SkinnedMesh, leave?: (p: THREE.Vector3) => boolean) {
+function inkFor(m: THREE.SkinnedMesh, leave?: (p: THREE.Vector3) => boolean, ink: THREE.Material = characterSkinOutline) {
   const src = m.geometry, pos = src.getAttribute('position'), nor = src.getAttribute('normal'), sum = new Map<string, THREE.Vector3>(), keys: string[] = [];
   for (let i = 0; i < pos.count; i++) { const k = keyOf(V().fromBufferAttribute(pos, i)); keys.push(k); (sum.get(k) ?? sum.set(k, V()).get(k)!).add(V().fromBufferAttribute(nor, i)); }
   const n = new Float32Array(pos.count * 3); keys.forEach((k, i) => { const v = sum.get(k)!.clone().normalize(); n.set([v.x, v.y, v.z], i * 3); });
@@ -115,7 +115,7 @@ function inkFor(m: THREE.SkinnedMesh, leave?: (p: THREE.Vector3) => boolean) {
     for (let i = 0; i < ix.length; i += 3) if (![0, 1, 2].some((k) => leave(V().fromBufferAttribute(pos, ix[i + k])))) keep.push(ix[i], ix[i + 1], ix[i + 2]);
     g.setIndex(keep);
   }
-  const hull = new THREE.SkinnedMesh(g, characterSkinOutline); hull.userData.outline = true; hull.frustumCulled = false; hull.bind(m.skeleton, m.bindMatrix); m.parent!.add(hull);
+  const hull = new THREE.SkinnedMesh(g, ink); hull.userData.outline = true; hull.frustumCulled = false; hull.bind(m.skeleton, m.bindMatrix); m.parent!.add(hull);
 }
 
 type Joints = (name: string) => THREE.Vector3;
@@ -191,7 +191,7 @@ function dress(body: THREE.SkinnedMesh, o: Dress, at: Joints) {
   }
   for (const l of [a, b, c_]) {
     if (!l.tris.length) continue;
-    const m = new THREE.SkinnedMesh(skinned(l.tris, l.colours), toon({ color: '#ffffff', vertexColors: true, spec: 0, rim: 0.12 })); m.castShadow = true; m.frustumCulled = false; body.parent!.add(m); m.bind(body.skeleton, body.bindMatrix); inkFor(m);
+    const m = new THREE.SkinnedMesh(skinned(l.tris, l.colours), toon({ color: '#ffffff', vertexColors: true, spec: 0, rim: 0.12 })); m.castShadow = true; m.frustumCulled = false; body.parent!.add(m); m.bind(body.skeleton, body.bindMatrix); inkFor(m, undefined, characterClothOutline);
   }
   // skin that is well inside the clothes is taken away, so it can never poke through
   const hidden = casual
