@@ -5,7 +5,7 @@
  */
 import * as C from '../world/calls.ts';
 import { theirCall, yourCall, type Choice, type Result, type Talk, type Turn } from '../world/talk.ts';
-import { TEST_CALLERS, testCall, type TestCaller } from '../world/testcalls.ts';
+import { TEST_CALLERS, TRIAL_CALLER, testCall, type TestCaller } from '../world/testcalls.ts';
 import { standing, bondOf, moodOf } from '../world/people.ts';
 import { createLiveFace } from './liveface.ts';
 import type { Emotion } from '../art/expression.ts';
@@ -34,7 +34,7 @@ export function createPhone(d: PhoneDeps) {
   const rivalName = () => (world()?.rivalId ? world().drivers[world().rivalId!].name : '');
   const rivalWaiting = () => !!(d.save().world?.rivalId && C.incoming(world()));
   const callers = (): Who[] => [...(rivalWaiting() ? ['rival' as const] : []), ...tests];
-  const info = (who: Who) => (who === 'rival' ? { name: rivalName(), role: 'Your childhood rival' } : TEST_CALLERS.find((c) => c.id === who)!);
+  const info = (who: Who) => (who === 'rival' ? { name: rivalName(), role: 'Your childhood rival' } : [...TEST_CALLERS, TRIAL_CALLER].find((c) => c.id === who)!);
   const isOpen = () => !wrap.hidden;
   function reset() { run++; skip = null; for (const id of timers) clearTimeout(id); timers.clear(); }
   function close() { if (!isOpen()) return; reset(); face.stop(); wrap.hidden = true; (document.activeElement as HTMLElement | null)?.blur(); d.closed(); }
@@ -44,7 +44,7 @@ export function createPhone(d: PhoneDeps) {
   function page(who: Who | null, status: string) {
     reset(); $('.ph').classList.toggle('list', !who); $('.ph-log').replaceChildren(); $('.ph-replies').replaceChildren(); $('.ph-hint').hidden = true;
     if (who) { $('.ph-person b').textContent = info(who).name; $('.ph-person small').textContent = status; }
-    show(); if (who) face.show(who === 'rival' ? `rival:${JSON.stringify(d.look(who))}` : who, d.look(who)); else face.stop();
+    show(); if (who) face.show(who === 'rival' ? `rival:${JSON.stringify(d.look(who))}` : who, who === 'trial' ? undefined : d.look(who)); else face.stop();
   }
   function vibe(temp: number) {
     const k = Math.max(-1, Math.min(1, temp / 2.5)), to = k < 0 ? [126, 40, 44] : [170, 120, 52], base = [88, 101, 128];
@@ -135,7 +135,7 @@ export function createPhone(d: PhoneDeps) {
   function list(waiting: Who[]) {
     page(null, ''); write('note', `${waiting.length} calls waiting`);
     for (const who of waiting) {
-      const b = button('', () => answer(who), 'caller'), pic = d.still(who), words = document.createElement('span'), n = document.createElement('b'), r = document.createElement('small');
+      const b = button('', () => answer(who), 'caller'), pic = who === 'trial' ? null : d.still(who), words = document.createElement('span'), n = document.createElement('b'), r = document.createElement('small');
       n.textContent = info(who).name; r.textContent = info(who).role; words.append(n, r); if (pic) b.append(pic); b.append(words);
     }
     button('Not now', close, 'quiet');
@@ -163,6 +163,8 @@ export function createPhone(d: PhoneDeps) {
     open, close, isOpen, waiting: () => (d.save().world ? callers().length : 0),
     /** debug: put a test call from the owner and the mechanic in the queue */
     testCalls() { tests = TEST_CALLERS.map((c) => c.id); },
+    /** debug: take a call from the trial character straight away */
+    trialCall() { converse('trial', testCall('trial')); },
     /** a different save: forget calls that belonged to the old one */
     forget() { tests = []; },
   };

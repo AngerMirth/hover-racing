@@ -4,10 +4,35 @@
  */
 import type { Talk } from './talk.ts';
 
-export interface TestCaller { id: 'owner' | 'mechanic'; name: string; role: string }
+export interface TestCaller { id: 'owner' | 'mechanic' | 'trial'; name: string; role: string }
 export const TEST_CALLERS: TestCaller[] = [{ id: 'owner', name: 'The old man', role: 'Team owner · test call' }, { id: 'mechanic', name: 'Your mechanic', role: 'Lead mechanic · test call' }];
 
+/** the call for looking at the trial character's face: its replies walk him through a spread of expressions */
+export const TRIAL_CALLER: TestCaller = { id: 'trial', name: 'New face', role: 'Character trial · test call' };
+function trialCall(): Talk {
+  let step = 0, temp = 0;
+  const more = [
+    { line: 'So be honest. What do you think of the new look?', emotion: 'smug' as const, choices: [
+      { tone: 'Warm' as const, text: 'It suits you. Really.', preview: 'warm' as const }, { tone: 'Joking' as const, text: 'You finally grew a face.', preview: 'amused' as const },
+      { tone: 'Blunt' as const, text: 'I preferred the old one.', preview: 'hurt' as const }, { tone: 'Cocky' as const, text: 'Still not as good as mine.', preview: 'skeptical' as const }] },
+    { line: 'One more. I’m taking your seat next season.', emotion: 'skeptical' as const, choices: [
+      { tone: 'Cocky' as const, text: 'You couldn’t keep it warm.', preview: 'furious' as const }, { tone: 'Joking' as const, text: 'Take it. The spring’s broken.', preview: 'amused' as const },
+      { tone: 'Cold' as const, text: 'Hang up.', preview: 'surprised' as const }] },
+  ];
+  const after = [['warm', 'amused', 'hurt', 'skeptical'], ['furious', 'amused', 'surprised']] as const;
+  const said = [['Huh. Thank you. I mean it.', 'Ha! About time, right?', 'Oh. Right. Good to know.', 'Keep telling yourself that.'], ['Say that again. Go on.', 'You are unbelievable.', 'Wait, what?']];
+  return {
+    vibe: () => temp, first: more[0],
+    pick(i) {
+      const at = step++, emotion = after[at][i];
+      temp += emotion === 'warm' || emotion === 'amused' ? 1.2 : -1.2;
+      return { back: said[at][i], emotion, next: at === 0 ? more[1] : null, end: at === 0 ? null : { status: 'Call ended.' } };
+    },
+  };
+}
+
 export function testCall(id: TestCaller['id']): Talk {
+  if (id === 'trial') return trialCall();
   let step = 0, temp = id === 'owner' ? 0.5 : -1.5;
   if (id === 'owner') return {
     vibe: () => temp,

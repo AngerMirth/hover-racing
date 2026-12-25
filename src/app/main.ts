@@ -20,6 +20,7 @@ import { createCreator } from './creator.ts';
 import { HAIR_COLOURS, SKIN_TONES, readLook } from '../art/people.ts';
 import { DEFAULT_WEAR } from '../art/wardrobe.ts';
 import { createStory, storyField } from './story.ts';
+import { createTrial } from './trial.ts';
 import { OWNER_LOOK, RIVALS, createSetup, suitNamed, type SetupResult } from './newcareer.ts';
 import { BUSH } from '../race/bush.ts';
 import { createInput } from './input.ts';
@@ -187,6 +188,8 @@ async function start() {
     still: (who) => (who === 'rival' ? rivalFace('calm') : portraits.person(`call:${who}`, who === 'owner' ? OWNER_LOOK : readLook(null), 'pleased')),
     opened: () => { input.clear(); homeKeys.clear(); }, closed: () => ringMark(),
   });
+  // debug: the Quaternius trial character (files in models/, fetched only when looked at)
+  const trial = createTrial({ look: () => (save.look ? readLook(save.look) : readLook(null)), opened: () => { input.clear(); homeKeys.clear(); }, closed: () => ringMark(), call: () => phone.trialCall() });
   /** the phone button says when someone is trying to reach you */
   function ringMark() {
     const n = phone.waiting(), b = $('phonebtn'), badge = b.querySelector('b')!;
@@ -800,6 +803,7 @@ async function start() {
     ['Test runs', [['Drive: Kestrel Ridge', () => testRun(0)], ['Drive: Proving Loop', () => testRun(1)], ['AI drives: Kestrel', () => testRun(0, true)], ['AI drives: Proving', () => testRun(1, true)], ['Rival only: Proving Loop', () => rivalRun(1)], ['Rival only: Kestrel', () => rivalRun(0)]]],
     ['The opening', [['Create driver and rival', openSetup], ['Opening race', () => startStory()], ['Crash cut-scene', () => startStory(true)]]],
     ['Rival calls', CALLS.map(([label, topic]): [string, () => void] => [label, () => { if (!save.world) return; toHq(); const said = cheats.rivalCall(save, topic); markDirty(); ringMark(); if (!phone.waiting()) { dbgOpen(true); dbgNote(said); } else dbgOpen(false); }]).concat([['Several calls at once', () => { if (!save.world) return; toHq(); cheats.rivalCall(save, 'blame'); phone.testCalls(); markDirty(); ringMark(); dbgOpen(false); }]])],
+    ['New character trial', [['Look at him', () => { toHq(); dbgOpen(false); trial.open(); }], ['Phone call with him', () => { toHq(); dbgOpen(false); phone.trialCall(); }]]],
     ['Other', [['Handbook', () => { dbgOpen(false); book.open(); }]]],
   ];
   // things that take many races to reach (testing only): each runs the real rules, then the panel stays open to say what happened
