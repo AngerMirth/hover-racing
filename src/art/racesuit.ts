@@ -41,7 +41,7 @@ type Skin = [number, number][];
 /** P: where the point is on the body as modelled (designs are drawn by it). X: where the cloth is. N: which way is out. */
 export interface Surf { P: THREE.Vector3[]; X: THREE.Vector3[]; N: THREE.Vector3[]; S: Skin[]; T: number[] }
 
-function weld(g: THREE.BufferGeometry): Surf {
+export function weld(g: THREE.BufferGeometry): Surf {
   const pos = g.getAttribute('position'), bind = g.getAttribute('aBind'), nor = g.getAttribute('normal'), ji = g.getAttribute('skinIndex'), jw = g.getAttribute('skinWeight'), ix = g.getIndex()!.array;
   const id = new Map<string, number>(), of: number[] = [], s: Surf = { P: [], X: [], N: [], S: [], T: [] };
   for (let i = 0; i < pos.count; i++) {
@@ -79,7 +79,7 @@ export function cut(s: Surf, f: (i: number) => number): Surf {
   return { P: s.P, X: s.X, N: s.N, S: s.S, T };
 }
 /** each triangle into four */
-function finer(s: Surf): Surf {
+export function finer(s: Surf): Surf {
   const made = new Map<string, number>(), T: number[] = [], mid = (a: number, b: number) => { const k = a < b ? `${a},${b}` : `${b},${a}`; let v = made.get(k); if (v === undefined) made.set(k, (v = between(s, a, b, 0.5))); return v; };
   for (let t = 0; t < s.T.length; t += 3) { const [a, b, c] = [s.T[t], s.T[t + 1], s.T[t + 2]], ab = mid(a, b), bc = mid(b, c), ca = mid(c, a); T.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca); }
   return { ...s, T };

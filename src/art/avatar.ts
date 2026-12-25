@@ -178,7 +178,7 @@ function solid(geo: THREE.BufferGeometry, col: THREE.ColorRepresentation, spec =
 }
 
 // ---------------------------------------------------------------- the person
-const HAIR: Partial<Record<HairStyle, 'Parted' | 'Buzzed' | 'Long' | 'Buns'>> = { side: 'Parted', crop: 'Buzzed', long: 'Long' };
+const HAIR: Partial<Record<HairStyle, 'Parted' | 'Long' | 'Buns'>> = { side: 'Parted', long: 'Long' };
 const BOOT_FROM = { low: 0.845, ankle: 0.8, high: 0.66, knee: 0.48 } as const;
 const FACE0: FaceParams = { brow: 0, lift: 0, asym: 0, lid: 1, curve: 0, smirk: 0, open: 0, round: 0, wide: 0, bare: 0, gape: 0, pitch: 0, yaw: 0, roll: 0, gazeX: 0, gazeY: 0 };
 const MOODS: Record<string, FaceParams> = {
