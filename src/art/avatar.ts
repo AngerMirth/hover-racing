@@ -219,9 +219,9 @@ export function createAvatar(opts: AvatarOpts = {}) {
         hair: (pick) => {
           const parts = DERIVED.has(hairStyle) ? madeHair(hairStyle, pick, body_.skull) : [];
           if (sex === 'female' && beardStyle !== 'none' && beardStyle !== 'stubble') { // her model has no beard of its own: his, moved to her chin
-            const theirs = packs.get('male')!.scene.getObjectByName('Hair_Beard') as THREE.Mesh, g = theirs.geometry.clone(), him = measure(packs.get('male')!).skull.c;
+            const theirs = packs.get('male')!.scene.getObjectByName('Hair_Beard') as THREE.Mesh, g = theirs.geometry.clone(), male = measure(packs.get('male')!).skull, him = male.c;
             shapeBeard(g, beardStyle, { slit: him.y - 0.066, corner: 0.024 }, him);
-            g.translate(0, body_.skull.c.y - him.y, body_.skull.c.z - him.z); parts.push({ geo: g, map: 'hair' });
+            const r = body_.skull.r; g.translate(-him.x, -him.y, -him.z).scale(r.x / male.r.x, r.y / male.r.y, r.z / male.r.z * 1.035).translate(body_.skull.c.x, body_.skull.c.y, body_.skull.c.z + 0.003); parts.push({ geo: g, map: 'hair' });
           }
           return parts;
         },
