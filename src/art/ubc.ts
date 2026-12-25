@@ -134,15 +134,24 @@ function dress(body: THREE.SkinnedMesh, o: Dress, at: Joints) {
 
   const neckY = at('neck_01').y, armX = Math.abs(at('upperarm_l').x), armY = at('upperarm_l').y, elbowX = Math.abs(at('lowerarm_l').x), handX = Math.abs(at('hand_l').x), hipY = at('pelvis').y, chestY = at('spine_03').y;
   const foot = at('foot_l'), knee = at('calf_l'), narrow = 1 - armX / 0.212; // how much narrower than his shoulders
-  const casual = o.outfit === 'casual', neckX = 0.09 - narrow * 0.05, side = 0.13 - narrow * 0.07;
+  const casual = o.outfit === 'casual', neckX = 0.09 - narrow * 0.05;
   const neck = (p: THREE.Vector3) => neckY + 0.028 - 0.3 * Math.max(-0.02, p.z) - p.y + Math.max(0, Math.abs(p.x) - neckX) * 2; // the collar line, lower at the throat
   const wrist = (p: THREE.Vector3) => handX - 0.034 - Math.abs(p.x), hem = (p: THREE.Vector3) => p.y - (foot.y - 0.024), boot = (p: THREE.Vector3) => 0.3 - p.y;
   const sleeve = armX + 0.55 * (elbowX - armX), teeHem = hipY + 0.03, cuff = foot.y - 0.004;
+  // Colour panels follow seams, never the body's curves: the side seam is one straight line from armpit to ankle, and a panel along it
+  // has its own even width whatever is underneath.
+  const armZ = at('upperarm_l').z, legX = Math.abs(at('thigh_l').x), underarm = armY - 0.085, belt = hipY + 0.051, beltTop = hipY + 0.096;
+  /** the middle of the leg, front to back, at a height */
+  const midLeg = (h: number) => { let a = 1, b = -1; for (const v of points) if (Math.abs(v.p.y - h) < 0.025 && v.p.x > 0.03 && v.p.x < 0.25) { a = Math.min(a, v.p.z); b = Math.max(b, v.p.z); } return (a + b) / 2; };
+  const seam: [height: number, z: number, half: number][] = [[0.16, midLeg(0.16), 0.024], [0.31, midLeg(0.31), 0.03], [knee.y, midLeg(knee.y), 0.034], [hipY - 0.03, -0.028, 0.048], [beltTop, -0.017, 0.034], [underarm, -0.008, 0.052]];
+  const along = (h: number, k: 1 | 2) => { let i = 0; while (i < seam.length - 2 && h > seam[i + 1][0]) i++; const a = seam[i], b = seam[i + 1]; return a[k] + (b[k] - a[k]) * clamp((h - a[0]) / (b[0] - a[0]), 0, 1); };
+  const off = (p: THREE.Vector3) => p.z - along(p.y, 1); // how far forward of the side seam
   const y = (v: number) => (p: THREE.Vector3) => p.y - v, x = (v: number) => (p: THREE.Vector3) => Math.abs(p.x) - v;
   const lines: ((p: THREE.Vector3) => number)[] = casual
     ? [neck, (p) => neck(p) - 0.018, x(sleeve), x(sleeve - 0.016), y(teeHem), y(teeHem - 0.035), y(teeHem + 0.028), y(cuff), y(armY - 0.2)]
-    : [neck, wrist, hem, boot, (p) => neck(p) - 0.028, (p) => wrist(p) - 0.03, y(hipY + 0.051), y(hipY + 0.096), y(neckY - 0.18), y(chestY + 0.029), y(chestY + 0.064), y(neckY - 0.09),
-      x(side), x(0.012), x(0.09), x(0.12), x(armX + 0.023), y(armY - 0.2), y(armY + 0.007), (p) => p.z - 0.085, (p) => p.z + 0.035];
+    : [...seam.map((q) => y(q[0])), off, (p) => off(p) - along(p.y, 2), (p) => off(p) + along(p.y, 2), neck, wrist, hem, boot, (p) => neck(p) - 0.028, (p) => wrist(p) - 0.03, y(belt), y(beltTop), y(hipY), y(hipY - 0.03), y(beltTop + 0.055),
+      y(chestY + 0.029), y(chestY + 0.064), y(neckY - 0.09), y(armY), x(0.009), x(0.09), x(legX), x(0.12), x(armX + 0.023), y(armY - 0.2), x(armX - 0.085), x(armX - 0.008),
+      (p) => p.z - (armZ + 0.032), (p) => p.z - (armZ - 0.032), (p) => p.z - (armZ + 0.017), (p) => p.z - (armZ - 0.019)];
   // the collar line bends at the middle, at the sides of the neck and behind it: cut there first, so that each piece is crossed by a straight
   // line and no sliver ends up on the wrong side of it (that showed as a ragged collar)
   let cut = tris; for (const d of [(p: THREE.Vector3) => p.x, x(neckX), (p: THREE.Vector3) => p.z + 0.02, ...lines]) cut = slice(cut, d);
@@ -162,17 +171,29 @@ function dress(body: THREE.SkinnedMesh, o: Dress, at: Joints) {
 
   const C = { suit: new THREE.Color(o.suit), trim: new THREE.Color(o.trim), accent: new THREE.Color(o.accent), zip: new THREE.Color('#c8ced8'), top: new THREE.Color(o.top), band: new THREE.Color(o.top).multiplyScalar(0.7), bottom: new THREE.Color(o.bottom), belt: new THREE.Color('#2a2320') };
   const lift = (t: Tri, by: (v: Pt) => number, then?: (p: THREE.Vector3) => THREE.Vector3): Tri => t.map((v) => { const p = v.p.clone().addScaledVector(v.n, by(v)); return { ...v, p: then ? then(p) : p }; }) as Tri;
+  /** a pull strap along the top of the shoulder */
+  const epaulette = (c: THREE.Vector3) => { const ax = Math.abs(c.x); return ax > armX - 0.085 && ax < armX - 0.008 && c.y > armY && c.z > armZ - 0.019 && c.z < armZ + 0.017; };
   const paint = (c: THREE.Vector3) => {
     const ax = Math.abs(c.x), arm = ax > armX + 0.023 && c.y > armY - 0.2;
+    if (c.y > belt && c.y < beltTop && !arm) return C.trim;                // belt, closing over the zip
+    if (ax < 0.009 && off(c) > 0 && c.y > hipY && !arm) return C.zip; // one zip from the collar down
     if (neck(c) < 0.028 && ax < 0.12) return C.accent;                     // collar
-    if (arm) return wrist(c) < 0.03 ? C.accent : c.y > armY + 0.007 ? C.trim : C.suit;
+    if (epaulette(c)) return C.accent;
+    if (arm) return wrist(c) < 0.03 ? C.accent : c.y < armY && c.z > armZ - 0.032 && c.z < armZ + 0.032 ? C.trim : C.suit; // cuff; stretch panel under the arm
     if (c.y < 0.3) return C.trim;                                          // boots
-    if (c.y > hipY + 0.051 && c.y < hipY + 0.096) return C.trim;           // belt
     if (c.y > neckY - 0.09) return C.trim;                                 // shoulder yoke
     if (c.y > chestY + 0.029 && c.y < chestY + 0.064) return C.accent;     // chest stripe
-    if (ax < 0.012 && c.z > 0 && c.y > hipY + 0.096) return C.zip;
-    if (ax > side && c.z < 0.085 && (c.y > hipY + 0.096 ? c.y < neckY - 0.18 : c.z > -0.035)) return C.trim; // side panels and the outside of the legs
+    if (c.y < underarm && ax > (c.y < hipY - 0.03 ? legX : 0.09) && Math.abs(off(c)) < along(c.y, 2)) return C.trim; // side panel
+    if (c.y > beltTop && c.y < beltTop + 0.055 && off(c) < 0) return C.trim; // stretch panel across the lower back
     return C.suit;
+  };
+  /** a loose one-piece falls from the chest to the belt instead of following every hollow */
+  const falls = (p: THREE.Vector3) => {
+    if (p.y > beltTop && p.y < bustY + 0.1 && p.z > 0 && Math.abs(p.x) < 0.13) {
+      const to = bustZ - 0.014 * (p.x / 0.1) ** 2 - (p.y < bustY ? (bustY - p.y) * 0.3 : (p.y - bustY) * 0.7);
+      if (to > p.z) p.z += (to - p.z) * 0.85 * sm(beltTop, beltTop + 0.09, p.y) * sm(0.035, 0.085, p.z); // (the side of the body, and its seam, stay put)
+    }
+    return p;
   };
   const layer = () => ({ tris: [] as Tri[], colours: [] as THREE.Color[] }), a = layer(), b = layer(), c_ = layer(), boot_ = C.trim.clone().multiplyScalar(0.55);
   const add = (to: ReturnType<typeof layer>, t: Tri, colour: THREE.Color) => { to.tris.push(t); to.colours.push(colour); };
@@ -186,7 +207,8 @@ function dress(body: THREE.SkinnedMesh, o: Dress, at: Joints) {
     } else if (neck(c) > 0 && wrist(c) < 0) add(c_, lift(t, () => 0.0035), C.trim);
     else if (neck(c) > 0 && wrist(c) > 0 && hem(c) > 0) {
       if (c.y < 0.3) add(b, lift(t, () => 0.017), boot_);
-      else add(a, lift(t, (v) => 0.008 + v.f * (v.p.y > hipY - 0.02 && Math.abs(v.p.x) < 0.2 ? 1 : 0.4)), paint(c));
+      // some room in it everywhere but at the belt, which draws it in
+      else add(a, lift(t, (v) => 0.008 + 0.006 * (v.p.y > belt - 0.04 && v.p.y < beltTop + 0.04 ? Math.min(1, Math.abs(v.p.y - (belt + beltTop) / 2) / 0.06) : 1) * sm(0, 0.05, neck(v.p)) * sm(0, 0.05, wrist(v.p)) + v.f * torso(v), falls), paint(c));
     }
   }
   for (const l of [a, b, c_]) {
