@@ -1,5 +1,5 @@
 /**
- * A trial of the Quaternius "Universal Base Characters" male (CC0; assets/models, packed by scripts/ubc-pack.py).
+ * A trial of the Quaternius "Universal Base Characters", man and woman (CC0; assets/models, packed by scripts/ubc-pack.py).
  * The body keeps its own skeleton. Clothes are cut from the body itself, so they bend with it. The walk is the game's own (gait.ts) laid
  * onto the bones. The free model has no face controls, so lids, brows, lips, jaw and eyes are moved here.
  */
@@ -13,25 +13,31 @@ import { ANKLE_Y, ANKLE_Z, STAND_HIP, ik } from './pose.ts';
 import type { FaceParams } from './expression.ts';
 
 export { advancePhase, stride };
-export interface Pack { scene: THREE.Group; tex: Record<'light' | 'dark' | 'eye' | 'hair', THREE.Texture> }
-let loading: Promise<Pack> | null = null;
-export function loadPack(base = 'models/'): Promise<Pack> {
-  return (loading ??= (async () => {
+export type Who = 'male' | 'female';
+export interface Pack { who: Who; scene: THREE.Group; tex: Record<'light' | 'dark' | 'eye' | 'hair' | 'hair2', THREE.Texture> }
+const loading = new Map<Who, Promise<Pack>>(), moving = new Map<Who, Promise<THREE.AnimationClip[]>>();
+export function loadPack(who: Who = 'male', base = 'models/'): Promise<Pack> {
+  let p = loading.get(who);
+  if (!p) loading.set(who, p = (async () => {
     const images = new THREE.TextureLoader();
     const one = async (f: string) => { const t = await images.loadAsync(`${base}${f}.webp`); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
-    const [gltf, light, dark, eye, hair] = await Promise.all([new GLTFLoader().loadAsync(`${base}male.glb`), one('male-skin-light'), one('male-skin-dark'), one('eye'), one('hair')]);
-    return { scene: gltf.scene as THREE.Group, tex: { light, dark, eye, hair } };
-  })().catch((e) => { loading = null; throw e; }));
+    const [gltf, light, dark, eye, hair, hair2] = await Promise.all([new GLTFLoader().loadAsync(`${base}${who}.glb`), one(`${who}-skin-light`), one(`${who}-skin-dark`), one('eye'), one('hair'), one('hair2')]);
+    return { who, scene: gltf.scene as THREE.Group, tex: { light, dark, eye, hair, hair2 } };
+  })().catch((e) => { loading.delete(who); throw e; }));
+  return p;
 }
-
-let moving: Promise<THREE.AnimationClip[]> | null = null;
-/** Quaternius' ready-made animations (CC0; packed by scripts/ual-pack.py), made for the same skeleton */
-export function loadMoves(base = 'models/'): Promise<THREE.AnimationClip[]> {
-  return (moving ??= new GLTFLoader().loadAsync(`${base}moves.glb`).then((g) => g.animations).catch((e) => { moving = null; throw e; }));
+/** Quaternius' ready-made animations (CC0; packed by scripts/ual-pack.py), made for the same skeleton and fitted to each body */
+export function loadMoves(who: Who = 'male', base = 'models/'): Promise<THREE.AnimationClip[]> {
+  let p = moving.get(who);
+  if (!p) moving.set(who, p = new GLTFLoader().loadAsync(`${base}${who === 'male' ? 'moves' : 'moves-female'}.glb`).then((g) => g.animations).catch((e) => { moving.delete(who); throw e; }));
+  return p;
 }
 
 export const UBC_HAIR = { Parted: 'Hair_SimpleParted', Buzzed: 'Hair_Buzzed', Long: 'Hair_Long', Buns: 'Hair_Buns' } as const;
-export interface UbcOptions { skin?: 'light' | 'dark'; hair?: keyof typeof UBC_HAIR; hairColour?: string; beard?: boolean; suit?: string; trim?: string; accent?: string }
+export interface UbcOptions {
+  skin?: 'light' | 'dark'; hair?: keyof typeof UBC_HAIR; hairColour?: string; beard?: boolean;
+  outfit?: 'suit' | 'casual'; suit?: string; trim?: string; accent?: string; top?: string; bottom?: string; shoes?: string;
+}
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
@@ -107,53 +113,110 @@ function inkFor(m: THREE.SkinnedMesh) {
   const hull = new THREE.SkinnedMesh(g, characterSkinOutline); hull.userData.outline = true; hull.frustumCulled = false; hull.bind(m.skeleton, m.bindMatrix); m.parent!.add(hull);
 }
 
-/** cut the race suit and gloves from the body, and take away the skin they cover */
-function raceSuit(body: THREE.SkinnedMesh, o: Required<Pick<UbcOptions, 'suit' | 'trim' | 'accent'>>) {
+type Joints = (name: string) => THREE.Vector3;
+type Dress = Required<Pick<UbcOptions, 'outfit' | 'suit' | 'trim' | 'accent' | 'top' | 'bottom' | 'shoes'>>;
+
+/**
+ * Cut clothes from the body and take away the skin they cover. Every edge is measured from the skeleton, so the same pattern fits
+ * either body (the model stands with its arms straight out, so |x| runs along the arm).
+ */
+function dress(body: THREE.SkinnedMesh, o: Dress, at: Joints) {
   const g = body.geometry, pos = g.getAttribute('position') as THREE.BufferAttribute, nor = g.getAttribute('normal') as THREE.BufferAttribute, ji = g.getAttribute('skinIndex'), jw = g.getAttribute('skinWeight'), ix = g.getIndex()!.array;
   const soft = relaxed(pos, nor, ix, 14);
   const points: Pt[] = [];
   for (let i = 0; i < pos.count; i++) points.push({ p: V().fromBufferAttribute(pos, i), n: soft.normal[soft.of[i]].clone(), j: [0, 1, 2, 3].map((k) => ji.getComponent(i, k)), w: [0, 1, 2, 3].map((k) => jw.getComponent(i, k)), f: soft.push[soft.of[i]] });
   const tris: Tri[] = []; for (let i = 0; i < ix.length; i += 3) tris.push([points[ix[i]], points[ix[i + 1]], points[ix[i + 2]]]);
 
-  // where the clothes begin and end (the model stands with its arms straight out, so |x| runs along the arm)
-  const neck = (p: THREE.Vector3) => 1.548 - 0.3 * Math.max(-0.02, p.z) - p.y + Math.max(0, Math.abs(p.x) - 0.09) * 2; // the collar line, lower at the throat
-  const wrist = (p: THREE.Vector3) => 0.672 - Math.abs(p.x), hem = (p: THREE.Vector3) => p.y - 0.062, boot = (p: THREE.Vector3) => 0.3 - p.y;
-  const inSuit = (p: THREE.Vector3) => neck(p) > 0 && wrist(p) > 0 && hem(p) > 0;
-  const lines: ((p: THREE.Vector3) => number)[] = [neck, wrist, hem, boot, (p) => neck(p) - 0.028, (p) => wrist(p) - 0.03, (p) => p.y - 1.0, (p) => p.y - 1.045, (p) => p.y - 1.34, (p) => p.y - 1.375,
-    (p) => p.y - 1.43, (p) => Math.abs(p.x) - 0.13, (p) => Math.abs(p.x) - 0.012, (p) => Math.abs(p.x) - 0.09, (p) => Math.abs(p.x) - 0.12, (p) => Math.abs(p.x) - 0.235, (p) => p.y - 1.25, (p) => p.y - 1.462, (p) => p.z - 0.085, (p) => p.z + 0.035];
+  const neckY = at('neck_01').y, armX = Math.abs(at('upperarm_l').x), armY = at('upperarm_l').y, elbowX = Math.abs(at('lowerarm_l').x), handX = Math.abs(at('hand_l').x), hipY = at('pelvis').y, chestY = at('spine_03').y;
+  const foot = at('foot_l'), knee = at('calf_l'), narrow = 1 - armX / 0.212; // how much narrower than his shoulders
+  const casual = o.outfit === 'casual', neckX = 0.09 - narrow * 0.05, side = 0.13 - narrow * 0.07;
+  const neck = (p: THREE.Vector3) => neckY + 0.028 - 0.3 * Math.max(-0.02, p.z) - p.y + Math.max(0, Math.abs(p.x) - neckX) * 2; // the collar line, lower at the throat
+  const wrist = (p: THREE.Vector3) => handX - 0.034 - Math.abs(p.x), hem = (p: THREE.Vector3) => p.y - (foot.y - 0.024), boot = (p: THREE.Vector3) => 0.3 - p.y;
+  const sleeve = armX + 0.55 * (elbowX - armX), teeHem = hipY + 0.03, cuff = foot.y - 0.004;
+  const y = (v: number) => (p: THREE.Vector3) => p.y - v, x = (v: number) => (p: THREE.Vector3) => Math.abs(p.x) - v;
+  const lines: ((p: THREE.Vector3) => number)[] = casual
+    ? [neck, (p) => neck(p) - 0.018, x(sleeve), x(sleeve - 0.016), y(teeHem), y(teeHem - 0.035), y(teeHem + 0.028), y(cuff), y(armY - 0.2)]
+    : [neck, wrist, hem, boot, (p) => neck(p) - 0.028, (p) => wrist(p) - 0.03, y(hipY + 0.051), y(hipY + 0.096), y(neckY - 0.18), y(chestY + 0.029), y(chestY + 0.064), y(neckY - 0.09),
+      x(side), x(0.012), x(0.09), x(0.12), x(armX + 0.023), y(armY - 0.2), y(armY + 0.007), (p) => p.z - 0.085, (p) => p.z + 0.035];
   let cut = tris; for (const d of lines) cut = slice(cut, d);
 
-  const C = { suit: new THREE.Color(o.suit), trim: new THREE.Color(o.trim), accent: new THREE.Color(o.accent), zip: new THREE.Color('#c8ced8') };
-  const lift = (t: Tri, by: (v: Pt) => number): Tri => t.map((v) => ({ ...v, p: v.p.clone().addScaledVector(v.n, by(v)) })) as Tri;
+  // how cloth hangs rather than clings: straight trouser legs, and a shirt front that falls from the chest
+  let bustZ = 0, bustY = chestY;
+  for (const v of points) if (Math.abs(v.p.x) < 0.12 && Math.abs(v.p.y - chestY) < 0.1 && v.p.z > bustZ) { bustZ = v.p.z; bustY = v.p.y; }
+  const hang = (p: THREE.Vector3) => {
+    if (p.y < knee.y && p.y > cuff - 0.03) {
+      const k = clamp((p.y - cuff) / (knee.y - cuff), 0, 1), cx = Math.sign(p.x) * Math.abs(foot.x), cz = foot.z + (knee.z - foot.z) * k, dx = p.x - cx, dz = p.z - cz, r = Math.hypot(dx, dz), R = (0.068 + 0.002 * k) * (1 - narrow * 0.3);
+      if (r < R && r > 1e-4) { p.x = cx + dx * R / r; p.z = cz + dz * R / r; }
+    } else if (p.y > teeHem - 0.01 && p.y < bustY + 0.1 && p.z > 0 && Math.abs(p.x) < 0.13) {
+      const to = bustZ - 0.014 * (p.x / 0.1) ** 2 - (p.y < bustY ? (bustY - p.y) * 0.26 : (p.y - bustY) * 0.7); if (to > p.z) p.z = to;
+    }
+    return p;
+  };
+
+  const C = { suit: new THREE.Color(o.suit), trim: new THREE.Color(o.trim), accent: new THREE.Color(o.accent), zip: new THREE.Color('#c8ced8'), top: new THREE.Color(o.top), band: new THREE.Color(o.top).multiplyScalar(0.7), bottom: new THREE.Color(o.bottom), belt: new THREE.Color('#2a2320') };
+  const lift = (t: Tri, by: (v: Pt) => number, then?: (p: THREE.Vector3) => THREE.Vector3): Tri => t.map((v) => { const p = v.p.clone().addScaledVector(v.n, by(v)); return { ...v, p: then ? then(p) : p }; }) as Tri;
   const paint = (c: THREE.Vector3) => {
-    const x = Math.abs(c.x), arm = x > 0.235 && c.y > 1.25;
-    if (neck(c) < 0.028 && x < 0.12) return C.accent;                     // collar
-    if (arm) return wrist(c) < 0.03 ? C.accent : c.y > 1.462 ? C.trim : C.suit;
+    const ax = Math.abs(c.x), arm = ax > armX + 0.023 && c.y > armY - 0.2;
+    if (neck(c) < 0.028 && ax < 0.12) return C.accent;                     // collar
+    if (arm) return wrist(c) < 0.03 ? C.accent : c.y > armY + 0.007 ? C.trim : C.suit;
     if (c.y < 0.3) return C.trim;                                          // boots
-    if (c.y > 1.0 && c.y < 1.045) return C.trim;                           // belt
-    if (c.y > 1.43) return C.trim;                                         // shoulder yoke
-    if (c.y > 1.34 && c.y < 1.375) return C.accent;                        // chest stripe
-    if (x < 0.012 && c.z > 0 && c.y > 1.045) return C.zip;
-    if (x > 0.13 && c.z < 0.085 && (c.y > 1.045 ? c.y < 1.34 : c.z > -0.035)) return C.trim; // side panels and the outside of the legs
+    if (c.y > hipY + 0.051 && c.y < hipY + 0.096) return C.trim;           // belt
+    if (c.y > neckY - 0.09) return C.trim;                                 // shoulder yoke
+    if (c.y > chestY + 0.029 && c.y < chestY + 0.064) return C.accent;     // chest stripe
+    if (ax < 0.012 && c.z > 0 && c.y > hipY + 0.096) return C.zip;
+    if (ax > side && c.z < 0.085 && (c.y > hipY + 0.096 ? c.y < neckY - 0.18 : c.z > -0.035)) return C.trim; // side panels and the outside of the legs
     return C.suit;
   };
-  const layer = () => ({ tris: [] as Tri[], colours: [] as THREE.Color[] }), garment = layer(), gloves = layer(), boots = layer(), boot_ = C.trim.clone().multiplyScalar(0.55);
+  const layer = () => ({ tris: [] as Tri[], colours: [] as THREE.Color[] }), a = layer(), b = layer(), c_ = layer(), boot_ = C.trim.clone().multiplyScalar(0.55);
   const add = (to: ReturnType<typeof layer>, t: Tri, colour: THREE.Color) => { to.tris.push(t); to.colours.push(colour); };
+  const torso = (v: Pt) => (v.p.y > hipY - 0.02 && Math.abs(v.p.x) < 0.2 ? 1 : 0.4);
   for (const t of cut) {
     const c = centre(t);
-    if (neck(c) > 0 && wrist(c) < 0) add(gloves, lift(t, () => 0.0035), C.trim);
-    else if (inSuit(c)) {
-      if (c.y < 0.3) add(boots, lift(t, () => 0.017), boot_);
-      else add(garment, lift(t, (v) => 0.008 + v.f * (v.p.y > 0.93 && Math.abs(v.p.x) < 0.2 ? 1 : 0.4)), paint(c));
+    if (casual) {
+      const ax = Math.abs(c.x);
+      if (neck(c) > 0 && c.y > teeHem && ax < sleeve) add(a, lift(t, (v) => 0.004 + (0.0075 + v.f * torso(v)) * sm(0, 0.04, neck(v.p)) + Math.max(0, 1 - (sleeve - Math.abs(v.p.x)) / 0.03) * (v.p.y > armY - 0.1 ? 0.004 : 0), hang), neck(c) < 0.018 || (sleeve - ax < 0.016 && c.y > armY - 0.2) ? C.band : C.top);
+      if (c.y <= teeHem + 0.028 && c.y > cuff && ax < 0.3) add(b, lift(t, (v) => 0.008 + v.f * torso(v), hang), c.y > teeHem - 0.035 ? C.belt : C.bottom);
+    } else if (neck(c) > 0 && wrist(c) < 0) add(c_, lift(t, () => 0.0035), C.trim);
+    else if (neck(c) > 0 && wrist(c) > 0 && hem(c) > 0) {
+      if (c.y < 0.3) add(b, lift(t, () => 0.017), boot_);
+      else add(a, lift(t, (v) => 0.008 + v.f * (v.p.y > hipY - 0.02 && Math.abs(v.p.x) < 0.2 ? 1 : 0.4)), paint(c));
     }
   }
-  for (const l of [garment, boots, gloves]) {
+  for (const l of [a, b, c_]) {
+    if (!l.tris.length) continue;
     const m = new THREE.SkinnedMesh(skinned(l.tris, l.colours), toon({ color: '#ffffff', vertexColors: true, spec: 0, rim: 0.12 })); m.castShadow = true; m.frustumCulled = false; body.parent!.add(m); m.bind(body.skeleton, body.bindMatrix); inkFor(m);
   }
   // skin that is well inside the clothes is taken away, so it can never poke through
-  const hidden = (p: THREE.Vector3) => (neck(p) > 0.03 && wrist(p) > 0.03 && hem(p) > 0.02) || (neck(p) > 0 && wrist(p) < -0.01) || p.y < 0.075;
+  const hidden = casual
+    ? (p: THREE.Vector3) => (neck(p) > 0.03 && Math.abs(p.x) < sleeve - 0.025 && p.y > cuff + 0.02) || p.y < 0.075
+    : (p: THREE.Vector3) => (neck(p) > 0.03 && wrist(p) > 0.03 && hem(p) > 0.02) || (neck(p) > 0 && wrist(p) < -0.01) || p.y < 0.075;
   const keep: number[] = []; for (let i = 0; i < ix.length; i += 3) if (![0, 1, 2].every((k) => hidden(points[ix[i + k]].p))) keep.push(ix[i], ix[i + 1], ix[i + 2]);
   g.setIndex(keep);
+}
+
+/**
+ * The free model ties the chin and jaw partly to the neck, so they lag when the head turns. Everything above the jaw line is given
+ * wholly to the head, with a soft join under it.
+ */
+function jawToHead(body: THREE.SkinnedMesh, slit: number) {
+  const g = body.geometry, pos = g.getAttribute('position'), ji = g.getAttribute('skinIndex'), jw = g.getAttribute('skinWeight');
+  const names = body.skeleton.bones.map((b) => b.name), head = names.indexOf('Head'), neck = names.indexOf('neck_01');
+  const line = (z: number) => slit + (z >= 0.07 ? -0.05 : z >= 0.02 ? -0.025 - (z - 0.02) * 0.5 : z >= -0.04 ? 0.015 - (z + 0.04) * (0.04 / 0.06) : 0.015);
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i), l = line(pos.getZ(i)); if (y < l - 0.018 || y > slit + 0.3) continue;
+    const k = sm(l - 0.018, l + 0.018, y), j = [0, 1, 2, 3].map((c) => ji.getComponent(i, c)), w = [0, 1, 2, 3].map((c) => jw.getComponent(i, c));
+    let h = j.findIndex((v, c) => v === head && w[c] > 0); if (h < 0) h = w.indexOf(0); if (h < 0) continue;
+    j[h] = head; let moved = 0;
+    for (let c = 0; c < 4; c++) if (j[c] === neck) { moved += w[c] * k; w[c] *= 1 - k; }
+    w[h] += moved;
+    for (let c = 0; c < 4; c++) { ji.setComponent(i, c, j[c]); jw.setComponent(i, c, w[c]); }
+  }
+  ji.needsUpdate = jw.needsUpdate = true;
+}
+function allToHead(m: THREE.SkinnedMesh) {
+  const ji = m.geometry.getAttribute('skinIndex'), jw = m.geometry.getAttribute('skinWeight'), head = m.skeleton.bones.findIndex((b) => b.name === 'Head');
+  for (let i = 0; i < ji.count; i++) { ji.setXYZW(i, head, 0, 0, 0); jw.setXYZW(i, 1, 0, 0, 0); }
+  ji.needsUpdate = jw.needsUpdate = true;
 }
 
 /** a shoe's upper: rounded, low and narrower at the toe, taller at the ankle where the boot goes into it */
@@ -164,7 +227,9 @@ function shoeGeo() {
 }
 
 // ---------------------------------------------------------------- the face
-const EYE_AT = { x: 0.0338, y: 1.6986, z: 0.0659 }, SLIT = 1.6238, CORNER = { x: 0.027, y: 1.624 };
+/** where the eyes and the line of the mouth are on each body */
+interface Marks { ex: number; ey: number; ez: number; size: number; slit: number; corner: number; dip: number /* how far the line between the lips drops towards the corners */; dark: [number, number, number] /* the inside of the mouth: below and above that line, and no further forward than */ }
+const MARKS: Record<Who, Marks> = { male: { ex: 0.0338, ey: 1.6986, ez: 0.0659, size: 1, slit: 1.6238, corner: 0.027, dip: 0, dark: [0.005, 0.0058, 0.078] }, female: { ex: 0.0345, ey: 1.656, ez: 0.0591, size: 1.1, slit: 1.58235, corner: 0.0235, dip: 0.0009, dark: [0.0019, 0.0019, 0.074] } };
 
 /** which vertices belong together (positions that coincide count as joined) */
 function islands(g: THREE.BufferGeometry) {
@@ -175,41 +240,74 @@ function islands(g: THREE.BufferGeometry) {
   return of.map(root);
 }
 
+/** the line between the lips at this point across the face */
+const lipLine = (m: Marks, x: number) => m.slit - m.dip * (Math.min(Math.abs(x), 0.022) / 0.022) ** 2;
+
+/** her lips are joined across the front in places, so the mouth could not open: cut every face that crosses the line between them */
+function partLips(body: THREE.Mesh, m: Marks) {
+  const g = body.geometry, names = Object.keys(g.attributes), src = names.map((n) => g.getAttribute(n) as THREE.BufferAttribute);
+  const data = src.map((a) => Array.from({ length: a.count * a.itemSize }, (_, i) => a.getComponent((i / a.itemSize) | 0, i % a.itemSize)));
+  const pos = src[names.indexOf('position')], ix = Array.from(g.getIndex()!.array), out: number[] = [], made = new Map<string, number>();
+  let count = pos.count;
+  const over = (i: number) => pos.getY(i) - lipLine(m, pos.getX(i));
+  /** a new vertex where the edge from a to b meets the line, on the upper (1) or lower (-1) side of it */
+  const cut = (a: number, b: number, side: 1 | -1) => {
+    const key = `${Math.min(a, b)},${Math.max(a, b)},${side}`; let v = made.get(key); if (v !== undefined) return v;
+    const t = over(a) / (over(a) - over(b)); made.set(key, (v = count++));
+    src.forEach((at, k) => {
+      const n = at.itemSize, nearer = t < 0.5 ? a : b;
+      for (let c = 0; c < n; c++) data[k].push(names[k].startsWith('skin') ? data[k][nearer * n + c] : data[k][a * n + c] * (1 - t) + data[k][b * n + c] * t);
+    });
+    const P = data[names.indexOf('position')]; P[v * 3 + 1] = lipLine(m, P[v * 3]) + side * 0.00004;
+    return v;
+  };
+  for (let i = 0; i < ix.length; i += 3) {
+    const t = [ix[i], ix[i + 1], ix[i + 2]], s = t.map((v) => over(v) >= 0);
+    const at = t.every((v) => Math.abs(pos.getX(v)) <= m.corner + 0.001 && Math.abs(over(v)) < 0.01 && pos.getZ(v) > 0.075);
+    if (!at || s.every((x) => x === s[0])) { out.push(...t); continue; }
+    const l = [0, 1, 2].find((k) => s[k] !== s[(k + 1) % 3] && s[k] !== s[(k + 2) % 3])!, a = t[l], b = t[(l + 1) % 3], c = t[(l + 2) % 3], here = s[l] ? 1 : -1, there = -here as 1 | -1;
+    out.push(a, cut(a, b, here), cut(a, c, here), cut(a, b, there), b, c, cut(a, b, there), c, cut(a, c, there));
+  }
+  names.forEach((n, k) => { const a = src[k], Type = a.array.constructor as new (v: number[]) => THREE.TypedArray; g.setAttribute(n, new THREE.BufferAttribute(new Type(data[k]), a.itemSize, a.normalized)); });
+  g.setIndex(out);
+}
+
 /** how the lips and jaw carry a point near the mouth: used by the skin, and by a beard over it */
-function mouth(f: FaceParams, x: number, y: number, z: number): [number, number, number] {
-  if (z <= 0.02 || y <= 1.53 || y >= SLIT + 0.014) return [x, y, z];
-  const x0 = x, y0 = y, s = x > 0 ? 1 : -1, jaw = f.open * 0.2, smile = f.curve, hy = 1.665, hz = 0.012;
+function mouth(k_: Marks, f: FaceParams, x: number, y: number, z: number): [number, number, number] {
+  const SLIT = lipLine(k_, x);
+  if (z <= 0.02 || y <= SLIT - 0.094 || y >= SLIT + 0.014) return [x, y, z];
+  const x0 = x, y0 = y, s = x > 0 ? 1 : -1, jaw = f.open * 0.2, smile = f.curve, hy = SLIT + 0.041, hz = 0.012;
   // the jaw: everything below the lips swings down about the hinge by the ears
   if (y0 < SLIT && jaw) {
-    const k = (1 - sm(0.018, 0.05, Math.abs(x0))) * sm(1.535, 1.592, y0) * sm(0.03, 0.07, z), a = jaw * k, c = Math.cos(a), sn = Math.sin(a), dy = y - hy, dz = z - hz;
+    const k = (1 - sm(0.018, 0.05, Math.abs(x0))) * sm(SLIT - 0.089, SLIT - 0.032, y0) * sm(0.03, 0.07, z) * (k_.dip ? 1 - Math.min(1, Math.abs(x0) / (k_.corner + 0.002)) ** 2.4 * (1 - sm(0.004, 0.035, SLIT - y0)) : 1) /* her lips are cut apart, so they must close again at the corners */, a = jaw * k, c = Math.cos(a), sn = Math.sin(a), dy = y - hy, dz = z - hz;
     y = hy + dy * c - dz * sn; z = hz + dy * sn + dz * c;
   }
   // the corners of the mouth: up and out to smile, down to frown, one side more for a smirk
-  const d = ((Math.abs(x0) - CORNER.x) ** 2 + (y0 - CORNER.y) ** 2) / 0.0135 ** 2;
+  const d = ((Math.abs(x0) - k_.corner) ** 2 + (y0 - SLIT - 0.0002) ** 2) / 0.0135 ** 2;
   if (d < 4 && z > 0.05) { const w = Math.exp(-d), c = smile + f.smirk * s * 1.6; y += c * 0.0062 * w; x += s * Math.max(0, smile) * 0.0032 * w; z -= Math.abs(c) * 0.0012 * w; }
   if (Math.abs(x0) < 0.014 && z > 0.07) y -= smile * 0.0012 * (1 - Math.abs(x0) / 0.014);
   return [x, y, z];
 }
 
-function faceRig(body: THREE.Mesh, brows: THREE.Mesh, eyes: THREE.Mesh, beard: { mesh: THREE.Mesh; rest: Float32Array; toHead: THREE.Matrix4 } | null) {
+function faceRig(k_: Marks, body: THREE.Mesh, brows: THREE.Mesh, eyes: THREE.Mesh, beard: { mesh: THREE.Mesh; rest: Float32Array; toHead: THREE.Matrix4 } | null) {
   const rest = (m: THREE.Mesh) => Float32Array.from((m.geometry.getAttribute('position') as THREE.BufferAttribute).array);
   const B = rest(body), R = rest(brows), E = rest(eyes);
   // the inside of the mouth is dark
   const n = B.length / 3, col = new Float32Array(n * 3).fill(1);
-  for (let i = 0; i < n; i++) { const x = B[i * 3], y = B[i * 3 + 1], z = B[i * 3 + 2]; if (Math.abs(x) < 0.02 && y > 1.619 && y < 1.6295 && z > 0.05 && z < 0.078) col.set([0.22, 0.08, 0.08], i * 3); }
+  for (let i = 0; i < n; i++) { const x = B[i * 3], y = B[i * 3 + 1], z = B[i * 3 + 2]; const line = lipLine(k_, x); if (Math.abs(x) < k_.corner - (k_.dip ? 0 : 0.007) && y > line - k_.dark[0] && y < line + k_.dark[1] && z > 0.05 && z < k_.dark[2]) col.set([0.22, 0.08, 0.08], i * 3); }
   body.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
   // brows and lash lines are separate islands of the same mesh: the high ones are brows
   const isle = islands(brows.geometry), mean = new Map<number, [number, number, number]>();
   isle.forEach((k, i) => { const m = mean.get(k) ?? mean.set(k, [0, 0, 0]).get(k)!; m[0] += R[i * 3]; m[1] += R[i * 3 + 1]; m[2]++; });
-  const part = isle.map((k) => { const m = mean.get(k)!; return { brow: m[1] / m[2] > 1.708, side: m[0] > 0 ? 1 : -1 }; });
+  const part = isle.map((k) => { const m = mean.get(k)!; return { brow: m[1] / m[2] > k_.ey + 0.0094, side: m[0] > 0 ? 1 : -1 }; });
   /** how far the upper lid comes down at this point, as a share of a full blink */
   const upper = (x: number, y: number, z: number) => {
-    const u = (Math.abs(x) - EYE_AT.x) / 0.0195; if (Math.abs(u) >= 1 || z < 0.056 || y < 1.7 || y > 1.714) return 0;
-    return (1 - u ** 4) * (1 - sm(1.7045, 1.714, y));
+    const u = (Math.abs(x) - k_.ex) / (0.0195 * k_.size); if (Math.abs(u) >= 1 || z < k_.ez - 0.01 || y < k_.ey + 0.0014 || y > k_.ey + 0.0154) return 0;
+    return (1 - u ** 4) * (1 - sm(k_.ey + 0.0059, k_.ey + 0.0154, y));
   };
   const lower = (x: number, y: number, z: number) => {
-    const u = (Math.abs(x) - EYE_AT.x) / 0.0195; if (Math.abs(u) >= 1 || z < 0.056 || y > 1.6945 || y < 1.678) return 0;
-    return (1 - u ** 4) * sm(1.678, 1.691, y);
+    const u = (Math.abs(x) - k_.ex) / (0.0195 * k_.size); if (Math.abs(u) >= 1 || z < k_.ez - 0.01 || y > k_.ey - 0.0041 || y < k_.ey - 0.0206) return 0;
+    return (1 - u ** 4) * sm(k_.ey - 0.0206, k_.ey - 0.0076, y);
   };
   const set = (m: THREE.Mesh, i: number, x: number, y: number, z: number) => (m.geometry.getAttribute('position') as THREE.BufferAttribute).setXYZ(i, x, y, z);
   const done = (m: THREE.Mesh) => ((m.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true);
@@ -218,12 +316,12 @@ function faceRig(body: THREE.Mesh, brows: THREE.Mesh, eyes: THREE.Mesh, beard: {
     const key = [f.brow, f.lift, f.asym, f.lid, f.curve, f.smirk, f.open, f.gazeX, f.gazeY, blink].map((v) => v.toFixed(3)).join();
     if (key === was) return; was = key;
     // lids: 1 is relaxed, lower is narrowed, higher is wide
-    const down = clamp((1 - f.lid) * 0.0085 + blink * 0.0112, -0.0024, 0.0112), up = Math.max(0, f.curve) * 0.0022 + Math.max(0, 0.75 - f.lid) * 0.003;
+    const down = clamp(((1 - f.lid) * 0.0085 + blink * 0.0112) * k_.size, -0.0024, 0.0112 * k_.size), up = Math.max(0, f.curve) * 0.0022 + Math.max(0, 0.75 - f.lid) * 0.003;
     for (let i = 0; i < n; i++) {
       let x = B[i * 3], y = B[i * 3 + 1], z = B[i * 3 + 2];
-      if (z > 0.02 && y > 1.55 && y < 1.72) {
+      if (z > 0.02 && y > k_.slit - 0.074 && y < k_.ey + 0.022) {
         const u = upper(x, y, z), l = lower(x, y, z); if (u) { y -= down * u; z += 0.0016 * u * clamp(down / 0.01, 0, 1); } if (l) { y += up * l; z += 0.0004 * l; }
-        [x, y, z] = mouth(f, x, y, z);
+        [x, y, z] = mouth(k_, f, x, y, z);
       }
       set(body, i, x, y, z);
     }
@@ -231,20 +329,20 @@ function faceRig(body: THREE.Mesh, brows: THREE.Mesh, eyes: THREE.Mesh, beard: {
     for (let i = 0; i < part.length; i++) {
       const p = part[i]; let x = R[i * 3], y = R[i * 3 + 1], z = R[i * 3 + 2];
       if (p.brow) {
-        const cx = p.side * 0.035, a = f.brow * 0.62 * p.side, c = Math.cos(a), s = Math.sin(a), dx = x - cx, dy = y - 1.7175;
-        x = cx + dx * c - dy * s; y = 1.7175 + dx * s + dy * c + f.lift * 0.34 + (p.side > 0 ? f.asym : -f.asym * 0.35) * 0.3; z += 0.0012 + Math.abs(a) * 0.002;
-      } else { const u = (Math.abs(x) - EYE_AT.x) / 0.0195, k = Math.max(0, 1 - Math.min(1, u * u * u * u)); if (y > 1.6975) { y -= down * k; z += 0.0016 * k * clamp(down / 0.01, 0, 1); } else y += up * k; }
+        const cx = p.side * (k_.ex + 0.0012), by = k_.ey + 0.019, a = f.brow * 0.62 * p.side, c = Math.cos(a), s = Math.sin(a), dx = x - cx, dy = y - by;
+        x = cx + dx * c - dy * s; y = by + dx * s + dy * c + f.lift * 0.34 + (p.side > 0 ? f.asym : -f.asym * 0.35) * 0.3; z += 0.0012 + Math.abs(a) * 0.002;
+      } else { const u = (Math.abs(x) - k_.ex) / (0.0195 * k_.size), k = Math.max(0, 1 - Math.min(1, u * u * u * u)); if (y > k_.ey - 0.0011) { y -= down * k; z += 0.0016 * k * clamp(down / 0.01, 0, 1); } else y += up * k; }
       set(brows, i, x, y, z);
     }
     done(brows);
     const yaw = f.gazeX * 0.3, pitch = -f.gazeY * 0.22, q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0)), v = V();
     for (let i = 0; i < E.length / 3; i++) {
-      const c = V(E[i * 3] > 0 ? EYE_AT.x : -EYE_AT.x, EYE_AT.y, EYE_AT.z); v.set(E[i * 3], E[i * 3 + 1], E[i * 3 + 2]).sub(c).applyQuaternion(q).add(c); set(eyes, i, v.x, v.y, v.z);
+      const c = V(E[i * 3] > 0 ? k_.ex : -k_.ex, k_.ey, k_.ez); v.set(E[i * 3], E[i * 3 + 1], E[i * 3 + 2]).sub(c).applyQuaternion(q).add(c); set(eyes, i, v.x, v.y, v.z);
     }
     done(eyes);
     if (beard) {
       const v = V(), P = beard.rest;
-      for (let i = 0; i < P.length / 3; i++) { v.set(...mouth(f, P[i * 3], P[i * 3 + 1], P[i * 3 + 2])).applyMatrix4(beard.toHead); set(beard.mesh, i, v.x, v.y, v.z); }
+      for (let i = 0; i < P.length / 3; i++) { v.set(...mouth(k_, f, P[i * 3], P[i * 3 + 1], P[i * 3 + 2])).applyMatrix4(beard.toHead); set(beard.mesh, i, v.x, v.y, v.z); }
       done(beard.mesh);
     }
   };
@@ -254,13 +352,18 @@ function faceRig(body: THREE.Mesh, brows: THREE.Mesh, eyes: THREE.Mesh, beard: {
 export interface UbcPose { t: number; speed: number; phase: number; face: FaceParams; blink: number; look?: THREE.Vector3 | null }
 
 export function createUbc(pack: Pack, o: UbcOptions = {}) {
-  const opt = { skin: 'light' as const, hair: 'Parted' as const, hairColour: '#3a2a20', beard: false, suit: '#2f5f9a', trim: '#1c2130', accent: '#ffb21e', ...o };
+  const her = pack.who === 'female';
+  const opt = { skin: 'light' as const, hair: 'Parted' as const, hairColour: '#3a2a20', beard: false, outfit: 'suit' as const, suit: '#2f5f9a', trim: '#1c2130', accent: '#ffb21e', top: her ? '#3f8f86' : '#b5503c', bottom: '#41597a', shoes: '#d9d5cc', ...o };
+  const marks = MARKS[pack.who];
   const group = cloneSkinned(pack.scene) as THREE.Group, meshes = new Map<string, THREE.Mesh>();
   group.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh) { meshes.set(m.name, m); m.geometry = m.geometry.clone(); m.frustumCulled = false; m.castShadow = true; } });
   const body = meshes.get('body') as THREE.SkinnedMesh, brows = meshes.get('brows') as THREE.SkinnedMesh, eyes = meshes.get('eyes') as THREE.SkinnedMesh;
-  const hairMat = toon({ color: new THREE.Color(opt.hairColour).multiplyScalar(1.7), map: pack.tex.hair, spec: 0, rim: 0 });
+  const hairColour = new THREE.Color(opt.hairColour).multiplyScalar(1.7), mats = new Map<THREE.Texture, THREE.Material>();
+  const hairMat = (map: THREE.Texture) => mats.get(map) ?? mats.set(map, toon({ color: hairColour, map, spec: 0, rim: 0 })).get(map)!;
   body.material = toon({ color: opt.skin === 'dark' ? new THREE.Color(0.66, 0.6, 0.58) : new THREE.Color(1.16, 1.14, 1.13), map: opt.skin === 'dark' ? pack.tex.dark : pack.tex.light, vertexColors: true, spec: 0, rim: 0.05 });
-  eyes.material = toon({ color: '#ffffff', map: pack.tex.eye, spec: 0.25, rim: 0 }); brows.material = hairMat; eyes.castShadow = false; brows.castShadow = false;
+  eyes.material = toon({ color: '#ffffff', map: pack.tex.eye, spec: 0.25, rim: 0 }); brows.material = hairMat(her ? pack.tex.hair2 : pack.tex.hair); eyes.castShadow = false; brows.castShadow = false;
+  jawToHead(body, marks.slit); allToHead(brows); allToHead(eyes);
+  if (her) partLips(body, marks);
 
   group.updateMatrixWorld(true);
   const bones = new Map<string, THREE.Object3D>(), bindQ = new Map<THREE.Object3D, THREE.Quaternion>(), bindP = new Map<THREE.Object3D, THREE.Vector3>();
@@ -272,20 +375,21 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
   const toHead = head.matrixWorld.clone().invert();
   let beard: { mesh: THREE.Mesh; rest: Float32Array; toHead: THREE.Matrix4 } | null = null;
   const hang = (name: string) => {
-    const m = meshes.get(name)!; m.material = hairMat; const g = m.geometry; if (name === 'Hair_Beard') beard = { mesh: m, rest: Float32Array.from((g.getAttribute('position') as THREE.BufferAttribute).array), toHead }; g.applyMatrix4(toHead); head.add(m); m.position.set(0, 0, 0); m.quaternion.identity(); m.scale.set(1, 1, 1);
+    const m = meshes.get(name)!; m.material = hairMat(name === 'Hair_Long' || name === 'Hair_Buns' ? pack.tex.hair2 : pack.tex.hair); const g = m.geometry; if (name === 'Hair_Beard') beard = { mesh: m, rest: Float32Array.from((g.getAttribute('position') as THREE.BufferAttribute).array), toHead }; g.applyMatrix4(toHead); head.add(m); m.position.set(0, 0, 0); m.quaternion.identity(); m.scale.set(1, 1, 1);
     const hull = new THREE.Mesh(g, characterOutline); hull.userData.outline = true; m.add(hull);
   };
-  for (const n of [...Object.values(UBC_HAIR), 'Hair_Beard']) { const m = meshes.get(n)!; if (n === UBC_HAIR[opt.hair] || (n === 'Hair_Beard' && opt.beard)) hang(n); else m.removeFromParent(); }
+  for (const n of [...Object.values(UBC_HAIR), 'Hair_Beard']) { const m = meshes.get(n); if (!m) continue; if (n === UBC_HAIR[opt.hair] || (n === 'Hair_Beard' && opt.beard)) hang(n); else m.removeFromParent(); }
 
-  raceSuit(body, opt); inkFor(body);
+  dress(body, opt, (n) => bindP.get(bone(n))!); inkFor(body);
+  const casual = opt.outfit === 'casual', fit = her ? 0.9 : 1;
   // shoes: a soft last on each foot bone, so no toes show
-  const shoeM = toon({ color: new THREE.Color(opt.trim).multiplyScalar(0.55), spec: 0 }), soleM = toon({ color: '#3a3f4e', spec: 0 });
+  const shoeM = toon({ color: casual ? new THREE.Color(opt.shoes) : new THREE.Color(opt.trim).multiplyScalar(0.55), spec: 0 }), soleM = toon({ color: casual ? '#8d8f96' : '#3a3f4e', spec: 0 });
   for (const s of ['l', 'r']) {
     const foot = bone(`foot_${s}`), x = bindP.get(foot)!.x, inv = foot.matrixWorld.clone().invert();
     const add = (g: THREE.BufferGeometry, m: THREE.Material, y: number, z: number) => { g.translate(x, y, z); g.applyMatrix4(inv); const mesh = new THREE.Mesh(g, m); mesh.castShadow = true; foot.add(mesh); const hull = new THREE.Mesh(g, characterOutline); hull.userData.outline = true; mesh.add(hull); };
-    add(shoeGeo(), shoeM, 0.05, -0.012); add(shoeGeo().scale(1.04, 0.22, 1.02), soleM, 0.011, -0.012);
+    add(shoeGeo().scale(fit, 1, fit), shoeM, 0.05, -0.012); add(shoeGeo().scale(1.04 * fit, 0.22, 1.02 * fit), soleM, 0.011, -0.012);
   }
-  const face = faceRig(body, brows, eyes, beard);
+  const face = faceRig(marks, body, brows, eyes, beard);
 
   // ---- posing: every bone is turned in the figure's own space, parents first
   const world = new Map<THREE.Object3D, THREE.Quaternion>();
@@ -301,18 +405,74 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
   const pelvis = bone('pelvis'), pelvisZ = bindP.get(pelvis)!.z;
   let headNow = { yaw: 0, pitch: 0 };
 
-  let mixer: THREE.AnimationMixer | null = null, playing: THREE.AnimationClip | null = null, headWas: THREE.Quaternion | null = null;
+  // ---- the ready-made animations: read straight from their keys, bone by bone
+  const local0 = body.skeleton.bones.map((b) => ({ b, q: b.quaternion.clone(), p: b.position.clone() }));
+  const rest = () => { for (const l of local0) { l.b.quaternion.copy(l.q); l.b.position.copy(l.p); } };
+  const tracks = new Map<THREE.AnimationClip, { bone: THREE.Object3D; moves: boolean; at: { evaluate(t: number): ArrayLike<number> } }[]>();
+  const keysOf = (clip: THREE.AnimationClip) => tracks.get(clip) ?? tracks.set(clip, clip.tracks.flatMap((t) => {
+    const [name, prop] = t.name.split('.'), b = bones.get(name); if (!b) return [];
+    return [{ bone: b, moves: prop === 'position', at: (t as unknown as { createInterpolant(): { evaluate(t: number): ArrayLike<number> } }).createInterpolant() }];
+  })).get(clip)!;
+  const sample = (clip: THREE.AnimationClip, time: number) => { for (const k of keysOf(clip)) { const v = k.at.evaluate(time) as number[]; if (k.moves) k.bone.position.fromArray(v); else k.bone.quaternion.fromArray(v); } };
+  let playing: THREE.AnimationClip | null = null, clock = 0, dirty = false;
   /** play one of the ready-made animations instead of the game's own walk; the face still does as it is told */
   function play(clip: THREE.AnimationClip, dt: number, f: FaceParams, blink: number) {
-    mixer ??= new THREE.AnimationMixer(group);
-    if (playing !== clip) { rest(); playing = clip; mixer.clipAction(clip).reset().play(); }
-    if (headWas) head.quaternion.copy(headWas);
-    mixer.update(dt); headWas = head.quaternion.clone(); head.quaternion.multiply(E(f.pitch, f.yaw, f.roll));
+    if (playing !== clip) { rest(); playing = clip; clock = 0; }
+    clock += dt; sample(clip, clock % clip.duration); dirty = true;
+    head.quaternion.multiply(E(f.pitch, f.yaw, f.roll));
     face(f, blink); group.updateMatrixWorld(true);
   }
-  function rest() { if (headWas) head.quaternion.copy(headWas); headWas = null; mixer?.stopAllAction(); playing = null; }
+
+  // ---- the relaxed walk: part ours, part theirs, taken joint by joint at the same point of the stride
+  /** how much of their walk each part takes: the swing of hips and shoulders and the softness of the arms, but little of the hunched head and soft knees */
+  const theirs = (n: string) => n === 'pelvis' ? 0.5 : n.startsWith('spine') ? 0.3 : n.startsWith('neck') || n === 'Head' ? 0.04 : n.startsWith('clavicle') ? 0.35 : n.startsWith('upperarm') ? 0.35
+    : n.startsWith('lowerarm') ? 0.5 : n.startsWith('hand') ? 0.6 : /^(thigh|calf)/.test(n) ? 0.27 : /^(foot|ball)/.test(n) ? 0.25 : 0.45;
+  const soles = ['l', 'r'].map((s) => {
+    const foot = bone(`foot_${s}`), toe = bone(`ball_${s}`), x = bindP.get(foot)!.x;
+    return [[foot, V(x, 0, bindP.get(foot)!.z - 0.055).applyMatrix4(foot.matrixWorld.clone().invert())], [toe, V(x, 0, bindP.get(toe)!.z + 0.06).applyMatrix4(toe.matrixWorld.clone().invert())]] as [THREE.Object3D, THREE.Vector3][];
+  });
+  const lowest = () => Math.min(...soles.flat().map(([b, p]) => local(p.clone().applyMatrix4(b.matrixWorld)).y));
+  const offsets = new Map<THREE.AnimationClip, number>();
+  /** where in their clip our stride begins: line up the moments the left foot is furthest forward */
+  function offsetOf(clip: THREE.AnimationClip, speed: number) {
+    let o = offsets.get(clip); if (o !== undefined) return o;
+    let a = 0, b = 0, za = -1e9, zb = -1e9;
+    for (let i = 0; i < 40; i++) {
+      rest(); sample(clip, (i / 40) * clip.duration); group.updateMatrixWorld(true);
+      const z = local(bone('foot_l').getWorldPosition(V())).z - local(pelvis.getWorldPosition(V())).z; if (z > za) { za = z; a = i / 40; }
+      const w = walkPose(i / 40, speed).feet[1].z; if (w > zb) { zb = w; b = i / 40; }
+    }
+    offsets.set(clip, o = a - b); dirty = true; return o;
+  }
+  function stroll(clip: THREE.AnimationClip, f: UbcPose) {
+    const off = offsetOf(clip, f.speed);
+    pose(f);
+    const keys = keysOf(clip), mine = keys.map((k) => (k.moves ? k.bone.position.clone() : k.bone.quaternion.clone()));
+    const u = (((f.phase / TAU + off) % 1) + 1) % 1; sample(clip, u * clip.duration);
+    keys.forEach((k, i) => {
+      if (k.moves) k.bone.position.lerp(mine[i] as THREE.Vector3, 0.5);
+      else k.bone.quaternion.slerp(mine[i] as THREE.Quaternion, 1 - theirs(k.bone.name));
+    });
+    group.updateMatrixWorld(true);
+    // whatever the mix did to the legs, the lower foot stands on the floor
+    const at = pelvis.getWorldPosition(V()); at.y -= lowest() * group.getWorldScale(V()).y; pelvis.position.copy(pelvis.parent!.worldToLocal(at));
+    group.updateMatrixWorld(true); dirty = true;
+  }
+  /** how fast the floor must pass under the relaxed walk for a planted foot to stay planted (m/s), for this walking speed */
+  function strollSpeed(clip: THREE.AnimationClip, speed: number) {
+    const N = 48, still: FaceParams = { brow: 0, lift: 0, asym: 0, lid: 1, curve: 0, smirk: 0, open: 0, gazeX: 0, gazeY: 0, yaw: 0, pitch: 0, roll: 0 };
+    let was: number[] | null = null, down = -1, sum = 0, n = 0;
+    for (let i = 0; i <= N; i++) {
+      stroll(clip, { t: 0, speed, phase: (i / N) * TAU, face: still, blink: 0 });
+      const zs = soles.map((s) => local(s[1][1].clone().applyMatrix4(s[1][0].matrixWorld)).z), ys = soles.map((s) => Math.min(...s.map(([b, p]) => local(p.clone().applyMatrix4(b.matrixWorld)).y)));
+      const d = ys[0] < ys[1] ? 0 : 1;
+      if (was && d === down && zs[d] < was[d]) { sum += was[d] - zs[d]; n++; }
+      was = zs; down = d;
+    }
+    return n ? speed * ((sum / n) * N) / stride(speed) : speed;
+  }
   function pose(f: UbcPose) {
-    if (playing) rest();
+    if (dirty) { rest(); dirty = false; playing = null; }
     const bw = walkBlend(f.speed), W = walkPose(f.phase / TAU, f.speed), I = idlePose(f.t, 3), m = (a: number, b: number) => a + (b - a) * bw;
     const P = { x: m(I.pelvis.x, W.pelvis.x), y: m(I.pelvis.y, W.pelvis.y), yaw: m(I.pelvis.yaw, W.pelvis.yaw), roll: m(I.pelvis.roll, W.pelvis.roll) };
     const chestYaw = m(I.spineYaw, W.spineYaw), chestRoll = m(I.spineRoll, W.spineRoll), lean = W.lean * bw, breathe = Math.sin(f.t * 1.7) * 0.008;
@@ -347,7 +507,7 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
     group.updateMatrixWorld(true);
   }
   return {
-    group, pose, play,
+    group, pose, play, stroll, strollSpeed,
     /** where his face is, for a camera */
     headAt: (to: THREE.Vector3) => head.getWorldPosition(to).add(V(0, 0.085, 0.02)),
     dispose() { group.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh) m.geometry.dispose(); }); },

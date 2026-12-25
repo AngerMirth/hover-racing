@@ -3,14 +3,14 @@
  * driver beside him for comparison, or take a phone call from him. Nothing here changes the game or the save.
  */
 import * as THREE from 'three';
-import { createUbc, loadPack, loadMoves, advancePhase, UBC_HAIR, type Pack, type Ubc, type UbcOptions } from '../art/ubc.ts';
+import { createUbc, loadPack, loadMoves, advancePhase, UBC_HAIR, type Pack, type Ubc, type UbcOptions, type Who } from '../art/ubc.ts';
 import { actor } from '../art/podium.ts';
 import type { AvatarLook } from '../art/people.ts';
 import { FACES, blend, type Emotion } from '../art/expression.ts';
 import { outlineUniforms } from '../art/toon.ts';
 
-/** the ready-made moves on offer: button, clip, how fast the floor runs under it (m/s), how high the seat is under him */
-const MOVES: [string, string, number, number?][] = [['Idle', 'Idle_Loop', 0], ['Talking', 'Idle_Talking_Loop', 0], ['Their walk', 'Walk_Loop', 1.01], ['Formal walk', 'Walk_Formal_Loop', 1.01], ['Jog', 'Jog_Fwd_Loop', 5.5], ['Sprint', 'Sprint_Loop', 8.5],
+/** the ready-made moves on offer: button, clip, how fast the floor runs under it (m/s), how high the seat is under them */
+const MOVES: [string, string, number, number?][] = [['Idle', 'Idle_Loop', 0], ['Talking', 'Idle_Talking_Loop', 0], ['Formal walk', 'Walk_Formal_Loop', 1.01], ['Jog', 'Jog_Fwd_Loop', 5.5], ['Sprint', 'Sprint_Loop', 8.5],
   ['Sit', 'Sitting_Idle_Loop', 0, 0.45], ['Sit and talk', 'Sitting_Talking_Loop', 0, 0.45], ['Drive', 'Driving_Loop', 0, 0.42], ['Fix', 'Fixing_Kneeling', 0], ['Use', 'Interact', 0], ['Pick up', 'PickUp_Table', 0], ['Push', 'Push_Loop', 0.31],
   ['Dance', 'Dance_Loop', 0], ['Punch', 'Punch_Cross', 0], ['Take a hit', 'Hit_Chest', 0], ['Collapse', 'Death01', 0]];
 
@@ -22,7 +22,7 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
   document.body.append(wrap);
   const view = wrap.querySelector('.tr-view') as HTMLElement, side = wrap.querySelector('.tr-side') as HTMLElement, note = wrap.querySelector('.tr-note') as HTMLElement;
   const canvas = document.createElement('canvas'); view.prepend(canvas);
-  let renderer: THREE.WebGLRenderer | null = null, pack: Pack | null = null, him: Ubc | null = null, mine: ReturnType<typeof actor> | null = null;
+  let renderer: THREE.WebGLRenderer | null = null, pack: Pack | null = null, strollAt = 0, him: Ubc | null = null, mine: ReturnType<typeof actor> | null = null;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(24, 1, 0.05, 40);
   const sun = new THREE.DirectionalLight(0xfff0d8, 1.9); sun.position.set(-1.5, 2.5, 3); scene.add(new THREE.HemisphereLight(0xfff1de, 0x4a5a78, 1.6), sun);
   // a floor whose stripes slide back under the feet, so planted feet can be judged
@@ -33,13 +33,20 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
 
   const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1, 0.45), new THREE.MeshLambertMaterial({ color: 0x59627a })); seat.visible = false; scene.add(seat);
   let clips: THREE.AnimationClip[] = [];
-  const set = { move: null as null | (typeof MOVES)[number], speed: 0, face: 'neutral' as Emotion, close: false, compare: false, hair: 'Parted' as keyof typeof UBC_HAIR, beard: false, skin: 'light' as 'light' | 'dark' };
+  const THEIR_WALK: (typeof MOVES)[number] = ['Their walk', 'Walk_Loop', 1.0];
+  const set = { who: 'male' as Who, outfit: 'suit' as 'suit' | 'casual', relaxed: false, move: null as null | (typeof MOVES)[number], speed: 0, face: 'neutral' as Emotion, close: false, compare: false, hair: 'Parted' as keyof typeof UBC_HAIR, beard: false, skin: 'light' as 'light' | 'dark' };
   let turn = 0.5, raf = 0, last = 0, t = 0, phase = 0, myPhase = 0, face = FACES.neutral, blinkAt = 2, talking = 0;
 
   function build() {
     if (!pack) return;
     if (him) { scene.remove(him.group); him.dispose(); }
-    const o: UbcOptions = { hair: set.hair, beard: set.beard, skin: set.skin }; him = createUbc(pack, o); scene.add(him.group);
+    const o: UbcOptions = { hair: set.hair, beard: set.beard && set.who === 'male', skin: set.skin, outfit: set.outfit }; him = createUbc(pack, o); scene.add(him.group);
+    const walk = clips.find((c) => c.name === 'Walk_Loop'); strollAt = walk ? him.strollSpeed(walk, 1.15) : 1.15;
+  }
+  /** fetch the body now wanted and its animations, then stand it up */
+  function fetch() {
+    const who = set.who; note.textContent = 'Fetching the new character…';
+    Promise.all([loadPack(who), loadMoves(who)]).then(([p, m]) => { if (who !== set.who) return; pack = p; clips = m; note.textContent = ''; build(); }, (e) => { console.warn('trial character not loaded', e); note.textContent = 'The character files did not load.'; });
   }
   function compare() {
     if (mine) { scene.remove(mine.group); mine = null; }
@@ -54,7 +61,8 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
     if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) { renderer.setPixelRatio(ratio); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
     face = blend(face, FACES[set.face], 1 - Math.exp(-dt * 9));
     if (t > blinkAt + 0.14) blinkAt = t + 2 + Math.random() * 3;
-    const clip = set.move && clips.find((c) => c.name === set.move![1]), ground = clip ? set.move![2] : set.speed, mySpeed = clip ? (ground ? Math.min(ground, 1.2) : 0) : set.speed;
+    const clip = set.move && clips.find((c) => c.name === set.move![1]), walk = set.relaxed ? clips.find((c) => c.name === 'Walk_Loop') : undefined;
+    const ground = clip ? set.move![2] : walk ? strollAt : set.speed, mySpeed = clip ? (ground ? Math.min(ground, 1.2) : 0) : set.speed;
     phase = advancePhase(phase, set.speed * dt, set.speed);
     stripes.position.z = ((stripes.position.z - ground * dt) % 0.4);
     const high = clip ? set.move![3] : undefined; seat.visible = !!high; if (high) { seat.scale.y = high; seat.position.set(set.compare ? -0.52 : 0, high / 2, -0.12); }
@@ -71,6 +79,7 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
       him.group.position.x = -spread;
       const lips = { ...face, open: Math.min(1, face.open + chat) }, blink = t > blinkAt ? 1 : 0;
       if (clip) him.play(clip, dt, lips, blink);
+      else if (walk) him.stroll(walk, { t, speed: set.speed, phase, face: lips, blink, look: null });
       else him.pose({ t, speed: set.speed, phase, face: lips, blink, look: set.close && Math.cos(turn) > 0.3 ? camera.position : null });
     }
     if (mine) {
@@ -93,8 +102,11 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
   }
   const marks: [HTMLButtonElement, () => boolean][] = [];
   const paint = () => { for (const [b, on] of marks) b.setAttribute('aria-pressed', String(on())); };
-  const ours = (label: string, speed: number): [string, () => void, () => boolean] => [label, () => { set.move = null; set.speed = speed; }, () => !set.move && set.speed === speed];
-  row('Game’s own moves', [ours('Stand', 0), ours('Walk', 1.2), ours('Brisk', 1.9)]);
+  const ours = (label: string, speed: number, relaxed = false): [string, () => void, () => boolean] => [label, () => { set.move = null; set.speed = speed; set.relaxed = relaxed; }, () => !set.move && set.speed === speed && set.relaxed === relaxed];
+  const swap = (who: Who) => () => { if (set.who === who) return; set.who = who; set.hair = who === 'female' ? 'Long' : 'Parted'; if (him) { scene.remove(him.group); him.dispose(); him = null; } fetch(); };
+  row('Body', [['Man', swap('male'), () => set.who === 'male'], ['Woman', swap('female'), () => set.who === 'female']]);
+  row('Outfit', [['Race suit', () => { set.outfit = 'suit'; build(); }, () => set.outfit === 'suit'], ['Casual', () => { set.outfit = 'casual'; build(); }, () => set.outfit === 'casual']]);
+  row('Walks', [ours('Stand', 0), ours('Game walk', 1.2), ours('Relaxed walk', 1.15, true), ['Their walk', () => { set.move = THEIR_WALK; set.speed = 0; }, () => set.move === THEIR_WALK], ours('Game brisk', 1.9)]);
   row('Ready-made moves', MOVES.map((m): [string, () => void, () => boolean] => [m[0], () => { set.move = m; set.speed = 0; }, () => set.move === m]));
   row('View', [['Whole body', () => (set.close = false), () => !set.close], ['Face', () => (set.close = true), () => set.close]]);
   row('Face', FACE_BUTTONS.map(([label, e]): [string, () => void, () => boolean] => [label, () => (set.face = e), () => set.face === e]).concat([['Talk', () => (talking = t + 2.5), () => false]]));
@@ -118,7 +130,7 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
     open() {
       if (!renderer) { try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }); renderer.toneMapping = THREE.NeutralToneMapping; } catch { return; } }
       wrap.hidden = false; d.opened(); closeB.focus(); last = 0; raf = requestAnimationFrame(frame); compare();
-      if (!pack) { note.textContent = 'Fetching the new character…'; Promise.all([loadPack(), loadMoves()]).then(([p, m]) => { pack = p; clips = m; note.textContent = ''; build(); }, (e) => { console.warn('trial character not loaded', e); note.textContent = 'The character files did not load.'; }); }
+      if (!him) fetch();
     },
   };
 }
