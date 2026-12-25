@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { characterOutline, outlineHull, toon } from './toon.ts';
 import { canvas } from './kit.ts';
 import { MECHANIC_LOOK, type Look, type Mood } from './mechanic.ts';
+import type { FaceParams } from './expression.ts';
 import type { Gesture } from './life.ts';
 import { buildFace, faceMats, faceZ, hairFrontZ, setHeadSex, type BeardStyle, type Build, type HairStyle } from './people.ts';
 import { compose, DEFAULT_WEAR, MECH, wearFor, type Pal, type Wear } from './wardrobe.ts';
@@ -28,6 +29,8 @@ export interface Frame {
   lean: number; armL: ArmGoal; armR: ArmGoal;
   /** a point in the room (world space) she is looking at; null = straight ahead */
   look: V | null; mood: Mood; blink: number; gesture: { name: Gesture; p: number } | null;
+  /** a live expression (the phone): replaces the mood's brows, lids, mouth and adds to the head's angle */
+  face?: FaceParams;
   /** home activities: the hip height (sitting), both feet in the avatar's own frame (replaces the stride), and a held can */
   hip?: number; feet?: [V, V]; prop?: 'can' | null;
 }
@@ -231,6 +234,18 @@ export function createMechanic(opts: { look?: Look; short?: boolean; hair?: Hair
       const cl = 1 - f.blink * 0.9; for (const e of eyes) e.scale.set(faceKit.eye, cl * faceKit.eye, faceKit.eye);
       brows.forEach((b, i) => { const s = i ? 1 : -1; b.rotation.z = (f.mood === 'unimpressed' ? 0.28 : f.mood === 'pleased' ? -0.12 : calm ? -0.1 * 0.2 : -0.1) * -s + faceKit.tilt * s; b.position.y = faceKit.browY + (f.mood === 'pleased' ? 0.238 : f.mood === 'unimpressed' ? 0.218 : calm ? 0.232 : 0.225); });
       mouth.rotation.z = f.mood === 'pleased' ? Math.PI : f.mood === 'unimpressed' ? 0 : Math.PI; mouth.scale.set(faceKit.mouthX * (f.mood === 'pleased' ? 1.25 : f.mood === 'unimpressed' ? 0.7 : calm ? 0.8 : 0.55), f.mood === 'focused' && !calm ? 0.2 : calm ? 0.55 : 1, 1); mouth.position.y = f.mood === 'pleased' ? 0.1 : f.mood === 'unimpressed' ? 0.085 : 0.094;
+      const x = f.face;
+      if (x) {
+        head.rotation.x += x.pitch; head.rotation.y += x.yaw; head.rotation.z += x.roll;
+        eyes.forEach((e, i) => {
+          const s = i ? 1 : -1; e.scale.y = cl * faceKit.eye * x.lid;
+          e.children[1].position.set(s * -0.002 + x.gazeX * 0.007, -0.001 + x.gazeY * 0.008, 0.006); e.children[2].position.set(s * -0.002 + x.gazeX * 0.008, -0.001 + x.gazeY * 0.009, 0.011);
+        });
+        brows.forEach((b, i) => { const s = i ? 1 : -1; b.rotation.z = (x.brow + faceKit.tilt) * s; b.position.y = faceKit.browY + 0.228 + x.lift + (i ? x.asym : -x.asym * 0.35); });
+        const depth = Math.max(0.2, Math.abs(x.curve)) + x.open * 0.75; // parting the lips is the same mouth, drawn deeper and a little narrower
+        mouth.rotation.z = (x.curve >= 0 ? Math.PI : 0) + x.smirk; mouth.scale.set(faceKit.mouthX * (0.66 + 0.55 * Math.max(0, x.curve) + 0.1 * Math.abs(x.curve)) * (1 - 0.3 * x.open), depth, 1);
+        mouth.position.y = 0.094 + (x.curve >= 0 ? 1 : -1) * 0.017 * depth; // the arc hangs above or below its middle: keep the mouth where it was
+      }
       // ---- arms
       torso.updateMatrixWorld(true);
       const sh = gn === 'shrug' ? 0.05 * g : 0;

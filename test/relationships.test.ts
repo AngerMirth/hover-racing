@@ -5,6 +5,7 @@ import { ensureWorld } from '../src/world/save.ts';
 import { fieldFromWorld } from '../src/world/field.ts';
 import { attitude, bondOf, moodOf, newBond, remember, standing } from '../src/world/people.ts';
 import * as C from '../src/world/calls.ts';
+import { BEATS, reaction, theirCall, yourCall } from '../src/world/talk.ts';
 import { judge, incidents } from '../src/race/judge.ts';
 import { rivalPage } from '../src/world/notebook.ts';
 import { createRace, step } from '../src/race/sim.ts';
@@ -102,4 +103,35 @@ test('a real collision in the race carries what the judge needs', () => {
   for (let i = 0; i < 30 && !r.events.some((e) => e.kind === 'contact'); i++) step(r, r.cars.map(() => ({ steer: 0, throttle: 0, ride: 'medium' })));
   const e = r.events.find((x) => x.kind === 'contact')!;
   assert.equal(judge(e, r.events).fault, a.id, 'the car behind ran into the one in front');
+});
+
+test('a call runs to a few turns, the preview is the face you get, and no turn is heard twice', () => {
+  const heard: string[] = [];
+  for (let i = 0; i < 9; i++) {
+    const w = world(); w.seed += i; const b = bondOf(w, w.rivalId!); b.said = [...heard];
+    C.afterRace(w, news('you')); const talk = theirCall(w, 'Them'); if (!talk) continue;
+    let turn = talk.first, turns = 0;
+    for (;;) {
+      const n = i % (turn.choices.length - 1), r = talk.pick(n);
+      assert.equal(r.emotion, turn.choices[n].preview); assert.equal(turn.choices.at(-1)!.tone, 'Silent');
+      if (turns++) { const beat = BEATS.find((x) => x.line === turn.line)!; assert.ok(!heard.includes(beat.id)); heard.push(beat.id); }
+      if (!r.next) { assert.ok(r.end); break; }
+      turn = r.next;
+    }
+    assert.ok(turns <= 3);
+  }
+  assert.ok(heard.length >= 3, 'follow-up turns happen');
+  assert.equal(new Set(BEATS.map((x) => x.id)).size, BEATS.length);
+});
+
+test('you can ring and keep talking, and hanging up part way ends it', () => {
+  const w = world(), talk = yourCall(w, 'Them')!;
+  const r = talk.pick(0); assert.ok(r.back); assert.equal(yourCall(w, 'Them'), null, 'one conversation a gap');
+  if (r.next) { const silent = talk.pick(r.next.choices.length - 1); assert.equal(silent.next, null); assert.equal(silent.end!.status, 'You hung up.'); }
+});
+
+test('the faces differ with what was said', () => {
+  assert.equal(reaction('Sorry', C.effect('Sorry', 'you', 'bitter'), -2, true), 'surprised');
+  assert.equal(reaction('Cocky', C.effect('Cocky', 'you', 'bitter', true), -2), 'furious');
+  assert.equal(reaction('Warm', C.effect('Warm', 'none', 'warm'), 1.5), 'warm');
 });

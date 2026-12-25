@@ -182,11 +182,17 @@ async function start() {
   const rivalLook = () => (save.story?.rivalLook ? readLook(save.story.rivalLook) : RIVALS[0].look);
   const rivalFace = (mood: 'angry' | 'calm') => { const l = rivalLook(); return portraits.person(`${JSON.stringify(l)}|${mood}`, l, mood === 'angry' ? 'unimpressed' : 'pleased'); };
   const phone = createPhone({
-    save: () => save, face: rivalFace, changed: () => { markDirty(); ringMark(); },
+    save: () => save, changed: () => { markDirty(); ringMark(); },
+    look: (who) => (who === 'rival' ? rivalLook() : who === 'owner' ? OWNER_LOOK : undefined),
+    still: (who) => (who === 'rival' ? rivalFace('calm') : portraits.person(`call:${who}`, who === 'owner' ? OWNER_LOOK : readLook(null), 'pleased')),
     opened: () => { input.clear(); homeKeys.clear(); }, closed: () => ringMark(),
   });
   /** the phone button says when someone is trying to reach you */
-  function ringMark() { const on = phone.waiting(); $('phonebtn').classList.toggle('alert', on); $('phonebtn').textContent = on ? 'Phone · calling' : 'Phone'; }
+  function ringMark() {
+    const n = phone.waiting(), b = $('phonebtn'), badge = b.querySelector('b')!;
+    b.classList.toggle('alert', n > 0); badge.hidden = n < 2; badge.textContent = String(n);
+    b.setAttribute('aria-label', n ? `Phone: ${n === 1 ? 'someone is calling' : `${n} calls waiting`}` : 'Phone');
+  }
   $('phonebtn').onclick = () => { $('phonebtn').blur(); phone.open(); };
   const updateIfAway = () => { if (atEvent()) updateApprove(); };
   const openSponsors = () => { fin.close(); spons.open(); };
@@ -409,8 +415,8 @@ async function start() {
     if (quiet) return;
     rebuild(); show(); shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); checkFolded(); ringAfter();
   }
-  /** they chase you: home from a race, the phone goes */
-  function ringAfter() { ringMark(); if (phone.waiting() && !save.econ?.folded) phone.open(); }
+  /** they chase you: home from a race, the phone starts ringing */
+  function ringAfter() { ringMark(); } // it rings; picking it up is up to you
   /** a face and overalls for a driver we have no portrait of, the same every time for the same person */
   function strangerLook(id: string) {
     const h = (k: number, n: number) => (hash(k, 7, id) >>> 0) % n, f2 = h(1, 2) === 1, suits = [['#b8433a', '#7e2b25'], ['#2f7d6b', '#1e544a'], ['#6b55a8', '#47386f'], ['#c07a22', '#875314'], ['#3d6fb4', '#294d80'], ['#4a5262', '#2c3240']];
@@ -718,14 +724,14 @@ async function start() {
   async function doSave() { save.savedAt = Date.now(); dirty = false; backup.value = JSON.stringify(save); $('savestate').textContent = 'Saving…'; const m = await write(save); note(m); $('savestate').textContent = m.startsWith('Could not') ? 'Not saved' : 'Saved'; }
   $('savebtn').onclick = doSave;
   $('copy').onclick = async () => { backup.value = JSON.stringify(save); try { await navigator.clipboard.writeText(backup.value); note('Backup copied. Paste it into a text file to keep it.'); } catch { backup.select(); note('Copy is blocked here. The text is selected: press Ctrl+C or Cmd+C.'); } };
-  $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = ensureWorld(s); moneyNews = []; markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); ringMark(); };
+  $('restore').onclick = () => { const s = parseSave(backup.value.trim()); if (!s) return note('That text is not a complete save backup. Nothing was changed.'); save = ensureWorld(s); moneyNews = []; phone.forget(); markDirty(); refresh(); note('Backup loaded. Press Save to keep it.'); ringMark(); };
   // reloading is allowed: back to the last save, after a second click to be sure
   let sure = 0;
   $('loadlast').onclick = async () => {
     if (Date.now() - sure > 6000) { sure = Date.now(); return note('Anything since your last save will be lost. Press again to load it.'); }
     sure = 0; const a = readLocal(), b = await readCloud(), s = a && b ? (a.savedAt >= b.savedAt ? a : b) : a ?? b;
     if (!s) return note('There is no save to load yet.');
-    clearScreen(); save = ensureWorld(s); moneyNews = []; dirty = false; moneyTick(); refresh(); toHq(); ringMark(); backup.value = JSON.stringify(save); $('savestate').textContent = 'Save loaded'; note('Your last save is loaded.');
+    clearScreen(); save = ensureWorld(s); moneyNews = []; dirty = false; phone.forget(); moneyTick(); refresh(); toHq(); ringMark(); backup.value = JSON.stringify(save); $('savestate').textContent = 'Save loaded'; note('Your last save is loaded.');
   };
 
   $('loading').hidden = true; show(); modeUi(); moneyTick(); refresh(); backup.value = JSON.stringify(save); checkFolded(); ringMark();
@@ -793,7 +799,7 @@ async function start() {
     ['Race weekend', [['Trackside garage', () => toTrack()], ['Practice qualifying', () => practice(true)], ['Practice race', () => practice(false)], ['After a race: podium', () => sampleAfter(2)], ['After a race: garage', () => sampleAfter(7)]]],
     ['Test runs', [['Drive: Kestrel Ridge', () => testRun(0)], ['Drive: Proving Loop', () => testRun(1)], ['AI drives: Kestrel', () => testRun(0, true)], ['AI drives: Proving', () => testRun(1, true)], ['Rival only: Proving Loop', () => rivalRun(1)], ['Rival only: Kestrel', () => rivalRun(0)]]],
     ['The opening', [['Create driver and rival', openSetup], ['Opening race', () => startStory()], ['Crash cut-scene', () => startStory(true)]]],
-    ['Rival calls', CALLS.map(([label, topic]): [string, () => void] => [label, () => { if (!save.world) return; toHq(); const said = cheats.rivalCall(save, topic); markDirty(); ringMark(); if (phone.waiting()) phone.open(); else { dbgOpen(true); dbgNote(said); } }])],
+    ['Rival calls', CALLS.map(([label, topic]): [string, () => void] => [label, () => { if (!save.world) return; toHq(); const said = cheats.rivalCall(save, topic); markDirty(); ringMark(); if (!phone.waiting()) { dbgOpen(true); dbgNote(said); } else dbgOpen(false); }]).concat([['Several calls at once', () => { if (!save.world) return; toHq(); cheats.rivalCall(save, 'blame'); phone.testCalls(); markDirty(); ringMark(); dbgOpen(false); }]])],
     ['Other', [['Handbook', () => { dbgOpen(false); book.open(); }]]],
   ];
   // things that take many races to reach (testing only): each runs the real rules, then the panel stays open to say what happened

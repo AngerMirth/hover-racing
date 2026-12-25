@@ -104,6 +104,8 @@ export function startRace(o: RaceOptions) {
   }
   let pitReq = false, ai = o.ai, approach = o.approach, ride = o.ride, acc = 0, seen = 0, camYaw = car.heading, camY = car.y, camBend = 0, chase = startChase(car.x, car.z, car.vx, car.vz), shake = 0, banner = '', bannerFor = 0, count = -1, lastPos = 0, startTotal = race.countdown, done = false, t = 0;
   const wasAir = new Map<string, boolean>();
+  let passed = false; // rival-only run: they are ahead and easing off
+  let lunge: { id: string; until: number } | null = null;
   let warm = 0, mode: CamMode = 'follow', zoom = 1, showFps = fpsPref(), fpsAcc = 0, fpsN = 0, towerClock = 0, boardClock = 0, boardInfo: { lap: string; rows: string[] } | undefined, heardRide = ({ low: 0, medium: 1, high: 2 } as const)[o.ride];
   let prev = race.cars.map(pose);
   function pose(c: CarState) { return { x: c.x, y: c.y, z: c.z, h: c.heading }; }
@@ -180,15 +182,22 @@ export function startRace(o: RaceOptions) {
       return ai || c.finished ? aiCmd(i, true) : player;
     });
     if (ai) ride = cmds[pi].ride; // taking back control keeps the height the AI was using
+    if (lunge) {
+      const c = byId.get(lunge.id)!;
+      if (race.time > lunge.until) lunge = null;
+      else if (Math.abs(c.progress - car.progress) < 6) { say(`${(names.get(lunge.id) ?? '').split(' ').pop()?.toUpperCase()} DIVES`, 1.2); lunge = null; }
+    }
     story?.command(cmds); if (story?.holds()) return;
     // the rival-only test run: they race normally when close; left behind they are helped back, well ahead they wait for you
     if (o.duel) {
       const i = race.cars.findIndex((c) => c.id === o.duel), them = race.cars[i];
       if (them && !them.finished && !car.finished) {
         const gap = them.progress - car.progress;
-        them.tether = Math.max(0, Math.min(0.9, (-7 - gap) * 0.035));
-        const to = Math.max(18, Math.hypot(car.vx, car.vz) - Math.min(18, (gap - 14) * 0.55)), v = Math.hypot(them.vx, them.vz);
-        if (gap > 14 && v > to) cmds[i].throttle = Math.min(cmds[i].throttle, v > to + 3 ? -0.8 : 0);
+        // behind or alongside they have a clear edge, enough to lunge and get past; once well past they ease, you come back by, and it starts again
+        if (gap > 9) passed = true; else if (gap < -3) passed = false;
+        them.tether = passed ? 0 : Math.min(0.9, 0.3 + Math.max(0, -gap - 6) * 0.035);
+        const to = Math.max(18, Math.hypot(car.vx, car.vz) - Math.min(18, 6 + Math.max(0, gap - 9) * 0.5)), v = Math.hypot(them.vx, them.vz);
+        if (passed && v > to) cmds[i].throttle = Math.min(cmds[i].throttle, v > to + 3 ? -0.8 : 0);
       }
     }
     prev = race.cars.map(pose); step(race, cmds);
@@ -215,7 +224,7 @@ export function startRace(o: RaceOptions) {
       if (e.kind === 'spin') audio?.gasp(standsNear(view.crowds, car.x, car.z, 1, 0).crowd * (mine ? 1 : 0.4));
       if (e.kind === 'spin' && mine) { say('CONTROL LOST  ·  CATCHING IT'); audio?.spin(); shake = Math.max(shake, 0.15); }
       if (e.kind === 'ride' && mine) { const rank = { low: 0, medium: 1, high: 2 } as const, now = rank[e.detail as keyof typeof rank]; audio?.servo(now > heardRide); heardRide = now; }
-      if (e.kind === 'dive' && !story && e.cars[1] === car.id) say(`${(names.get(e.cars[0]) ?? '').split(' ').pop()?.toUpperCase()} DIVES`, 1.2);
+      if (e.kind === 'dive' && !story && e.cars[1] === car.id) lunge = { id: e.cars[0], until: race.time + 2.5 }; // announced only if it gets to you
       if (e.kind === 'lap' && mine && Number(e.detail) < LAPS) say(`LAP ${Number(e.detail) + 1}  ·  ${clock(car.lapTimes[car.lapTimes.length - 1])}`, 2);
       if (e.kind === 'finish' && mine) { if (o.qualifying) qualified(); else { finish(); o.onResult?.({ bestClean: car.bestClean, build: o.build, track: TRACK }); } }
     }
