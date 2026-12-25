@@ -24,6 +24,12 @@ export function loadPack(base = 'models/'): Promise<Pack> {
   })().catch((e) => { loading = null; throw e; }));
 }
 
+let moving: Promise<THREE.AnimationClip[]> | null = null;
+/** Quaternius' ready-made animations (CC0; packed by scripts/ual-pack.py), made for the same skeleton */
+export function loadMoves(base = 'models/'): Promise<THREE.AnimationClip[]> {
+  return (moving ??= new GLTFLoader().loadAsync(`${base}moves.glb`).then((g) => g.animations).catch((e) => { moving = null; throw e; }));
+}
+
 export const UBC_HAIR = { Parted: 'Hair_SimpleParted', Buzzed: 'Hair_Buzzed', Long: 'Hair_Long', Buns: 'Hair_Buns' } as const;
 export interface UbcOptions { skin?: 'light' | 'dark'; hair?: keyof typeof UBC_HAIR; hairColour?: string; beard?: boolean; suit?: string; trim?: string; accent?: string }
 
@@ -295,7 +301,18 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
   const pelvis = bone('pelvis'), pelvisZ = bindP.get(pelvis)!.z;
   let headNow = { yaw: 0, pitch: 0 };
 
+  let mixer: THREE.AnimationMixer | null = null, playing: THREE.AnimationClip | null = null, headWas: THREE.Quaternion | null = null;
+  /** play one of the ready-made animations instead of the game's own walk; the face still does as it is told */
+  function play(clip: THREE.AnimationClip, dt: number, f: FaceParams, blink: number) {
+    mixer ??= new THREE.AnimationMixer(group);
+    if (playing !== clip) { rest(); playing = clip; mixer.clipAction(clip).reset().play(); }
+    if (headWas) head.quaternion.copy(headWas);
+    mixer.update(dt); headWas = head.quaternion.clone(); head.quaternion.multiply(E(f.pitch, f.yaw, f.roll));
+    face(f, blink); group.updateMatrixWorld(true);
+  }
+  function rest() { if (headWas) head.quaternion.copy(headWas); headWas = null; mixer?.stopAllAction(); playing = null; }
   function pose(f: UbcPose) {
+    if (playing) rest();
     const bw = walkBlend(f.speed), W = walkPose(f.phase / TAU, f.speed), I = idlePose(f.t, 3), m = (a: number, b: number) => a + (b - a) * bw;
     const P = { x: m(I.pelvis.x, W.pelvis.x), y: m(I.pelvis.y, W.pelvis.y), yaw: m(I.pelvis.yaw, W.pelvis.yaw), roll: m(I.pelvis.roll, W.pelvis.roll) };
     const chestYaw = m(I.spineYaw, W.spineYaw), chestRoll = m(I.spineRoll, W.spineRoll), lean = W.lean * bw, breathe = Math.sin(f.t * 1.7) * 0.008;
@@ -330,7 +347,7 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
     group.updateMatrixWorld(true);
   }
   return {
-    group, pose,
+    group, pose, play,
     /** where his face is, for a camera */
     headAt: (to: THREE.Vector3) => head.getWorldPosition(to).add(V(0, 0.085, 0.02)),
     dispose() { group.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh) m.geometry.dispose(); }); },

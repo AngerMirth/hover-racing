@@ -3,11 +3,16 @@
  * driver beside him for comparison, or take a phone call from him. Nothing here changes the game or the save.
  */
 import * as THREE from 'three';
-import { createUbc, loadPack, advancePhase, UBC_HAIR, type Pack, type Ubc, type UbcOptions } from '../art/ubc.ts';
+import { createUbc, loadPack, loadMoves, advancePhase, UBC_HAIR, type Pack, type Ubc, type UbcOptions } from '../art/ubc.ts';
 import { actor } from '../art/podium.ts';
 import type { AvatarLook } from '../art/people.ts';
 import { FACES, blend, type Emotion } from '../art/expression.ts';
 import { outlineUniforms } from '../art/toon.ts';
+
+/** the ready-made moves on offer: button, clip, how fast the floor runs under it (m/s), how high the seat is under him */
+const MOVES: [string, string, number, number?][] = [['Idle', 'Idle_Loop', 0], ['Talking', 'Idle_Talking_Loop', 0], ['Their walk', 'Walk_Loop', 1.01], ['Formal walk', 'Walk_Formal_Loop', 1.01], ['Jog', 'Jog_Fwd_Loop', 5.5], ['Sprint', 'Sprint_Loop', 8.5],
+  ['Sit', 'Sitting_Idle_Loop', 0, 0.45], ['Sit and talk', 'Sitting_Talking_Loop', 0, 0.45], ['Drive', 'Driving_Loop', 0, 0.42], ['Fix', 'Fixing_Kneeling', 0], ['Use', 'Interact', 0], ['Pick up', 'PickUp_Table', 0], ['Push', 'Push_Loop', 0.31],
+  ['Dance', 'Dance_Loop', 0], ['Punch', 'Punch_Cross', 0], ['Take a hit', 'Hit_Chest', 0], ['Collapse', 'Death01', 0]];
 
 const FACE_BUTTONS: [string, Emotion][] = [['Neutral', 'neutral'], ['Warm', 'warm'], ['Amused', 'amused'], ['Smug', 'smug'], ['Doubtful', 'skeptical'], ['Angry', 'angry'], ['Furious', 'furious'], ['Hurt', 'hurt'], ['Surprised', 'surprised']];
 
@@ -26,7 +31,9 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
   const stripes = new THREE.Group(); floor.add(stripes);
   for (let i = -6; i <= 6; i++) { const s = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.03), new THREE.MeshBasicMaterial({ color: 0x6b7690 })); s.rotation.x = -Math.PI / 2; s.position.z = i * 0.4; stripes.add(s); }
 
-  const set = { speed: 0, face: 'neutral' as Emotion, close: false, compare: false, hair: 'Parted' as keyof typeof UBC_HAIR, beard: false, skin: 'light' as 'light' | 'dark' };
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1, 0.45), new THREE.MeshLambertMaterial({ color: 0x59627a })); seat.visible = false; scene.add(seat);
+  let clips: THREE.AnimationClip[] = [];
+  const set = { move: null as null | (typeof MOVES)[number], speed: 0, face: 'neutral' as Emotion, close: false, compare: false, hair: 'Parted' as keyof typeof UBC_HAIR, beard: false, skin: 'light' as 'light' | 'dark' };
   let turn = 0.5, raf = 0, last = 0, t = 0, phase = 0, myPhase = 0, face = FACES.neutral, blinkAt = 2, talking = 0;
 
   function build() {
@@ -47,8 +54,10 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
     if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) { renderer.setPixelRatio(ratio); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
     face = blend(face, FACES[set.face], 1 - Math.exp(-dt * 9));
     if (t > blinkAt + 0.14) blinkAt = t + 2 + Math.random() * 3;
+    const clip = set.move && clips.find((c) => c.name === set.move![1]), ground = clip ? set.move![2] : set.speed, mySpeed = clip ? (ground ? Math.min(ground, 1.2) : 0) : set.speed;
     phase = advancePhase(phase, set.speed * dt, set.speed);
-    stripes.position.z = ((stripes.position.z - set.speed * dt) % 0.4);
+    stripes.position.z = ((stripes.position.z - ground * dt) % 0.4);
+    const high = clip ? set.move![3] : undefined; seat.visible = !!high; if (high) { seat.scale.y = high; seat.position.set(set.compare ? -0.52 : 0, high / 2, -0.12); }
     const spread = set.compare ? 0.52 : 0;
     // where the camera sits: round him at the whole body, or up at his face
     const off = new THREE.Vector3();
@@ -60,12 +69,14 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
     const chat = t < talking ? Math.max(0, Math.sin(t * 17) * 0.45 + Math.sin(t * 29) * 0.25) : 0;
     if (him) {
       him.group.position.x = -spread;
-      him.pose({ t, speed: set.speed, phase, face: { ...face, open: Math.min(1, face.open + chat) }, blink: t > blinkAt ? 1 : 0, look: set.close && Math.cos(turn) > 0.3 ? camera.position : null });
+      const lips = { ...face, open: Math.min(1, face.open + chat) }, blink = t > blinkAt ? 1 : 0;
+      if (clip) him.play(clip, dt, lips, blink);
+      else him.pose({ t, speed: set.speed, phase, face: lips, blink, look: set.close && Math.cos(turn) > 0.3 ? camera.position : null });
     }
     if (mine) {
-      mine.group.position.x = spread; myPhase = advancePhase(myPhase, set.speed * dt, set.speed);
+      mine.group.position.x = spread; myPhase = advancePhase(myPhase, mySpeed * dt, mySpeed);
       const rest = { kind: 'rest' as const };
-      mine.animate({ t, dt, seed: 3, speed: set.speed, phase: myPhase, lean: 0, armL: rest, armR: rest, look: null, mood: 'focused', blink: t > blinkAt ? 1 : 0, gesture: null, face });
+      mine.animate({ t, dt, seed: 3, speed: mySpeed, phase: myPhase, lean: 0, armL: rest, armR: rest, look: null, mood: 'focused', blink: t > blinkAt ? 1 : 0, gesture: null, face });
     }
     const was = outlineUniforms.uRes.value.clone(); outlineUniforms.uRes.value.set(canvas.width, canvas.height);
     renderer.render(scene, camera); outlineUniforms.uRes.value.copy(was);
@@ -82,7 +93,9 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
   }
   const marks: [HTMLButtonElement, () => boolean][] = [];
   const paint = () => { for (const [b, on] of marks) b.setAttribute('aria-pressed', String(on())); };
-  row('Move', [['Stand', () => (set.speed = 0), () => set.speed === 0], ['Walk', () => (set.speed = 1.2), () => set.speed === 1.2], ['Brisk', () => (set.speed = 1.9), () => set.speed === 1.9]]);
+  const ours = (label: string, speed: number): [string, () => void, () => boolean] => [label, () => { set.move = null; set.speed = speed; }, () => !set.move && set.speed === speed];
+  row('Game’s own moves', [ours('Stand', 0), ours('Walk', 1.2), ours('Brisk', 1.9)]);
+  row('Ready-made moves', MOVES.map((m): [string, () => void, () => boolean] => [m[0], () => { set.move = m; set.speed = 0; }, () => set.move === m]));
   row('View', [['Whole body', () => (set.close = false), () => !set.close], ['Face', () => (set.close = true), () => set.close]]);
   row('Face', FACE_BUTTONS.map(([label, e]): [string, () => void, () => boolean] => [label, () => (set.face = e), () => set.face === e]).concat([['Talk', () => (talking = t + 2.5), () => false]]));
   row('Hair', (Object.keys(UBC_HAIR) as (keyof typeof UBC_HAIR)[]).map((k): [string, () => void, () => boolean] => [k, () => { set.hair = k; build(); }, () => set.hair === k]).concat([['Beard', () => { set.beard = !set.beard; build(); }, () => set.beard]]));
@@ -105,7 +118,7 @@ export function createTrial(d: { look(): AvatarLook; opened(): void; closed(): v
     open() {
       if (!renderer) { try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }); renderer.toneMapping = THREE.NeutralToneMapping; } catch { return; } }
       wrap.hidden = false; d.opened(); closeB.focus(); last = 0; raf = requestAnimationFrame(frame); compare();
-      if (!pack) { note.textContent = 'Fetching the new character…'; loadPack().then((p) => { pack = p; note.textContent = ''; build(); }, (e) => { console.warn('trial character not loaded', e); note.textContent = 'The character files did not load.'; }); }
+      if (!pack) { note.textContent = 'Fetching the new character…'; Promise.all([loadPack(), loadMoves()]).then(([p, m]) => { pack = p; clips = m; note.textContent = ''; build(); }, (e) => { console.warn('trial character not loaded', e); note.textContent = 'The character files did not load.'; }); }
     },
   };
 }
