@@ -233,8 +233,8 @@ function shoeGeo() {
 
 // ---------------------------------------------------------------- the face
 /** where the eyes and the line of the mouth are on each body */
-interface Marks { ex: number; ey: number; ez: number; size: number; slit: number; corner: number; dip: number /* how far the line between the lips drops towards the corners */; dark: [number, number, number] /* the inside of the mouth: below and above that line, and no further forward than */ }
-const MARKS: Record<Who, Marks> = { male: { ex: 0.0338, ey: 1.6986, ez: 0.0659, size: 1, slit: 1.62395, corner: 0.027, dip: 0, dark: [0.005, 0.0058, 0.078] }, female: { ex: 0.0345, ey: 1.656, ez: 0.0591, size: 1.1, slit: 1.58235, corner: 0.0235, dip: 0.0009, dark: [0.0019, 0.0019, 0.074] } };
+interface Marks { ex: number; ey: number; ez: number; size: number; slit: number; corner: number; teeth: number /* how far forward the front teeth stand */; dip: number /* how far the line between the lips drops towards the corners */; dark: [number, number, number] /* the inside of the mouth: below and above that line, and no further forward than */ }
+const MARKS: Record<Who, Marks> = { male: { ex: 0.0338, ey: 1.6986, ez: 0.0659, size: 1, slit: 1.62395, corner: 0.027, teeth: 0.079, dip: 0, dark: [0.005, 0.0058, 0.078] }, female: { ex: 0.0345, ey: 1.656, ez: 0.0591, size: 1.1, slit: 1.58235, corner: 0.0235, teeth: 0.0755, dip: 0.0009, dark: [0.0019, 0.0019, 0.074] } };
 
 /** which vertices belong together (positions that coincide count as joined) */
 function islands(g: THREE.BufferGeometry) {
@@ -284,25 +284,51 @@ function partLips(body: THREE.Mesh, m: Marks) {
   g.setIndex(out);
 }
 
+let teethPaint: THREE.CanvasTexture[] | null = null;
 /**
- * What is seen through the open mouth: a dark hollow, a plain band of teeth above and below, and a tongue. The free model has none of it.
+ * A row of teeth painted flat, so two simple bent strips read as teeth: [upper, lower]. Widest at the middle and smaller toward the
+ * back, rounded at the biting edge with a little notch between neighbours, pointed at the eye teeth, and shaded round the curve.
+ */
+function teeth(): THREE.CanvasTexture[] {
+  return (teethPaint ??= [false, true].map((lower) => {
+    const W = 512, H = 96, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d')!;
+    if (lower) { g.translate(0, H); g.scale(1, -1); } // drawn as an upper row, hanging from the gum, then turned over
+    const sizes = lower ? [0.8, 0.86, 0.95, 0.9, 0.85] : [1.18, 0.9, 0.92, 0.82, 0.78], unit = W / 2 / sizes.reduce((a, b) => a + b, 0);
+    for (const side of [1, -1]) {
+      let at = 0;
+      sizes.forEach((size, i) => {
+        const w = size * unit, x0 = W / 2 + side * at, x1 = W / 2 + side * (at + w), mid = (x0 + x1) / 2, tip = H - (i === 2 ? 2 : i === 1 ? 10 : i > 2 ? 14 : 4), r = w * (i === 2 ? 0.46 : 0.26) * side;
+        const tooth = () => { g.beginPath(); g.moveTo(x0, 0); g.lineTo(x0, tip - Math.abs(r)); g.quadraticCurveTo(x0, tip, x0 + r, tip); if (i === 2) g.quadraticCurveTo(mid, tip + 3, x1 - r, tip); else g.lineTo(x1 - r, tip); g.quadraticCurveTo(x1, tip, x1, tip - Math.abs(r)); g.lineTo(x1, 0); g.closePath(); };
+        const shade = 1 - i * 0.085, down = g.createLinearGradient(0, 0, 0, H);
+        down.addColorStop(0, `rgb(${196 * shade},${178 * shade},${158 * shade})`); down.addColorStop(0.45, `rgb(${229 * shade},${220 * shade},${205 * shade})`); down.addColorStop(1, `rgb(${214 * shade},${208 * shade},${198 * shade})`);
+        tooth(); g.fillStyle = down; g.fill(); g.lineWidth = 4; g.strokeStyle = `rgb(${128 * shade},${100 * shade},${90 * shade})`; g.stroke();
+        at += w;
+      });
+    }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  }));
+}
+
+/**
+ * What is seen through the open mouth: a dark hollow, a painted row of teeth above and below, and a tongue. The free model has none of it.
  * Everything is placed in the body's own space; the lower teeth and tongue swing with the jaw.
  */
 function mouthInside(m: Marks) {
-  const group = new THREE.Group(), jaw = new THREE.Group(), hinge = V(0, m.slit + 0.041, 0.012), front = m.ez + 0.0015;
+  const group = new THREE.Group(), jaw = new THREE.Group(), hinge = V(0, m.slit + 0.041, 0.012), front = m.teeth, back = 0.067;
   const hollow = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14, Math.PI, Math.PI).scale(m.corner + 0.006, 0.026, 0.03), new THREE.MeshBasicMaterial({ color: '#2a0a0d', side: THREE.DoubleSide }));
-  hollow.position.set(0, m.slit - 0.007, front - 0.001); group.add(hollow);
+  hollow.position.set(0, m.slit - 0.007, back); group.add(hollow);
   /** a band bent round like a row of teeth, from height y0 to y1 */
   const band = (y0: number, y1: number, z: number, edge: 1 | -1 /* which edge shows: the bottom one (1) or the top one (-1) */) => {
-    const w = m.corner * 0.72, g = new THREE.PlaneGeometry(2 * w, y1 - y0, 12, 1), p = g.getAttribute('position');
-    for (let i = 0; i < p.count; i++) { const u = p.getX(i) / w; const bites = p.getY(i) * edge < 0; p.setXYZ(i, p.getX(i), (y0 + y1) / 2 + p.getY(i) + (bites ? edge * u ** 4 * (y1 - y0) * 0.75 : 0), z - 0.012 * u * u); }
+    const w = m.corner * 0.8, g = new THREE.PlaneGeometry(2 * w, y1 - y0, 12, 1), p = g.getAttribute('position');
+    for (let i = 0; i < p.count; i++) { const u = p.getX(i) / w; const bites = p.getY(i) * edge < 0; p.setXYZ(i, p.getX(i), (y0 + y1) / 2 + p.getY(i) + (bites ? edge * u ** 4 * (y1 - y0) * 0.45 : 0), z - 0.012 * u * u); }
     g.computeVertexNormals(); return g;
   };
-  const enamel = new THREE.MeshBasicMaterial({ color: '#c9bfb1', side: THREE.DoubleSide });
-  group.add(new THREE.Mesh(band(m.slit - 0.0036, m.slit + 0.004, front - 0.0015, 1), enamel));
-  const lower = new THREE.Mesh(band(m.slit - 0.008, m.slit - 0.0016, front - 0.0035, -1), enamel); lower.geometry.translate(-hinge.x, -hinge.y, -hinge.z); jaw.add(lower);
+  const [above, below] = teeth().map((map) => new THREE.MeshBasicMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide }));
+  group.add(new THREE.Mesh(band(m.slit - 0.0048, m.slit + 0.0014, front, 1), above));
+  const lower = new THREE.Mesh(band(m.slit - 0.0064, m.slit - 0.0001, front - 0.0025, -1), below); lower.geometry.translate(-hinge.x, -hinge.y, -hinge.z); jaw.add(lower);
   const tongue = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10).scale(m.corner * 0.62, 0.0048, 0.014), new THREE.MeshBasicMaterial({ color: '#7d2f38' }));
-  tongue.position.set(0, m.slit - 0.0078, front - 0.016).sub(hinge); jaw.add(tongue);
+  tongue.position.set(0, m.slit - 0.0082, front - 0.016).sub(hinge); jaw.add(tongue);
   jaw.position.copy(hinge); group.add(jaw);
   return { group, set(open: number) { group.visible = open > 0.015; jaw.rotation.x = open * JAW; } };
 }
