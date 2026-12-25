@@ -7,7 +7,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { HairStyle } from './people.ts';
 import { weld, cut, finer } from './racesuit.ts';
 
-export interface HairPart { geo: THREE.BufferGeometry; map: 'hair' | 'hair2'; /** a colour of its own (a tie), with no strand picture */ tie?: boolean }
+export interface HairPart { geo: THREE.BufferGeometry; map: 'hair' | 'hair2'; /** a colour of its own (a tie), with no strand picture */ tie?: boolean; /** it goes with the lips and jaw (a beard) */ moves?: boolean }
 export interface Skull { c: THREE.Vector3; r: THREE.Vector3 }
 
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
@@ -77,6 +77,54 @@ function scalp(head: THREE.BufferGeometry, s: Skull, thick: number) {
     return d.multiplyScalar(r + lift).divide(s.r).toArray();
   };
   return { geo: g, on };
+}
+
+// ---------------------------------------------------------------- beards that lie on the face
+type Mouth = { slit: number; corner: number };
+/** the upper and lower edges of a trimmed beard (metres from the line of the mouth) at each angle round from the chin */
+const CHEEK: [number, number][] = [[0, 0.018], [0.2, 0.017], [0.42, 0.013], [0.55, 0.004], [0.75, 0.007], [1.0, 0.024], [1.1, 0.045], [1.2, 0.085], [1.3, 0.095], [Math.PI, 0.095]];
+const JAW: [number, number][] = [[0, -0.05], [0.5, -0.046], [0.8, -0.033], [1.05, -0.02], [1.3, 0], [Math.PI, 0]];
+const along = (line: [number, number][], a: number) => {
+  let i = 0; while (i < line.length - 2 && a > line[i + 1][0]) i++;
+  const [a0, y0] = line[i], [a1, y1] = line[i + 1]; return y0 + (y1 - y0) * clamp((a - a0) / (a1 - a0), 0, 1);
+};
+/** where a beard grows, on any head: how far (metres) a point of the face lies inside its edge, negative outside. Lips, ears and neck are left bare. */
+export function beardField(s: Skull, mouth: Mouth) {
+  const k = s.r.y / 0.1115; // (a smaller head has a smaller beard)
+  return (p: THREE.Vector3) => {
+    const a = Math.abs(Math.atan2(p.x / s.r.x, (p.z - s.c.z) / s.r.z)), y = p.y - mouth.slit;
+    const lips = (Math.hypot(p.x / (mouth.corner + 0.003 * k), y / ((y > 0 ? 0.0085 : 0.0125) * k)) - 1) * 0.009 * k;
+    const front = p.z - s.c.z - (0.005 + 0.043 * k * sm(-0.022 * k, -0.042 * k, y));
+    return Math.min(k * along(CHEEK, a) - y, y - k * along(JAW, a), (1.36 - a) * 0.03, lips, front);
+  };
+}
+/** the beards made here; the others are the pack's one beard */
+export const ON_FACE: ReadonlySet<string> = new Set(['short', 'goatee']);
+/** a close-trimmed beard or a goatee: cut from the face's own surface, so that it follows the chin and jaw. `like` is the pack's beard, whose strand picture it borrows. */
+export function faceBeard(style: string, head: THREE.BufferGeometry, s: Skull, mouth: Mouth, like: THREE.BufferGeometry) {
+  const all = beardField(s, mouth), goatee = style === 'goatee';
+  const field = goatee ? (p: THREE.Vector3) => Math.min(all(p), mouth.corner + 0.004 - Math.abs(p.x)) : all; // (the moustache and chin alone)
+  let m = weld(head);
+  m = cut(m, (i) => field(m.X[i]) + 0.012);
+  m = finer(finer(m));
+  m = cut(m, (i) => field(m.X[i]));
+  like.computeBoundingBox();
+  const t = like.getAttribute('uv'), lo = [1e9, 1e9], hi = [-1e9, -1e9];
+  for (let i = 0; i < t.count; i++) [t.getX(i), t.getY(i)].forEach((v, k) => { lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); });
+  const inUv = (k: number, f: number) => lo[k] + (hi[k] - lo[k]) * clamp(f, 0.05, 0.95);
+  const map = new Map<number, number>(), pos: number[] = [], uv: number[] = [], ix: number[] = [];
+  for (const i of m.T) {
+    let v = map.get(i);
+    if (v === undefined) {
+      map.set(i, (v = map.size));
+      const q = m.X[i], y = q.y - mouth.slit, chin = sm(-0.016, -0.036, y) * sm(0.04, 0.008, Math.abs(q.x));
+      const p = q.clone().addScaledVector(m.N[i], 0.0007 + (0.0026 + (goatee ? 0.0042 : 0.0018) * chin) * sm(0, 0.007, field(q)));
+      pos.push(p.x, p.y, p.z); uv.push(inUv(0, 0.5 + p.x * 6), inUv(1, 0.5 - y * 6));
+    }
+    ix.push(v);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals();
+  return g;
 }
 
 export const DERIVED: ReadonlySet<HairStyle> = new Set<HairStyle>(['crop', 'quiff', 'bob', 'pony', 'bun', 'curly', 'mohawk']);

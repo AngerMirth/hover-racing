@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { createMechanic } from './figure.ts';
 import { characterClothOutline, characterOutline, toon } from './toon.ts';
 import { createCensor } from './censor.ts';
-import { DERIVED, hairStyle as madeHair } from './hairstyles.ts';
+import { DERIVED, hairStyle as madeHair, beardField, faceBeard, ON_FACE } from './hairstyles.ts';
 import { compose, type Dressed } from './wardrobe.ts';
 import { buildSuit, kitFor, type Suit } from './racesuit.ts';
 import { buildHelmet, carryAt, carryTurn, type HelmetState } from './helmet.ts';
@@ -227,13 +227,22 @@ export function createAvatar(opts: AvatarOpts = {}) {
           const parts = DERIVED.has(hairStyle) && !helmed ? madeHair(hairStyle, pick, body_.skull) : [];
           if (sex === 'female' && beardStyle !== 'none' && beardStyle !== 'stubble') { // her model has no beard of its own: his, moved to her chin
             const theirs = packs.get('male')!.scene.getObjectByName('Hair_Beard') as THREE.Mesh, g = theirs.geometry.clone(), male = measure(packs.get('male')!).skull, him = male.c;
-            shapeBeard(g, beardStyle, { slit: him.y - 0.066, corner: 0.024 }, him);
-            const r = body_.skull.r; g.translate(-him.x, -him.y, -him.z).scale(r.x / male.r.x, r.y / male.r.y, r.z / male.r.z * 1.035).translate(body_.skull.c.x, body_.skull.c.y, body_.skull.c.z + 0.003); parts.push({ geo: g, map: 'hair' });
+            if (ON_FACE.has(beardStyle)) parts.push({ geo: faceBeard(beardStyle, pick('body'), body_.skull, { slit: body_.skull.c.y - 0.072, corner: 0.0235 }, g), map: 'hair', moves: true }); // (a close one lies on her own face)
+            else {
+              shapeBeard(g, beardStyle, { slit: him.y - 0.066, corner: 0.024 }, him);
+              const r = body_.skull.r; g.translate(-him.x, -him.y, -him.z).scale(r.x / male.r.x, r.y / male.r.y, r.z / male.r.z * 1.035).translate(body_.skull.c.x, body_.skull.c.y, body_.skull.c.z + 0.003); parts.push({ geo: g, map: 'hair', moves: true });
+            }
           }
           return parts;
         },
         bald: helmed || !HAIR[hairStyle], skin: tint, eyes: eyeMap(pack, look.iris),
-        beard: (geo, marks) => shapeBeard(geo, beardStyle, marks, body_.skull.c),
+        beard: (geo, marks) => {
+          if (!ON_FACE.has(beardStyle)) return shapeBeard(geo, beardStyle, marks, body_.skull.c);
+          const lies = faceBeard(beardStyle, (pack.scene.getObjectByName('body') as THREE.Mesh).geometry, body_.skull, marks, geo);
+          for (const n of Object.keys(geo.attributes)) geo.deleteAttribute(n);
+          for (const n of Object.keys(lies.attributes)) geo.setAttribute(n, lies.getAttribute(n));
+          geo.setIndex(lies.index); geo.computeBoundingSphere();
+        },
         dress: (body, at, marks) => {
           body.geometry.setAttribute('aBind', body.geometry.getAttribute('position').clone()); // where each point is on the body as modelled: the clothes are found by it
           reshape(body, at, sex, shoulders / (sex === 'female' ? 0.86 : 1.05));
@@ -392,39 +401,36 @@ export function createAvatar(opts: AvatarOpts = {}) {
   };
 }
 
-/** the pack has one beard: the other styles are it, trimmed */
+/** the pack has one beard: the moustache is it, trimmed */
 function shapeBeard(geo: THREE.BufferGeometry, style: string, marks: { slit: number; corner: number }, skull: THREE.Vector3) {
   const p = geo.getAttribute('position') as THREE.BufferAttribute;
-  if (style === 'short') {
-    for (let i = 0; i < p.count; i++) { const y = p.getY(i), low = clamp((skull.y - 0.075 - y) / 0.06, 0, 1); p.setXYZ(i, p.getX(i) * (1 - 0.015 - 0.08 * low), y + 0.022 * low, p.getZ(i) - 0.0015 - 0.007 * low); }
-  } else if (style === 'moustache' || style === 'goatee') {
-    const ix = geo.getIndex()!.array, keep: number[] = [];
-    for (let i = 0; i < ix.length; i += 3) {
-      const v = [ix[i], ix[i + 1], ix[i + 2]], x = v.reduce((s, k) => s + p.getX(k), 0) / 3, y = v.reduce((s, k) => s + p.getY(k), 0) / 3, z = v.reduce((s, k) => s + p.getZ(k), 0) / 3;
-      if (z > skull.z + 0.02 && Math.abs(x) < marks.corner + (style === 'goatee' ? 0.002 : 0.014) && (style === 'goatee' ? y < marks.slit + 0.026 : y > marks.slit - 0.001 && y < marks.slit + 0.026)) keep.push(...v);
-    }
-    geo.setIndex(keep);
+  if (style !== 'moustache') return; // (the full beard is the pack's as it comes)
+  const ix = geo.getIndex()!.array, keep: number[] = [];
+  for (let i = 0; i < ix.length; i += 3) {
+    const v = [ix[i], ix[i + 1], ix[i + 2]], x = v.reduce((s, k) => s + p.getX(k), 0) / 3, y = v.reduce((s, k) => s + p.getY(k), 0) / 3, z = v.reduce((s, k) => s + p.getZ(k), 0) / 3;
+    if (z > skull.z + 0.02 && Math.abs(x) < marks.corner + 0.014 && y > marks.slit - 0.001 && y < marks.slit + 0.026) keep.push(...v);
   }
+  geo.setIndex(keep);
 }
 
 /** a shadow of stubble painted on the jaw and upper lip */
 function stubbleOn(data: Uint8Array, b: Body, pack: Pack, marks: { slit: number; corner: number; ey: number }, col: THREE.Color) {
   const mesh = pack.scene.getObjectByName('body') as THREE.SkinnedMesh, pos = mesh.geometry.getAttribute('position'), uv = mesh.geometry.getAttribute('uv'), ix = mesh.geometry.getIndex()!.array, N = Math.round(Math.sqrt(data.length / 4));
-  const share = (i: number) => {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), top = marks.slit + 0.022 + 0.05 * sm(0.03, 0.065, Math.abs(x));
-    if (y > top || y < marks.slit - 0.075 || z < b.skull.c.z - 0.005) return 0;
-    return Math.abs(x) < marks.corner && Math.abs(y - marks.slit) < 0.011 ? 0 : 0.34 * sm(marks.slit - 0.075, marks.slit - 0.055, y);
-  };
-  const ink = [col.r * 255, col.g * 255, col.b * 255];
+  const grows = beardField(b.skull, marks), at = V(), lin = col.clone().convertSRGBToLinear(), ink = new THREE.Color();
   for (let t = 0; t < ix.length; t += 3) {
-    const v = [ix[t], ix[t + 1], ix[t + 2]], a = v.map(share); if (!a.some((q) => q > 0)) continue;
+    const v = [ix[t], ix[t + 1], ix[t + 2]];
+    if (!v.some((k) => grows(at.fromBufferAttribute(pos as THREE.BufferAttribute, k)) > -0.015)) continue;
     const u = v.map((k) => uv.getX(k) * N - 0.5), w = v.map((k) => uv.getY(k) * N - 0.5), den = (u[1] - u[0]) * (w[2] - w[0]) - (u[2] - u[0]) * (w[1] - w[0]); if (Math.abs(den) < 1e-9) continue;
+    const [A, B, C] = v.map((k) => V().fromBufferAttribute(pos as THREE.BufferAttribute, k));
     for (let y = Math.floor(Math.min(...w)); y <= Math.ceil(Math.max(...w)); y++) for (let x = Math.floor(Math.min(...u)); x <= Math.ceil(Math.max(...u)); x++) {
       const p = ((x - u[0]) * (w[2] - w[0]) - (u[2] - u[0]) * (y - w[0])) / den, q = ((u[1] - u[0]) * (y - w[0]) - (x - u[0]) * (w[1] - w[0])) / den, r = 1 - p - q;
       if (p < 0 || q < 0 || r < 0 || x < 0 || y < 0 || x >= N || y >= N) continue;
-      const alpha = r * a[0] + p * a[1] + q * a[2], k = (y * N + x) * 4; if (data[k + 3] || alpha < 0.02) continue;
-      // speckled, so it reads as stubble rather than paint
-      if (((x * 7 + y * 13) % 5) < 2) { data[k] = ink[0]; data[k + 1] = ink[1]; data[k + 2] = ink[2]; data[k + 3] = 255; }
+      const k = (y * N + x) * 4; if (data[k + 3]) continue;
+      const inside = sm(-0.004, 0.004, grows(at.set(0, 0, 0).addScaledVector(A, r).addScaledVector(B, p).addScaledVector(C, q))); if (inside < 0.02) continue;
+      const h = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453, grain = h - Math.floor(h), a = inside * (0.14 + 0.34 * grain * grain);
+      // stored already thinned by its own strength, as the skin expects
+      ink.copy(lin).multiplyScalar(a).convertLinearToSRGB();
+      data[k] = ink.r * 255; data[k + 1] = ink.g * 255; data[k + 2] = ink.b * 255; data[k + 3] = a * 255;
     }
   }
 }

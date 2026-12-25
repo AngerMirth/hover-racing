@@ -564,7 +564,8 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
   const made = custom?.hair?.((name) => meshes.get(name)!.geometry.clone()) ?? [];
   for (const n of [...Object.values(UBC_HAIR), 'Hair_Beard']) { const m = meshes.get(n); if (!m) continue; if ((n === UBC_HAIR[opt.hair] && !custom?.bald) || (n === 'Hair_Beard' && opt.beard)) hang(n); else m.removeFromParent(); }
   for (const h of made) {
-    const g = h.geo.applyMatrix4(toHead), mesh = new THREE.Mesh(g, h.tie ? toon({ color: '#23252e', spec: 0, person: true }) : hairMat(h.map === 'hair2' ? pack.tex.hair2 : pack.tex.hair)); mesh.castShadow = true; mesh.frustumCulled = false; head.add(mesh);
+    const rest = h.moves ? Float32Array.from((h.geo.getAttribute('position') as THREE.BufferAttribute).array) : null;
+    const g = h.geo.applyMatrix4(toHead), mesh = new THREE.Mesh(g, h.tie ? toon({ color: '#23252e', spec: 0, person: true }) : hairMat(h.map === 'hair2' ? pack.tex.hair2 : pack.tex.hair)); mesh.castShadow = true; mesh.frustumCulled = false; head.add(mesh); if (rest) beard = { mesh, rest, toHead };
     const hull = new THREE.Mesh(g, characterOutline); hull.userData.outline = true; mesh.add(hull);
   }
 
