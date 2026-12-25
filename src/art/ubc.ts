@@ -143,7 +143,9 @@ function dress(body: THREE.SkinnedMesh, o: Dress, at: Joints) {
     ? [neck, (p) => neck(p) - 0.018, x(sleeve), x(sleeve - 0.016), y(teeHem), y(teeHem - 0.035), y(teeHem + 0.028), y(cuff), y(armY - 0.2)]
     : [neck, wrist, hem, boot, (p) => neck(p) - 0.028, (p) => wrist(p) - 0.03, y(hipY + 0.051), y(hipY + 0.096), y(neckY - 0.18), y(chestY + 0.029), y(chestY + 0.064), y(neckY - 0.09),
       x(side), x(0.012), x(0.09), x(0.12), x(armX + 0.023), y(armY - 0.2), y(armY + 0.007), (p) => p.z - 0.085, (p) => p.z + 0.035];
-  let cut = tris; for (const d of lines) cut = slice(cut, d);
+  // the collar line bends at the middle, at the sides of the neck and behind it: cut there first, so that each piece is crossed by a straight
+  // line and no sliver ends up on the wrong side of it (that showed as a ragged collar)
+  let cut = tris; for (const d of [(p: THREE.Vector3) => p.x, x(neckX), (p: THREE.Vector3) => p.z + 0.02, ...lines]) cut = slice(cut, d);
 
   // how cloth hangs rather than clings: straight trouser legs, and a shirt front that falls from the chest
   let bustZ = 0, bustY = chestY;
