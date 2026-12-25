@@ -63,9 +63,11 @@ export function createPhone(d: PhoneDeps) {
     const full = who === 'them' ? `“${text}”` : text, token = run;
     if (who !== 'them') { p.textContent = full; log.scrollTop = log.scrollHeight; then?.(); return; }
     let n = 0; face.talk(full.length / 42);
+    // the words not yet spoken are there but unseen, so the line takes its final shape at once and nothing is pushed around as it is typed
+    const said = document.createTextNode(''), rest = document.createElement('span'); rest.className = 'rest'; rest.textContent = full; p.append(said, rest); log.scrollTop = log.scrollHeight;
     const done = () => { if (token !== run || n < 0) return; n = -1; skip = null; p.textContent = full; face.talk(0); log.scrollTop = log.scrollHeight; then?.(); };
     skip = done;
-    const step = () => { if (token !== run || n < 0) return; n += 1; p.textContent = full.slice(0, n); log.scrollTop = log.scrollHeight; if (n >= full.length) done(); else later(24, step); };
+    const step = () => { if (token !== run || n < 0) return; n += 1; said.data = full.slice(0, n); rest.textContent = full.slice(n); if (n >= full.length) done(); else later(24, step); };
     step();
   }
   $('.ph-log').onclick = () => skip?.();
