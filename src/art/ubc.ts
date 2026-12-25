@@ -233,8 +233,8 @@ function shoeGeo() {
 
 // ---------------------------------------------------------------- the face
 /** where the eyes and the line of the mouth are on each body */
-interface Marks { ex: number; ey: number; ez: number; size: number; slit: number; corner: number; teeth: number /* how far forward the front teeth stand */; dip: number /* how far the line between the lips drops towards the corners */; dark: [number, number, number] /* the inside of the mouth: below and above that line, and no further forward than */ }
-const MARKS: Record<Who, Marks> = { male: { ex: 0.0338, ey: 1.6986, ez: 0.0659, size: 1, slit: 1.62395, corner: 0.027, teeth: 0.079, dip: 0, dark: [0.005, 0.0058, 0.078] }, female: { ex: 0.0345, ey: 1.656, ez: 0.0591, size: 1.1, slit: 1.58420, corner: 0.0235, teeth: 0.0755, dip: 0.0009, dark: [0.0019, 0.0019, 0.074] } };
+interface Marks { ex: number; ey: number; ez: number; size: number; slit: number; seam: number; corner: number; teeth: number /* how far forward the front teeth stand */; dip: number /* how far the line between the lips drops towards the corners */; dark: [number, number, number] /* the inside of the mouth: below and above that line, and no further forward than */ }
+const MARKS: Record<Who, Marks> = { male: { ex: 0.0338, ey: 1.6986, ez: 0.0659, size: 1, slit: 1.62395, seam: 1.62395, corner: 0.027, teeth: 0.079, dip: 0, dark: [0.005, 0.0058, 0.078] }, female: { ex: 0.0345, ey: 1.656, ez: 0.0591, size: 1.1, slit: 1.5842, seam: 1.58235, corner: 0.0235, teeth: 0.0755, dip: 0.0009, dark: [0.0019, 0.0019, 0.074] } };
 
 /** which vertices belong together (positions that coincide count as joined) */
 function islands(g: THREE.BufferGeometry) {
@@ -278,7 +278,7 @@ function partLips(body: THREE.Mesh, m: Marks): Edges {
   for (let i = 0; i < ix.length; i += 3) {
     const t = [ix[i], ix[i + 1], ix[i + 2]], s = t.map((v) => over(v) >= 0);
     // the slit's own floor, roof and back wall are bare skin colour: taken out, so only the lips and the hollow behind them show
-    if (t.every((v) => Math.abs(pos.getX(v)) <= m.corner + 0.0008 && Math.abs(over(v)) < 0.0035 && pos.getZ(v) > 0.05) && t.some((v) => pos.getZ(v) < 0.072)) continue;
+    if (t.every((v) => Math.abs(pos.getX(v)) <= m.corner + 0.0008 && over(v) < 0.0035 && over(v) > -0.0035 - (m.slit - m.seam) /* her inner surfaces lie below the line the lips are cut on */ && pos.getZ(v) > 0.05) && t.some((v) => pos.getZ(v) < 0.072)) continue;
     const at = Math.abs(pos.getX(t[0]) + pos.getX(t[1]) + pos.getX(t[2])) / 3 <= m.corner + 0.001 && t.every((v) => Math.abs(over(v)) < 0.01 && pos.getZ(v) > 0.05);
     if (!at || s.every((x) => x === s[0])) { out.push(...t); continue; }
     const l = [0, 1, 2].find((k) => s[k] !== s[(k + 1) % 3] && s[k] !== s[(k + 2) % 3])!, a = t[l], b = t[(l + 1) % 3], c = t[(l + 2) % 3], here = s[l] ? 1 : -1, there = -here as 1 | -1;
