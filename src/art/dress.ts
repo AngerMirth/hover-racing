@@ -63,8 +63,9 @@ function skinCanvas(spec: PartSpec, skin: string, female: boolean): HTMLCanvasEl
 
 // ---------- painting
 const px = (spec: PartSpec, az: number) => (0.5 + az / 360) * spec.w, row = (spec: PartSpec, y: number) => (1 - (y - spec.y0) / (spec.y1 - spec.y0)) * spec.h;
+let fabricShow = 1;
 function overlay(c: CanvasRenderingContext2D, fab: Fab | undefined, x: number, y: number, w: number, h: number) {
-  if (!fab || w <= 0 || h <= 0) return; c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
+  if (!fab || w <= 0 || h <= 0) return; c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); c.globalAlpha *= fabricShow;
   if (fab === 'denim') { c.strokeStyle = 'rgba(0,0,0,0.10)'; c.lineWidth = 1; for (let i = -h; i < w; i += 3) { c.beginPath(); c.moveTo(x + i, y + h); c.lineTo(x + i + h, y); c.stroke(); } }
   else if (fab === 'knit') { c.fillStyle = 'rgba(0,0,0,0.11)'; for (let i = 0; i < w; i += 3) c.fillRect(x + i, y, 1, h); }
   else if (fab === 'canvas') { c.fillStyle = 'rgba(0,0,0,0.06)'; for (let i = 0; i < w; i += 3) c.fillRect(x + i, y, 1, h); for (let j = 0; j < h; j += 3) c.fillRect(x, y + j, w, 1); }
@@ -86,14 +87,15 @@ function pattern(c: CanvasRenderingContext2D, pat: string, col: string, sz: numb
 export function paintTexture(spec: PartSpec, ops: Op[], skin: string, female = false): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(paintCanvas(spec, ops, skin, female)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
-export function paintCanvas(spec: PartSpec, ops: Op[], skin: string, female = false): HTMLCanvasElement {
-  const el = document.createElement('canvas'); el.width = spec.w; el.height = spec.h; const c = el.getContext('2d')!;
+/** `scale` paints the same picture that many times finer (for the new bodies); `weave` sets how strongly the cloth's texture shows */
+export function paintCanvas(spec: PartSpec, ops: Op[], skin: string, female = false, scale = 1, weave = 1): HTMLCanvasElement {
+  const el = document.createElement('canvas'); el.width = spec.w * scale; el.height = spec.h * scale; const c = el.getContext('2d', { willReadFrequently: true })!; c.scale(scale, scale);
   // the skin itself has some modelling painted on it; anything cut back to skin (necklines, rips, cut-outs) is filled from the same picture so it keeps it
   const bareSkin = skinCanvas(spec, skin, female), skinFill = c.createPattern(bareSkin, 'no-repeat') ?? skin;
   const colour = (s: string) => (s === SKIN ? (skin ? skinFill : '#000') : s);
   /** on a clear picture, cutting back to skin rubs the cloth out */
   const cut = (s: string) => { c.globalCompositeOperation = !skin && s === SKIN ? 'destination-out' : 'source-over'; };
-  c.drawImage(bareSkin, 0, 0);
+  c.drawImage(bareSkin, 0, 0, spec.w, spec.h); fabricShow = weave;
   const wrap = (f: (dx: number) => void) => { f(0); f(-spec.w); f(spec.w); };
   for (const o of ops) {
     if (o.z !== spec.zone) continue;

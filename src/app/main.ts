@@ -9,7 +9,7 @@ import { createChatter, type Line } from './chatter.ts';
 import { createStage } from '../art/stage.ts';
 import { createBay } from '../art/bay.ts';
 import { LIGHT, LIGHT_DIR, applyTokens } from '../art/tokens.ts';
-import { syncOutline } from '../art/toon.ts';
+import { outlineUniforms, syncOutline } from '../art/toon.ts';
 import { type LookTarget, workshopArt } from '../art/workshop.ts';
 import { DIO, MON_BEZEL, SCREEN_H, SCREEN_W, createDiorama } from '../art/diorama.ts';
 import { standingsScreen } from './standscreen.ts';
@@ -902,6 +902,7 @@ async function start() {
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
     drawWhere();
     if (setup.active()) { setup.frame(dt); return; }
+    outlineUniforms.uThin.value = race ? 0 : 1;
     if (race) { wasInGarage = false; wkLine.hidden = true; if (car) car.group.visible = true; race.frame(dt, paused); race.render(); return; }
     if (wkFps !== fpsPref()) { wkFps = fpsPref(); wkShow(); } // switched in a race
     if (wkFps) { fpsN++; fpsT += raw; if (fpsT > 0.5) { const i = renderer.info.render; wkLine.hidden = false; wkLine.textContent = `${Math.round(fpsN / fpsT)} fps  ·  ${((fpsT / fpsN) * 1000).toFixed(1)} ms  ·  ${i.calls} draws  ·  ${Math.round(i.triangles / 1000)}k tris`; fpsN = 0; fpsT = 0; } }

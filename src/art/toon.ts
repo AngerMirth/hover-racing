@@ -53,7 +53,22 @@ function gradient() {
   return ramp;
 }
 
+/** People are shaded gently: one soft roll from lit to shade with no hard edge. Stepped bands across a face read as low-poly facets. */
+let softRamp: THREE.DataTexture | null = null;
+function soft() {
+  if (softRamp) return softRamp;
+  const n = 64, data = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const d = ((i + 0.5) / n) * 2 - 1, t = Math.min(1, Math.max(0, (d + 0.35) / 1.0)), v = 0.64 + 0.34 * t * t * (3 - 2 * t);
+    data.set([v * 255, v * 255, v * 255, 255], i * 4);
+  }
+  softRamp = new THREE.DataTexture(data, n, 1, THREE.RGBAFormat); softRamp.minFilter = softRamp.magFilter = THREE.LinearFilter; softRamp.needsUpdate = true;
+  return softRamp;
+}
+
 export interface ToonOptions extends THREE.MeshToonMaterialParameters {
+  /** a person: soft shading, no hard rim */
+  person?: boolean;
   /** strength of the hard highlight (0 = none; metal ~0.8, paint ~0.35) */
   spec?: number;
   /** highlight size: higher = smaller */
@@ -82,8 +97,9 @@ export function attachFade(root: THREE.Object3D, state: FadeState) {
 }
 /** Materials for buildings, floors and furniture: no rim light. The rim is a hard step on how edge-on a surface is to the camera, and on a big flat wall that edge-on line sweeps across it as the camera zooms. */
 export const arch = (o: ToonOptions = {}) => toon({ rim: 0, ...o });
-export function toon({ spec = 0.3, size = 0.955, rim = 0.22, scenery, ...p }: ToonOptions = {}) {
-  const m = new THREE.MeshToonMaterial({ gradientMap: gradient(), ...p });
+export function toon({ spec = 0.3, size = 0.955, rim = 0.22, scenery, person, ...p }: ToonOptions = {}) {
+  const m = new THREE.MeshToonMaterial({ gradientMap: person ? soft() : gradient(), ...p });
+  if (person) rim = 0;
   m.customProgramCacheKey = () => (scenery ? 'toon-v4-scn' : 'toon-v4'); m.defines = { ...m.defines, FAR_SHADOW: '', ...(scenery ? { SCENERY: '' } : {}) };
   m.onBeforeCompile = (s) => {
     for (const k of Object.keys(farShadow)) s.uniforms[k] = farShadow[k as keyof typeof farShadow];
@@ -130,10 +146,10 @@ export function toon({ spec = 0.3, size = 0.955, rim = 0.22, scenery, ...p }: To
 }
 
 // ---- outlines: a back-face shell pushed outward by a constant number of screen pixels (reads as ink at any distance) ----
-export const outlineUniforms = { uFade: fadeUniforms.uFade, uFadeDir: fadeUniforms.uFadeDir, uRes: { value: new THREE.Vector2(1280, 720) }, uPx: { value: OUTLINE_PX }, uInk: { value: new THREE.Color(INK) } };
+export const outlineUniforms = { uFade: fadeUniforms.uFade, uFadeDir: fadeUniforms.uFadeDir, uRes: { value: new THREE.Vector2(1280, 720) }, uPx: { value: OUTLINE_PX }, uInk: { value: new THREE.Color(INK) }, uThin: { value: 0 } };
 export const outlineMaterial = new THREE.ShaderMaterial({
   side: THREE.BackSide, uniforms: outlineUniforms,
-  vertexShader: `uniform vec2 uRes; uniform float uPx;
+  vertexShader: `uniform vec2 uRes; uniform float uPx; uniform float uThin;
     void main() {
       vec4 p4 = vec4(position, 1.0); vec3 nn = normal;
       #ifdef USE_INSTANCING
@@ -143,13 +159,19 @@ export const outlineMaterial = new THREE.ShaderMaterial({
       vec3 n = normalize(normalMatrix * nn);
       vec2 dir = (projectionMatrix * vec4(n, 0.0)).xy; float l = length(dir); dir = l > 1e-4 ? dir / l : vec2(0.0);
       float w = uPx * clamp(26.0 / max(clip.w, 0.1), 0.55, 1.8);
+      float ppm = projectionMatrix[1][1] * uRes.y * 0.5 / max(clip.w, 0.1);   // how many pixels a metre takes up here
+      w = mix(w, uPx * clamp(ppm / 340.0, 0.1, 0.34), uThin);                          // in the buildings the ink thins as the view pulls back
       clip.xy += dir * (w * 2.0 / uRes) * clip.w;
       gl_Position = clip;
     }`,
   fragmentShader: `uniform vec3 uInk; uniform float uFade; uniform float uFadeDir; void main() { ${FADE_GLSL} gl_FragColor = vec4(uInk, 1.0); }`,
 });
-/** The ink for people: the same shader at half the width, so a figure reads as drawn with a finer pen than the cars and buildings. */
-export const characterOutline = new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { ...outlineUniforms, uPx: { value: OUTLINE_PX * 0.5 } }, vertexShader: outlineMaterial.vertexShader, fragmentShader: outlineMaterial.fragmentShader });
+/** The ink for people: a very fine line round a figure seen close, fading to none when the figure is small (where any line swamps the face). */
+const PERSON_INK = OUTLINE_PX * 0.3;
+const personWidth = `float ppm = projectionMatrix[1][1] * uRes.y * 0.5 / max(clip.w, 0.1);
+      float w = uPx * smoothstep(110.0, 520.0, ppm);`;
+export const characterOutline = new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { ...outlineUniforms, uPx: { value: PERSON_INK } },
+  vertexShader: outlineMaterial.vertexShader.replace(/float w = uPx[\s\S]*?uThin\);[^\n]*\n/, personWidth + '\n'), fragmentShader: outlineMaterial.fragmentShader });
 /** The same ink for a skinned body: the shell follows the bones, then is pushed out by the same number of screen pixels (shares the width uniform with characterOutline). */
 export const characterSkinOutline = new THREE.ShaderMaterial({
   side: THREE.BackSide, uniforms: characterOutline.uniforms, fragmentShader: outlineMaterial.fragmentShader,
@@ -165,7 +187,8 @@ export const characterSkinOutline = new THREE.ShaderMaterial({
       vec4 clip = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
       vec3 n = normalize(normalMatrix * objectNormal);
       vec2 dir = (projectionMatrix * vec4(n, 0.0)).xy; float l = length(dir); dir = l > 1e-4 ? dir / l : vec2(0.0);
-      float w = uPx * clamp(26.0 / max(clip.w, 0.1), 0.55, 1.8);
+      float ppm = projectionMatrix[1][1] * uRes.y * 0.5 / max(clip.w, 0.1);
+      float w = uPx * smoothstep(110.0, 520.0, ppm);
       clip.xy += dir * (w * 2.0 / uRes) * clip.w;
       gl_Position = clip;
     }`,
@@ -190,7 +213,7 @@ export function skinnedHull(g: THREE.BufferGeometry, skinned: THREE.SkinnedMesh)
 /** Tell the outline shader the drawing-buffer size so its width stays constant in real pixels. Call after every renderer.setSize / setPixelRatio. */
 export function syncOutline(renderer: THREE.WebGLRenderer) {
   const v = renderer.getDrawingBufferSize(new THREE.Vector2()); outlineUniforms.uRes.value.copy(v);
-  outlineUniforms.uPx.value = OUTLINE_PX * renderer.getPixelRatio(); characterOutline.uniforms.uPx.value = OUTLINE_PX * 0.5 * renderer.getPixelRatio();
+  outlineUniforms.uPx.value = OUTLINE_PX * renderer.getPixelRatio(); characterOutline.uniforms.uPx.value = PERSON_INK * renderer.getPixelRatio();
 }
 
 /** One smoothed-normal hull for a whole set of meshes already expressed in a common space (so a box does not split into pieces at its corners). */

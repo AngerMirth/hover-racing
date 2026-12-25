@@ -2,115 +2,157 @@
  * The wardrobe on the new bodies.
  *
  * The wardrobe already says what every garment is in its own terms: a zone (torso, arm, leg), a height and an angle round it. So nothing is redrawn garment by
- * garment. Here each texel of the body's own texture is told where it sits in those terms (worked out once per body from the skeleton), and an outfit is then
- * painted by looking each texel up in the wardrobe's painted pictures. The body's texture layout has no overlaps, so left and right can differ (a chest patch
- * stays on one side), and edges are as fine as the picture, not as coarse as the mesh.
+ * garment. The outfit is painted as flat pictures of the three zones, and the body's shader works out, for every pixel on screen, where on those pictures that
+ * point of the body is (from where it sits on the standing body). Edges are therefore as sharp as the pictures at any distance, with nothing baked per person.
  */
 import * as THREE from 'three';
 import { paintCanvas, type PartSpec } from './dress.ts';
 import type { Dressed, Op } from './wardrobe.ts';
 
-const SIZE = 1024;
-/** what a texel ends up as: nothing on it, the inner clothes, the outer layer, or footwear */
+/** what a point ends up as: nothing on it, the inner clothes, the outer layer, or footwear */
 export const BARE = 0, INNER = 1, OUTER = 2, BOOT = 3;
 const SPEC: Record<'torso' | 'arm' | 'leg', PartSpec> = {
   torso: { zone: 'torso', y0: -0.165, y1: 0.6, w: 512, h: 512, rad: 0.17 }, arm: { zone: 'arm', y0: 0, y1: 0.72, w: 192, h: 512, rad: 0.05 }, leg: { zone: 'leg', y0: 0, y1: 0.9, w: 256, h: 640, rad: 0.07 },
 };
-const ZONES = ['torso', 'arm', 'leg'] as const;
+/** how much finer than their design size the pictures are painted, and where each sits on the one sheet */
+const K = 1.5, GAP = 8;
+const CELL = { torso: [0, 0], arm: [SPEC.torso.w * K + GAP, 0], leg: [(SPEC.torso.w + SPEC.arm.w) * K + 2 * GAP, 0] } as const;
+const SHEET = [(SPEC.torso.w + SPEC.arm.w + SPEC.leg.w) * K + 2 * GAP, Math.max(SPEC.torso.h, SPEC.arm.h, SPEC.leg.h) * K] as const;
 
-/** straight lines through the points given, carried on at both ends */
-const track = (pts: [number, number][]) => (x: number) => {
-  let i = 0; while (i < pts.length - 2 && x > pts[i + 1][0]) i++;
-  const a = pts[i], b = pts[i + 1]; return a[1] + (b[1] - a[1]) * ((x - a[0]) / (b[0] - a[0]));
-};
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
-const DEG = 180 / Math.PI;
+const DEG = 180 / Math.PI, STEP = 0.02;
 
 export interface Joints { (name: string): THREE.Vector3 }
-export interface Sheet { zone: Uint8Array; at: Float32Array; from: Int32Array }
+/** one body's landmarks for finding a point on the zones */
+export interface Frame {
+  arm: THREE.Vector3; elbowX: number; wrist: THREE.Vector3; neckY: number; pelvisY: number; crotch: number; thigh: THREE.Vector3; knee: THREE.Vector3; ankle: THREE.Vector3;
+  /** the trunk's half width, middle and half depth, every `STEP` metres of height from `y0` */
+  oval: Float32Array; y0: number;
+}
 
-/** where on the wardrobe's zones each point of a body lies; `at` gives [picture column share, height] */
-export function zonesOf(pos: ArrayLike<number>, at: Joints) {
-  const arm0 = at('upperarm_l'), elbow = at('lowerarm_l'), wrist = at('hand_l'), neckY = at('neck_01').y, pelvisY = at('pelvis').y;
-  const thigh = at('thigh_l'), knee = at('calf_l'), ankle = at('foot_l');
-  const armX = Math.abs(arm0.x), armY = arm0.y, crotch = thigh.y - 0.085;
+export function frameOfBody(pos: ArrayLike<number>, at: Joints): Frame {
+  const arm = at('upperarm_l'), wrist = at('hand_l'), thigh = at('thigh_l'), neckY = at('neck_01').y, armX = Math.abs(arm.x), crotch = thigh.y - 0.085;
   // the trunk's width and depth at each height, so angles are measured round it as round an oval
-  const STEP = 0.02, rows = new Map<number, [number, number, number]>();
+  const rows = new Map<number, [number, number, number]>();
   for (let i = 0; i < pos.length; i += 3) {
     const x = Math.abs(pos[i]), y = pos[i + 1], z = pos[i + 2];
     if (x > armX - 0.01 || y < crotch - 0.05 || y > neckY + 0.09) continue;
     const k = Math.round(y / STEP), r = rows.get(k) ?? rows.set(k, [0.02, 9, -9]).get(k)!;
     r[0] = Math.max(r[0], x); r[1] = Math.min(r[1], z); r[2] = Math.max(r[2], z);
   }
-  const keys = [...rows.keys()].sort((a, b) => a - b);
-  const table = keys.map((k) => {
+  const keys = [...rows.keys()], lo = Math.min(...keys), hi = Math.max(...keys), oval = new Float32Array((hi - lo + 1) * 4);
+  for (let k = lo; k <= hi; k++) {
     let w = 0, z0 = 0, z1 = 0, n = 0;
     for (let d = -3; d <= 3; d++) { const r = rows.get(k + d); if (r) { w += r[0]; z0 += r[1]; z1 += r[2]; n++; } }
-    return [k * STEP, w / n, (z0 + z1) / n / 2, (z1 - z0) / n / 2] as const;
-  });
-  const oval = (y: number) => {
-    let i = 0; while (i < table.length - 2 && y > table[i + 1][0]) i++;
-    const a = table[i], b = table[i + 1], k = clamp((y - a[0]) / (b[0] - a[0]), 0, 1);
-    return [a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, Math.max(0.03, a[3] + (b[3] - a[3]) * k)];
-  };
-  // heights: the wardrobe's (measured up from the hips) against this body's own landmarks
-  const height = track([[crotch, -0.14], [pelvisY, -0.02], [pelvisY + 0.09, 0.055], [armY - 0.085, 0.33], [armY, 0.455], [neckY + 0.0, 0.535], [neckY + 0.032, 0.6]]);
-  /** the neckline rides lower at the throat than at the nape */
-  const collar = (z: number) => 0.028 - 0.3 * Math.max(-0.02, z);
-  const along = track([[armX, 0], [Math.abs(elbow.x), 0.29], [Math.abs(wrist.x), 0.57], [Math.abs(wrist.x) + 0.19, 0.74]]);
-  const down = track([[0, 0], [thigh.y - knee.y, 0.44], [thigh.y - ankle.y, 0.865]]);
-  return (x: number, y: number, z: number, out: [number, number, number]) => {
-    const ax = Math.abs(x), s = x >= 0 ? 1 : -1;
-    if (y > armY - 0.2 && ax > armX - 0.012 + Math.max(0, armY - y) * 0.55) { // an arm (it stands straight out, so |x| runs along it)
-      const t = clamp((ax - armX) / (Math.abs(wrist.x) - armX), 0, 1), cy = armY + (wrist.y - armY) * t, cz = arm0.z + (wrist.z - arm0.z) * t;
-      out[0] = 1; out[1] = 0.5 + Math.atan2(z - cz, y - cy) * DEG / 360; out[2] = Math.max(0.001, along(ax)); return out;
-    }
-    if (y < crotch + Math.max(0, ax - 0.04) * 0.25 && ax < armX + 0.05) { // a leg
-      const k = clamp((thigh.y - y) / (thigh.y - ankle.y), 0, 1), cx = Math.abs(thigh.x) + (Math.abs(ankle.x) - Math.abs(thigh.x)) * k;
-      const cz = y > knee.y ? thigh.z + (knee.z - thigh.z) * clamp((thigh.y - y) / (thigh.y - knee.y), 0, 1) : knee.z + (ankle.z - knee.z) * clamp((knee.y - y) / (knee.y - ankle.y), 0, 1);
-      out[0] = 2; out[1] = 0.5 + Math.atan2(z - cz, s * x - cx) * DEG / 360; out[2] = Math.max(0.001, down(thigh.y - y)); return out;
-    }
-    const [w, zc, d] = oval(y);
-    out[0] = 0; out[1] = 0.5 + Math.atan2(x / w, (z - zc) / d) * DEG / 360;
-    let h = height(y);
-    if (y > neckY - 0.09) h = height(y - collar(z) * clamp((y - (neckY - 0.09)) / 0.09, 0, 1)); // ease into the collar line
-    out[2] = y > neckY + 0.09 ? 9 : h; return out; // (above the collar is all skin)
-  };
+    oval.set([w / n, (z0 + z1) / n / 2, Math.max(0.03, (z1 - z0) / n / 2), 0], (k - lo) * 4);
+  }
+  return { arm: arm.clone(), elbowX: Math.abs(at('lowerarm_l').x), wrist: wrist.clone(), neckY, pelvisY: at('pelvis').y, crotch, thigh: thigh.clone(), knee: at('calf_l').clone(), ankle: at('foot_l').clone(), oval, y0: lo * STEP };
 }
 
-/** lay the body's triangles out in its texture and note, for every texel, where on the wardrobe's zones it is */
-export function sheetOf(geo: THREE.BufferGeometry, at: Joints, skip: (x: number, y: number, z: number) => boolean): Sheet {
-  const pos = geo.getAttribute('position').array as ArrayLike<number>, uv = geo.getAttribute('uv'), ix = geo.getIndex()!.array, where = zonesOf(pos, at);
-  const zone = new Uint8Array(SIZE * SIZE).fill(255), where_ = new Float32Array(SIZE * SIZE * 2), tmp: [number, number, number] = [0, 0, 0];
-  for (let i = 0; i < ix.length; i += 3) {
-    const v = [ix[i], ix[i + 1], ix[i + 2]], u = v.map((k) => uv.getX(k) * SIZE - 0.5), w = v.map((k) => uv.getY(k) * SIZE - 0.5);
-    const den = (u[1] - u[0]) * (w[2] - w[0]) - (u[2] - u[0]) * (w[1] - w[0]); if (Math.abs(den) < 1e-9) continue;
-    // which zone the whole triangle is in is decided at its middle, so angles never wrap across a zone boundary
-    for (let y = Math.max(0, Math.floor(Math.min(...w))); y <= Math.min(SIZE - 1, Math.ceil(Math.max(...w))); y++) for (let x = Math.max(0, Math.floor(Math.min(...u))); x <= Math.min(SIZE - 1, Math.ceil(Math.max(...u))); x++) {
-      const b = ((x - u[0]) * (w[2] - w[0]) - (u[2] - u[0]) * (y - w[0])) / den, c = ((u[1] - u[0]) * (y - w[0]) - (x - u[0]) * (w[1] - w[0])) / den, a = 1 - b - c;
-      if (a < -0.02 || b < -0.02 || c < -0.02) continue;
-      const p = [0, 1, 2].map((k) => a * pos[v[0] * 3 + k] + b * pos[v[1] * 3 + k] + c * pos[v[2] * 3 + k]);
-      if (skip(p[0], p[1], p[2])) continue;
-      where(p[0], p[1], p[2], tmp);
-      const n = y * SIZE + x; zone[n] = tmp[0]; where_[n * 2] = tmp[1]; where_[n * 2 + 1] = tmp[2];
-    }
+/** straight lines through the points given, carried on at both ends */
+const track = (x: number, ...pts: [number, number][]) => {
+  let i = 0; while (i < pts.length - 2 && x > pts[i + 1][0]) i++;
+  const a = pts[i], b = pts[i + 1]; return a[1] + (b[1] - a[1]) * ((x - a[0]) / (b[0] - a[0]));
+};
+/** where on the zones a point of the standing body lies: [zone, picture column share, height]. The shader below does the same sum. */
+export function zoneAt(f: Frame, x: number, y: number, z: number): [number, number, number] {
+  const ax = Math.abs(x), s = x >= 0 ? 1 : -1, armX = Math.abs(f.arm.x), wristX = Math.abs(f.wrist.x), armY = f.arm.y;
+  if (y > armY - 0.2 && ax > armX - 0.012 + Math.max(0, armY - y) * 0.55) { // an arm (it stands straight out, so |x| runs along it)
+    const t = clamp((ax - armX) / (wristX - armX), 0, 1), cy = armY + (f.wrist.y - armY) * t, cz = f.arm.z + (f.wrist.z - f.arm.z) * t;
+    return [1, 0.5 + Math.atan2(z - cz, y - cy) * DEG / 360, Math.max(0.001, track(ax, [armX, 0], [f.elbowX, 0.29], [wristX, 0.57], [wristX + 0.19, 0.74]))];
   }
-  // the gutters between islands copy their nearest neighbour, so no seam shows when the texture is filtered
-  const from = new Int32Array(SIZE * SIZE).map((_, i) => (zone[i] === 255 ? -1 : i));
-  for (let r = 0; r < 4; r++) {
-    const was = from.slice();
-    for (let i = 0; i < was.length; i++) if (was[i] < 0) for (const d of [-1, 1, -SIZE, SIZE]) { const j = i + d; if (j >= 0 && j < was.length && was[j] >= 0) { from[i] = was[j]; break; } }
+  const thigh = f.thigh, knee = f.knee, ankle = f.ankle;
+  if (y < f.crotch + Math.max(0, ax - 0.04) * 0.25 && ax < armX + 0.05) { // a leg
+    const k = clamp((thigh.y - y) / (thigh.y - ankle.y), 0, 1), cx = Math.abs(thigh.x) + (Math.abs(ankle.x) - Math.abs(thigh.x)) * k;
+    const cz = y > knee.y ? thigh.z + (knee.z - thigh.z) * clamp((thigh.y - y) / (thigh.y - knee.y), 0, 1) : knee.z + (ankle.z - knee.z) * clamp((knee.y - y) / (knee.y - ankle.y), 0, 1);
+    return [2, 0.5 + Math.atan2(z - cz, s * x - cx) * DEG / 360, Math.max(0.001, track(thigh.y - y, [0, 0], [thigh.y - knee.y, 0.44], [thigh.y - ankle.y, 0.865]))];
   }
-  return { zone, at: where_, from };
+  const n = f.oval.length / 4, at = clamp((y - f.y0) / STEP, 0, n - 1.001), i = Math.floor(at), t = at - i;
+  const o = (k: number) => f.oval[i * 4 + k] * (1 - t) + f.oval[(i + 1) * 4 + k] * t;
+  /** heights: the wardrobe's (measured up from the hips) against this body's own landmarks */
+  const height = (v: number) => track(v, [f.crotch, -0.14], [f.pelvisY, -0.02], [f.pelvisY + 0.09, 0.055], [armY - 0.085, 0.33], [armY, 0.455], [f.neckY, 0.535], [f.neckY + 0.032, 0.6]);
+  let h = height(y);
+  if (y > f.neckY - 0.09) h = height(y - (0.028 - 0.3 * Math.max(-0.02, z)) * clamp((y - (f.neckY - 0.09)) / 0.09, 0, 1)); // the neckline rides lower at the throat than at the nape
+  return [0, 0.5 + Math.atan2(x / o(0), (z - o(1)) / o(2)) * DEG / 360, y > f.neckY + 0.09 ? 9 : h]; // (above the collar is all skin)
 }
 
-export interface Picture { texture: THREE.DataTexture; layerAt: (u: number, v: number) => number }
+const GLSL = `
+uniform sampler2D uCloth; uniform sampler2D uOval; uniform sampler2D uStub; uniform float uLoose; float foldH = 0.0;
+uniform vec3 wArm; uniform vec3 wWrist; uniform vec3 wThigh; uniform vec3 wKnee; uniform vec3 wAnkle; uniform float wElbowX; uniform float wNeckY; uniform float wPelvisY; uniform float wCrotch; uniform float wY0;
+varying vec3 vBind;
+float seg( float x, float x0, float y0, float x1, float y1 ) { return y0 + ( y1 - y0 ) * ( x - x0 ) / ( x1 - x0 ); }
+float heightAt( float v ) {
+  float armY = wArm.y;
+  if ( v < wPelvisY ) return seg( v, wCrotch, -0.14, wPelvisY, -0.02 );
+  if ( v < wPelvisY + 0.09 ) return seg( v, wPelvisY, -0.02, wPelvisY + 0.09, 0.055 );
+  if ( v < armY - 0.085 ) return seg( v, wPelvisY + 0.09, 0.055, armY - 0.085, 0.33 );
+  if ( v < armY ) return seg( v, armY - 0.085, 0.33, armY, 0.455 );
+  if ( v < wNeckY ) return seg( v, armY, 0.455, wNeckY, 0.535 );
+  return seg( v, wNeckY, 0.535, wNeckY + 0.032, 0.6 );
+}
+float lumps( vec3 p ) {
+  vec3 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f ); float n = dot( i, vec3( 1.0, 57.0, 113.0 ) );
+  #define H1( k ) fract( sin( n + k ) * 43758.5453 )
+  return mix( mix( mix( H1( 0.0 ), H1( 1.0 ), f.x ), mix( H1( 57.0 ), H1( 58.0 ), f.x ), f.y ), mix( mix( H1( 113.0 ), H1( 114.0 ), f.x ), mix( H1( 170.0 ), H1( 171.0 ), f.x ), f.y ), f.z ) * 2.0 - 1.0;
+}
+float bell( float x, float mid, float wide ) { float d = ( x - mid ) / wide; return exp( - d * d ); }
+// where cloth creases when it is worn: a height in metres (ridges up), by zone (0 trunk, 1 arm, 2 leg), angle round it and height along it
+float creases( int zone, float a, float h, vec3 p ) {
+  // a few uneven folds, broken up along their length: regular ripples read as corrugation, not cloth
+  float w = lumps( p * 24.0 ), g = smoothstep( -0.25, 0.6, lumps( p * 17.0 + 7.3 ) ), v = 0.0;
+  if ( zone == 1 ) {
+    v += bell( h, 0.285, 0.045 ) * ( 0.35 + 0.65 * max( sin( a ), 0.0 ) ) * sin( h * 165.0 + sin( a ) * 2.2 + w * 3.6 ) * 0.0036;     // inside the elbow
+    v += bell( h, 0.505, 0.024 ) * sin( h * 230.0 + a + w * 2.5 ) * 0.0018 * g;                                              // pushed up above the cuff
+    v += bell( h, 0.07, 0.055 ) * max( - cos( a ), 0.0 ) * sin( h * 140.0 + sin( a * 2.0 ) * 2.0 + w * 2.5 ) * 0.003;            // under the arm
+  } else if ( zone == 2 ) {
+    v += bell( h, 0.08, 0.05 ) * max( sin( a ), 0.0 ) * sin( h * 140.0 + cos( a ) * 6.0 + w * 2.5 ) * 0.0026;                  // pulled across the lap
+    v += bell( h, 0.45, 0.05 ) * ( 0.2 + 0.8 * max( - sin( a ), 0.0 ) ) * sin( h * 150.0 + sin( a * 2.0 ) * 2.0 + w * 3.6 ) * 0.0028 * g;   // the knee
+    v += uLoose * smoothstep( 0.73, 0.82, h ) * sin( h * 135.0 + sin( a + w * 2.0 ) * 2.0 + w * 2.5 ) * 0.0042;               // stacked on the shoe
+    v += uLoose * bell( sin( a ), 1.0, 0.012 ) * smoothstep( 0.1, 0.26, h ) * ( 1.0 - smoothstep( 0.68, 0.78, h ) ) * 0.0022;    // the leg's front crease
+  } else {
+    v += bell( h, 0.105, 0.04 ) * ( 0.35 + 0.65 * abs( sin( a ) ) ) * sin( h * 150.0 + sin( a * 2.0 ) * 2.5 + w * 3.6 ) * 0.0028 * g;   // gathered at the waist
+    v += bell( h, 0.33, 0.06 ) * smoothstep( 0.6, 1.0, abs( sin( a ) ) ) * sin( ( h + abs( p.x ) * 0.8 ) * 130.0 + w * 2.5 ) * 0.003;   // drawn from the armpit
+  }
+  return v + lumps( p * 11.0 ) * 0.0022;                                                                                  // nothing hangs perfectly smooth
+}
+vec4 clothAt( vec3 p ) {
+  float x = p.x, y = p.y, z = p.z, ax = abs( x ), s = x >= 0.0 ? 1.0 : -1.0, armX = abs( wArm.x ), wristX = abs( wWrist.x ), armY = wArm.y, u, h, y0, y1; vec4 cell; int zone = 0;
+  if ( y > armY - 0.2 && ax > armX - 0.012 + max( 0.0, armY - y ) * 0.55 ) {
+    float t = clamp( ( ax - armX ) / ( wristX - armX ), 0.0, 1.0 ), cy = armY + ( wWrist.y - armY ) * t, cz = wArm.z + ( wWrist.z - wArm.z ) * t;
+    u = 0.5 + atan( z - cz, y - cy ) / 6.2831853;
+    h = ax < wElbowX ? seg( ax, armX, 0.0, wElbowX, 0.29 ) : ax < wristX ? seg( ax, wElbowX, 0.29, wristX, 0.57 ) : seg( ax, wristX, 0.57, wristX + 0.19, 0.74 );
+    h = max( 0.001, h ); cell = ARM_CELL; y0 = 0.0; y1 = 0.72; zone = 1;
+  } else if ( y < wCrotch + max( 0.0, ax - 0.04 ) * 0.25 && ax < armX + 0.05 ) {
+    float k = clamp( ( wThigh.y - y ) / ( wThigh.y - wAnkle.y ), 0.0, 1.0 ), cx = abs( wThigh.x ) + ( abs( wAnkle.x ) - abs( wThigh.x ) ) * k;
+    float cz = y > wKnee.y ? wThigh.z + ( wKnee.z - wThigh.z ) * clamp( ( wThigh.y - y ) / ( wThigh.y - wKnee.y ), 0.0, 1.0 ) : wKnee.z + ( wAnkle.z - wKnee.z ) * clamp( ( wKnee.y - y ) / ( wKnee.y - wAnkle.y ), 0.0, 1.0 );
+    u = 0.5 + atan( z - cz, s * x - cx ) / 6.2831853;
+    float d = wThigh.y - y; h = max( 0.001, d < wThigh.y - wKnee.y ? seg( d, 0.0, 0.0, wThigh.y - wKnee.y, 0.44 ) : seg( d, wThigh.y - wKnee.y, 0.44, wThigh.y - wAnkle.y, 0.865 ) );
+    cell = LEG_CELL; y0 = 0.0; y1 = 0.9; zone = 2;
+  } else {
+    float n = float( textureSize( uOval, 0 ).x ), at = clamp( ( y - wY0 ) / 0.02, 0.0, n - 1.001 ); int i = int( at );
+    vec3 o = mix( texelFetch( uOval, ivec2( i, 0 ), 0 ).xyz, texelFetch( uOval, ivec2( i + 1, 0 ), 0 ).xyz, fract( at ) );
+    u = 0.5 + atan( x / o.x, ( z - o.y ) / o.z ) / 6.2831853;
+    h = heightAt( y );
+    if ( y > wNeckY - 0.09 ) h = heightAt( y - ( 0.028 - 0.3 * max( -0.02, z ) ) * clamp( ( y - ( wNeckY - 0.09 ) ) / 0.09, 0.0, 1.0 ) );
+    if ( y > wNeckY + 0.09 ) h = 9.0;
+    cell = TORSO_CELL; y0 = -0.165; y1 = 0.6;
+  }
+  float row = 1.0 - ( h - y0 ) / ( y1 - y0 );
+  if ( row < 0.0 || row >= 1.0 ) return vec4( 0.0 );
+  vec2 at = vec2( cell.x + clamp( u, 0.002, 0.998 ) * cell.z, 1.0 - ( cell.y + row * cell.w ) );   // (the sheet is a canvas: its first row is the top)
+  // the level of detail is set from how fast the body itself passes under the pixel, so the joins round the back leave no seam
+  float foot = max( length( dFdx( p ) ), length( dFdy( p ) ) );
+  vec4 c = textureLod( uCloth, at, clamp( log2( foot * 850.0 ), 0.0, 3.0 ) );
+  foldH = c.a > 0.5 ? creases( zone, ( u - 0.5 ) * 6.2831853, h, p ) * ( 1.0 - smoothstep( 0.004, 0.011, foot ) ) : 0.0; // (too fine to draw from across a room)
+  return c;
+}
+`;
+const vec4 = (z: keyof typeof CELL) => `vec4( ${(CELL[z][0] / SHEET[0]).toFixed(6)}, ${(CELL[z][1] / SHEET[1]).toFixed(6)}, ${(SPEC[z].w * K / SHEET[0]).toFixed(6)}, ${(SPEC[z].h * K / SHEET[1]).toFixed(6)} )`;
+const CODE = GLSL.replaceAll('TORSO_CELL', vec4('torso')).replaceAll('ARM_CELL', vec4('arm')).replaceAll('LEG_CELL', vec4('leg'));
 
 export interface Extras {
   /** a shoe's colour and how far up the leg it comes, measured down from the hip */
   boot?: { col: string; from: number };
-  /** painted last, straight onto the skin: stubble and the like */
-  skin?: (x: Uint8Array) => void;
 }
 
 /** the operations an outfit puts on each zone, in the order they go on */
@@ -121,28 +163,64 @@ export function layersOf(d: Dressed): { inner: Op[]; outer: Op[] } {
   return { inner: [...d.inner.torso, ...d.inner.arm, ...d.inner.leg, ...neck, ...belt, ...glove], outer: d.outer.on ? [...d.outer.torso, ...d.outer.arm] : [] };
 }
 
-/** paint an outfit over the body's texture space; where nothing is worn the picture is clear and the skin shows */
-export function paintOutfit(sheet: Sheet, d: Dressed | null, extras: Extras = {}): Picture {
-  const data = new Uint8Array(SIZE * SIZE * 4), layer = new Uint8Array(SIZE * SIZE);
+export interface Outfit { texture: THREE.CanvasTexture; /** what covers each point of the standing body */ layerAt: (x: number, y: number, z: number) => number }
+
+/** paint an outfit's sheet; where nothing is worn it is clear and the skin shows */
+export function paintOutfit(frame: Frame, d: Dressed | null, extras: Extras = {}): Outfit {
+  const sheet = document.createElement('canvas'); sheet.width = SHEET[0]; sheet.height = SHEET[1]; const c = sheet.getContext('2d', { willReadFrequently: true })!;
+  const alpha: Partial<Record<keyof typeof CELL, Uint8ClampedArray>> = {};
+  const b = extras.boot, rowOf = (s: PartSpec, h: number) => clamp(Math.round((1 - (h - s.y0) / (s.y1 - s.y0)) * s.h * K), 0, s.h * K);
   if (d) {
-    const L = layersOf(d), pixels = (ops: Op[]) => ZONES.map((z) => paintCanvas(SPEC[z], ops, '').getContext('2d')!.getImageData(0, 0, SPEC[z].w, SPEC[z].h).data);
-    const inner = pixels(L.inner), outer = d.outer.on ? pixels(L.outer) : null, b = extras.boot, boot = b ? new THREE.Color(b.col).getHex(THREE.SRGBColorSpace) : 0;
-    const sleeve = d.outer.sleeve;
-    for (let i = 0; i < SIZE * SIZE; i++) {
-      const j = sheet.from[i]; if (j < 0) continue;
-      const z = sheet.zone[j], s = SPEC[ZONES[z]], u = sheet.at[j * 2], h = sheet.at[j * 2 + 1];
-      if (b && z === 2 && h >= b.from) { data[i * 4] = boot >> 16; data[i * 4 + 1] = (boot >> 8) & 255; data[i * 4 + 2] = boot & 255; data[i * 4 + 3] = 255; layer[i] = BOOT; continue; }
-      const row = Math.floor((1 - (h - s.y0) / (s.y1 - s.y0)) * s.h); if (row < 0 || row >= s.h) continue;
-      const k = (row * s.w + Math.min(s.w - 1, Math.max(0, Math.floor(u * s.w)))) * 4;
+    const L = layersOf(d);
+    for (const z of ['torso', 'arm', 'leg'] as const) {
+      const s = SPEC[z], [x, y] = CELL[z], w = s.w * K, h = s.h * K;
+      c.drawImage(paintCanvas(s, L.inner, '', false, K, 0.4), x, y);
       // an outer layer ends at its own hem and cuff
-      const inOuter = outer && z !== 2 && !(z === 1 && h > sleeve) && !(z === 0 && h < d.outer.hem) && outer[z][k + 3] > 127;
-      const src = inOuter ? outer![z] : inner[z];
-      if (src[k + 3] > 127) { data[i * 4] = src[k]; data[i * 4 + 1] = src[k + 1]; data[i * 4 + 2] = src[k + 2]; data[i * 4 + 3] = 255; layer[i] = inOuter ? OUTER : INNER; }
+      const rows = z === 'torso' ? [0, rowOf(s, d.outer.hem)] : z === 'arm' ? [rowOf(s, d.outer.sleeve), h] : null;
+      if (d.outer.on && rows && rows[1] > rows[0]) {
+        const over = paintCanvas(s, L.outer, '', false, K, 0.4), o = over.getContext('2d')!.getImageData(0, 0, w, h).data, mask = new Uint8ClampedArray(w * h);
+        for (let j = rows[0]; j < rows[1]; j++) for (let i = 0; i < w; i++) mask[j * w + i] = o[(j * w + i) * 4 + 3];
+        alpha[z] = mask; c.drawImage(over, 0, rows[0], w, rows[1] - rows[0], x, y + rows[0], w, rows[1] - rows[0]);
+      }
     }
   }
-  extras.skin?.(data);
-  const texture = new THREE.DataTexture(data, SIZE, SIZE, THREE.RGBAFormat);
-  texture.colorSpace = THREE.SRGBColorSpace; texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearMipmapLinearFilter; texture.generateMipmaps = true; texture.anisotropy = 4; texture.needsUpdate = true;
-  return { texture, layerAt: (u, v) => layer[clamp(Math.floor(v * SIZE), 0, SIZE - 1) * SIZE + clamp(Math.floor(u * SIZE), 0, SIZE - 1)] };
+  if (b) { const [x, y] = CELL.leg; c.fillStyle = b.col; c.fillRect(x, y, SPEC.leg.w * K, rowOf(SPEC.leg, b.from)); }
+  const data = c.getImageData(0, 0, SHEET[0], SHEET[1]).data;
+  const texture = new THREE.CanvasTexture(sheet);
+  texture.colorSpace = THREE.SRGBColorSpace; texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearMipmapLinearFilter; texture.anisotropy = 4;
+  const layerAt = (px: number, py: number, pz: number) => {
+    const [zi, u, h] = zoneAt(frame, px, py, pz), z = (['torso', 'arm', 'leg'] as const)[zi], s = SPEC[z], row = Math.floor((1 - (h - s.y0) / (s.y1 - s.y0)) * s.h * K);
+    if (row < 0 || row >= s.h * K) return BARE;
+    if (b && z === 'leg' && h >= b.from) return BOOT;
+    const col = clamp(Math.floor(u * s.w * K), 0, s.w * K - 1);
+    if ((alpha[z]?.[row * s.w * K + col] ?? 0) > 127) return OUTER;
+    return data[((CELL[z][1] + row) * SHEET[0] + CELL[z][0] + col) * 4 + 3] > 127 ? INNER : BARE;
+  };
+  return { texture, layerAt };
 }
-export const SHEET_SIZE = SIZE;
+
+const clear = new THREE.DataTexture(new Uint8Array(4), 1, 1); clear.needsUpdate = true;
+/**
+ * The skin's material with an outfit laid over the skin picture. The body's geometry must carry `aBind`: each point's place on the body as modelled.
+ * `stubble` is a picture in the skin's own layout, painted on under the clothes.
+ */
+/** `loose`: 1 for trousers that hang straight and stack on the shoe */
+export function wearOn(m: THREE.MeshToonMaterial, frame: Frame, cloth: THREE.Texture, stubble: THREE.Texture | null, loose = 0) {
+  const n = frame.oval.length / 4, oval = new THREE.DataTexture(frame.oval, n, 1, THREE.RGBAFormat, THREE.FloatType); oval.needsUpdate = true;
+  const u = { uCloth: { value: cloth }, uOval: { value: oval }, uStub: { value: stubble ?? clear }, wArm: { value: frame.arm }, wWrist: { value: frame.wrist }, wThigh: { value: frame.thigh }, wKnee: { value: frame.knee }, wAnkle: { value: frame.ankle },
+    wElbowX: { value: frame.elbowX }, uLoose: { value: loose }, wNeckY: { value: frame.neckY }, wPelvisY: { value: frame.pelvisY }, wCrotch: { value: frame.crotch }, wY0: { value: frame.y0 } };
+  const base = m.onBeforeCompile;
+  m.onBeforeCompile = (s, r) => {
+    base.call(m, s, r); Object.assign(s.uniforms, u);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aBind; varying vec3 vBind;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = aBind;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + CODE)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+      { vec4 st = texture2D( uStub, vMapUv ); if ( st.a > 0.01 ) diffuseColor.rgb = mix( diffuseColor.rgb, st.rgb / st.a, st.a );
+        vec4 cl = clothAt( vBind ); float on = smoothstep( 0.4, 0.6, cl.a ); if ( on > 0.0 ) diffuseColor.rgb = mix( diffuseColor.rgb, cl.rgb / max( cl.a, 0.001 ) * ( 1.0 + clamp( foldH / 0.004, -1.0, 1.0 ) * 0.055 ), on ); }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      { vec3 dx = dFdx( - vViewPosition ), dy = dFdy( - vViewPosition ), r1 = cross( dy, normal ), r2 = cross( normal, dx ); float det = dot( dx, r1 );
+        vec3 slope = sign( det ) * ( dFdx( foldH ) * r1 + dFdy( foldH ) * r2 ); normal = normalize( abs( det ) * normal - slope * 0.9 ); }`);
+  };
+  m.customProgramCacheKey = () => 'toon-v4-worn2';
+  return () => oval.dispose();
+}

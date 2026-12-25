@@ -8,6 +8,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { toon, characterOutline, characterSkinOutline, characterClothOutline } from './toon.ts';
+import { armWish, type Landmarks } from './armpose.ts';
+import type { HairPart } from './hairstyles.ts';
 import { TAU, advancePhase, blend as walkBlend, hipJoint, idlePose, stride, walkPose } from './gait.ts';
 import { ANKLE_Y, ANKLE_Z, STAND_HIP, ik } from './pose.ts';
 import type { FaceParams } from './expression.ts';
@@ -41,8 +43,10 @@ export interface UbcOptions {
   custom?: Custom;
 }
 export interface Custom {
-  /** true: no hair at all */
+  /** true: none of the pack's hair styles */
   bald?: boolean;
+  /** hair made for this person from the pack's models, given where they sit on the standing body */
+  hair?(pick: (name: string) => THREE.BufferGeometry): HairPart[];
   skin?: THREE.Color; eyes?: THREE.Texture; hairScale?: number;
   dress(body: THREE.SkinnedMesh, at: (bone: string) => THREE.Vector3, marks: { slit: number; corner: number; ey: number }): void;
   /** reshape the beard before it is fixed to the head */
@@ -53,8 +57,10 @@ export interface Follow {
   pelvis: { x: number; y: number; yaw: number; roll: number }; torso: { p: THREE.Vector3; q: THREE.Quaternion }; head: THREE.Quaternion;
   /** index 0 is the figure's right (x < 0), 1 its left */
   legs: { hip: THREE.Vector3; knee: THREE.Vector3; ankle: THREE.Vector3; foot: THREE.Quaternion }[];
-  /** shoulder, elbow and wrist; `hang` = only the shape of the arm matters, not where the hand is */
-  arms: { shoulder: THREE.Vector3; elbow: THREE.Vector3; wrist: THREE.Vector3; hang: boolean; grip: boolean }[];
+  /** shoulder, elbow and wrist as solved there; `kind` is what the arm is doing (armpose.ts) */
+  arms: { shoulder: THREE.Vector3; elbow: THREE.Vector3; wrist: THREE.Vector3; kind: string; grip: boolean }[];
+  /** seconds, and seconds since the last frame (0 = take the pose at once) */
+  t: number; dt: number; /** shoulders raised in a shrug */ lift: number;
 }
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -231,7 +237,7 @@ function dress(body: THREE.SkinnedMesh, o: Dress, at: Joints) {
   }
   for (const l of [a, b, c_]) {
     if (!l.tris.length) continue;
-    const m = new THREE.SkinnedMesh(skinned(l.tris, l.colours), toon({ color: '#ffffff', vertexColors: true, spec: 0, rim: 0.12 })); m.castShadow = true; m.frustumCulled = false; body.parent!.add(m); m.bind(body.skeleton, body.bindMatrix); inkFor(m, undefined, characterClothOutline);
+    const m = new THREE.SkinnedMesh(skinned(l.tris, l.colours), toon({ color: '#ffffff', vertexColors: true, spec: 0, person: true })); m.castShadow = true; m.frustumCulled = false; body.parent!.add(m); m.bind(body.skeleton, body.bindMatrix); inkFor(m, undefined, characterClothOutline);
   }
   // skin that is well inside the clothes is taken away, so it can never poke through
   const hidden = casual
@@ -535,9 +541,9 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
   group.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh) { meshes.set(m.name, m); m.geometry = m.geometry.clone(); m.frustumCulled = false; m.castShadow = true; } });
   const body = meshes.get('body') as THREE.SkinnedMesh, brows = meshes.get('brows') as THREE.SkinnedMesh, eyes = meshes.get('eyes') as THREE.SkinnedMesh;
   const custom = o.custom, hairColour = new THREE.Color(opt.hairColour).multiplyScalar(1.7), mats = new Map<THREE.Texture, THREE.Material>();
-  const hairMat = (map: THREE.Texture) => mats.get(map) ?? mats.set(map, toon({ color: hairColour, map, spec: 0, rim: 0 })).get(map)!;
-  body.material = toon({ color: custom?.skin ?? (opt.skin === 'dark' ? new THREE.Color(0.66, 0.6, 0.58) : new THREE.Color(1.16, 1.14, 1.13)), map: opt.skin === 'dark' ? pack.tex.dark : pack.tex.light, vertexColors: true, spec: 0, rim: 0.05 });
-  eyes.material = toon({ color: '#ffffff', map: custom?.eyes ?? pack.tex.eye, spec: 0.25, rim: 0 }); brows.material = hairMat(her ? pack.tex.hair2 : pack.tex.hair); eyes.castShadow = false; brows.castShadow = false;
+  const hairMat = (map: THREE.Texture) => mats.get(map) ?? mats.set(map, toon({ color: hairColour, map, spec: 0, person: true })).get(map)!;
+  body.material = toon({ color: custom?.skin ?? (opt.skin === 'dark' ? new THREE.Color(0.66, 0.6, 0.58) : new THREE.Color(1.16, 1.14, 1.13)), map: opt.skin === 'dark' ? pack.tex.dark : pack.tex.light, vertexColors: true, spec: 0, person: true });
+  eyes.material = toon({ color: '#ffffff', map: custom?.eyes ?? pack.tex.eye, spec: 0.25, person: true }); brows.material = hairMat(her ? pack.tex.hair2 : pack.tex.hair); eyes.castShadow = false; brows.castShadow = false;
   jawToHead(body, marks.slit); allToHead(brows); allToHead(eyes);
   const lips = partLips(body, marks);
 
@@ -554,10 +560,17 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
     const m = meshes.get(name)!; m.material = hairMat(name === 'Hair_Long' || name === 'Hair_Buns' ? pack.tex.hair2 : pack.tex.hair); const g = m.geometry; if (name === 'Hair_Beard') custom?.beard?.(g, marks); if (name === 'Hair_Beard') beard = { mesh: m, rest: Float32Array.from((g.getAttribute('position') as THREE.BufferAttribute).array), toHead }; g.applyMatrix4(toHead); head.add(m); m.position.set(0, 0, 0); m.quaternion.identity(); m.scale.set(1, 1, 1);
     const hull = new THREE.Mesh(g, characterOutline); hull.userData.outline = true; m.add(hull);
   };
+  // styles the pack has no model for are made from its long hair (hairstyles.ts)
+  const made = custom?.hair?.((name) => meshes.get(name)!.geometry.clone()) ?? [];
   for (const n of [...Object.values(UBC_HAIR), 'Hair_Beard']) { const m = meshes.get(n); if (!m) continue; if ((n === UBC_HAIR[opt.hair] && !custom?.bald) || (n === 'Hair_Beard' && opt.beard)) hang(n); else m.removeFromParent(); }
+  for (const h of made) {
+    const g = h.geo.applyMatrix4(toHead), mesh = new THREE.Mesh(g, h.tie ? toon({ color: '#23252e', spec: 0, person: true }) : hairMat(h.map === 'hair2' ? pack.tex.hair2 : pack.tex.hair)); mesh.castShadow = true; mesh.frustumCulled = false; head.add(mesh);
+    const hull = new THREE.Mesh(g, characterOutline); hull.userData.outline = true; mesh.add(hull);
+  }
 
   if (custom) custom.dress(body, (n) => bindP.get(bone(n))!, marks); else dress(body, opt as Dress, (n) => bindP.get(bone(n))!);
-  inkFor(body, (p) => p.z > 0.05 && Math.abs(p.x) < marks.corner + 0.011 && Math.abs(p.y - marks.slit) < 0.012);
+  // no ink on the face itself: lines round the nose, lips and eyes turn a face into a mask, above all when it is small
+  inkFor(body, (p) => p.z > 0.035 && Math.abs(p.x) < 0.075 && p.y > marks.slit - 0.04 && p.y < marks.slit + 0.13);
   const casual = opt.outfit === 'casual', fit = her ? 0.9 : 1;
   // shoes: a soft last on each foot bone, so no toes show
   const shoeM = toon({ color: casual ? new THREE.Color(opt.shoes) : new THREE.Color(opt.trim).multiplyScalar(0.55), spec: 0 }), soleM = toon({ color: casual ? '#8d8f96' : '#3a3f4e', spec: 0 });
@@ -686,6 +699,74 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
     group.updateMatrixWorld(true);
   }
   const UPPER = len('upperarm_l', 'lowerarm_l'), FORE = len('lowerarm_l', 'hand_l');
+  // ---- arms: what each is doing is posed from this body's own measurements (armpose.ts)
+  let marksAt: Landmarks | null = null;
+  function landmarks(): Landmarks {
+    if (marksAt) return marksAt;
+    const p = body.geometry.getAttribute('position'), pelvisY = bindP.get(bone('pelvis'))!.y, shoulder = bindP.get(bone('upperarm_l'))!.clone(), headAt = bindP.get(head)!;
+    const rows = new Map<number, number>(); let hipX = 0, top = 0, faceZ = 0;
+    for (let i = 0; i < p.count; i++) {
+      const x = Math.abs(p.getX(i)), y = p.getY(i), z = p.getZ(i);
+      if (x < 0.1) { const q = Math.round(y / 0.03); rows.set(q, Math.max(rows.get(q) ?? -1, z)); }
+      if (Math.abs(y - pelvisY - 0.07) < 0.04 && x < shoulder.x + 0.03) hipX = Math.max(hipX, x);
+      if (x < 0.1) top = Math.max(top, y);
+      if (x < 0.02 && Math.abs(y - marks.slit) < 0.015) faceZ = Math.max(faceZ, z);
+    }
+    const front = (y: number) => { const q = Math.round(y / 0.03); return Math.max(rows.get(q - 1) ?? 0.08, rows.get(q) ?? 0.08, rows.get(q + 1) ?? 0.08); };
+    return (marksAt = { shoulder, pelvisY, eyeY: headAt.y + 0.085, mouthY: marks.slit, headTop: top, headZ: faceZ, hipX, front });
+  }
+  interface Held { off: THREE.Vector3; pole: THREE.Vector3; fingers: THREE.Vector3; palm: THREE.Vector3 }
+  const held: ({ kind: string; was: Held | null; now: Held; blend: number } | null)[] = [null, null];
+  /** turn a frame of two directions (as modelled) onto another (as posed) */
+  const frame = (a: THREE.Vector3, b: THREE.Vector3) => { const x = a.clone().normalize(), y = b.clone().addScaledVector(x, -b.dot(x)).normalize(); return new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y)); };
+  const onto = (from: THREE.Vector3, fromSide: THREE.Vector3, to: THREE.Vector3, toSide: THREE.Vector3) => new THREE.Quaternion().setFromRotationMatrix(frame(to, toSide).multiply(frame(from, fromSide).transpose()));
+  function armPose(r: Follow, i: number, s: 'l' | 'r', k: number, chest: THREE.Quaternion) {
+    const a = r.arms[i], cl = bone(`clavicle_${s}`), L = landmarks();
+    world.set(cl, chest.clone().multiply(bindQ.get(cl)!)); cl.quaternion.copy(parentQ(cl).clone().invert().multiply(world.get(cl)!)); group.updateMatrixWorld(true);
+    const sh = local(bone(`upperarm_${s}`).getWorldPosition(V())), inv = chest.clone().invert();
+    const wish = armWish(a.kind, k, r.t, L, a.wrist, r.legs[i]);
+    let goal: Held;
+    if (wish) {
+      const at = wish.space === 'root' ? wish.wrist : wish.wrist.clone().sub(L.shoulder.clone().setX(k * L.shoulder.x)).applyQuaternion(chest).add(sh);
+      if (wish.space === 'body') at.y += r.lift;
+      const turn = (v: THREE.Vector3) => (wish.space === 'body' ? v.clone() : v.clone().applyQuaternion(inv));
+      goal = { off: at.sub(sh).applyQuaternion(inv), pole: turn(wish.pole), fingers: turn(wish.fingers), palm: turn(wish.palm) };
+    } else { // hanging: the shape of the swing matters, not where the hand is
+      const off = a.wrist.clone().sub(a.shoulder).applyQuaternion(inv); off.x += k * 0.015;
+      if (k * (sh.x + off.x) < L.hipX + 0.075) off.x = k * (L.hipX + 0.075) - sh.x; // hands clear the hips
+      const along = off.clone().normalize();
+      goal = { off, pole: V(k * 0.3, -0.15, -1), fingers: along.add(V(-k * 0.04, 0, 0.08)), palm: V(-k, 0, -0.1) };
+    }
+    // a change of activity is eased over about a third of a second; a swing already under way is followed exactly
+    let h = held[i];
+    if (!h || r.dt <= 0 || r.dt > 0.5) h = held[i] = { kind: a.kind, was: null, now: goal, blend: 1 };
+    else {
+      if (h.kind !== a.kind) { const b = h.blend; h.was = h.was && b < 1 ? mix(h.was, h.now, b) : h.now; h.blend = 0; h.kind = a.kind; }
+      h.now = goal; h.blend = Math.min(1, h.blend + r.dt / 0.4);
+    }
+    const g = h.was && h.blend < 1 ? mix(h.was, h.now, h.blend) : h.now;
+    const wrist = g.off.clone().applyQuaternion(chest).add(sh), arm = ik(sh, wrist, UPPER, FORE, g.pole.clone().applyQuaternion(chest));
+    const upDir = arm.mid.clone().sub(sh).normalize(), lowDir = arm.end.clone().sub(arm.mid).normalize();
+    // the upper arm: along its line, twisted so that the elbow folds the way it is meant to
+    const fwd = V(0, 0, 1).applyQuaternion(chest), bend = lowDir.clone().addScaledVector(upDir, -lowDir.dot(upDir)), share = sm(0.15, 0.6, bend.length());
+    const side = bend.normalize().multiplyScalar(share).addScaledVector(fwd, 1 - share);
+    const bindUp = bindP.get(bone(`lowerarm_${s}`))!.clone().sub(bindP.get(bone(`upperarm_${s}`))!).normalize();
+    const qUp = onto(bindUp, V(0, 0, 1), upDir, side); by(`upperarm_${s}`, qUp);
+    const bindLow = bindP.get(bone(`hand_${s}`))!.clone().sub(bindP.get(bone(`lowerarm_${s}`))!).normalize();
+    const qLow = new THREE.Quaternion().setFromUnitVectors(bindLow.clone().applyQuaternion(qUp), lowDir).multiply(qUp);
+    // the hand: fingers and palm as asked (the wrist only bends so far), with most of the turn taken up along the forearm
+    const hand = bone(`hand_${s}`), middle = bones.get(`middle_01_${s}`) ?? hand.children[0];
+    const bindF = bindP.get(middle)!.clone().sub(bindP.get(hand)!).normalize();
+    const fingersAt = g.fingers.clone().applyQuaternion(chest).normalize(), bent = fingersAt.angleTo(lowDir);
+    const give = a.kind === 'cross' ? 1.25 : 0.8;
+    if (bent > give) fingersAt.copy(lowDir).applyAxisAngle(lowDir.clone().cross(fingersAt).normalize(), give);
+    const want = onto(bindF, V(0, -1, 0), fingersAt, g.palm.clone().applyQuaternion(chest)).multiply(bindQ.get(hand)!);
+    const loose = qLow.clone().multiply(bindQ.get(hand)!), delta = want.clone().multiply(loose.invert());
+    const along = lowDir.clone().multiplyScalar(V(delta.x, delta.y, delta.z).dot(lowDir)), twist = new THREE.Quaternion(along.x, along.y, along.z, delta.w).normalize();
+    by(`lowerarm_${s}`, new THREE.Quaternion().slerp(twist, 0.7).multiply(qLow));
+    turn(hand, want);
+  }
+  const mix = (a: Held, b: Held, t: number): Held => { const k = t * t * (3 - 2 * t), f = (p: THREE.Vector3, q: THREE.Vector3) => p.clone().lerp(q, k); return { off: f(a.off, b.off), pole: f(a.pole, b.pole), fingers: f(a.fingers, b.fingers), palm: f(a.palm, b.palm) }; };
   /** stand, sit, reach and walk exactly as another rig does, with these bones */
   function follow(r: Follow, f: FaceParams, blink: number) {
     if (dirty) { rest(); dirty = false; playing = null; }
@@ -704,26 +785,17 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
       const leg = ik(hip, target, THIGH, SHIN, bend);
       toward(`thigh_${s}`, `calf_${s}`, leg.mid.clone().sub(hip)); toward(`calf_${s}`, `foot_${s}`, leg.end.clone().sub(leg.mid));
       by(`foot_${s}`, L.foot); const toe = new THREE.Euler().setFromQuaternion(L.foot, 'YXZ'); by(`ball_${s}`, E(Math.min(0, toe.x), toe.y, 0));
-      // arms: the collar bones ride the chest, then the arm reaches for the same hand position
-      const a = r.arms[i], cl = bone(`clavicle_${s}`);
-      world.set(cl, chest.clone().multiply(bindQ.get(cl)!)); cl.quaternion.copy(parentQ(cl).clone().invert().multiply(world.get(cl)!)); group.updateMatrixWorld(true);
-      const sh = local(bone(`upperarm_${s}`).getWorldPosition(V()));
-      const wrist = a.hang ? sh.clone().add(a.wrist).sub(a.shoulder).add(V(k * 0.015, 0, 0)) : a.wrist.clone();
-      if (a.hang) wrist.x = k * Math.max(k * wrist.x, her ? 0.245 : 0.262); // hanging hands clear the hips
-      const out = a.elbow.clone().sub(a.shoulder.clone().lerp(a.wrist, 0.5)); if (out.lengthSq() < 1e-5) out.set(k * 0.3, -0.2, -1);
-      const arm = ik(sh, wrist, UPPER, FORE, out);
-      toward(`upperarm_${s}`, `lowerarm_${s}`, arm.mid.clone().sub(sh)); toward(`lowerarm_${s}`, `hand_${s}`, arm.end.clone().sub(arm.mid));
-      const hand = bone(`hand_${s}`); hand.quaternion.copy(bindQ.get(hand.parent!)!.clone().invert().multiply(bindQ.get(hand)!)); world.set(hand, parentQ(hand).clone().multiply(hand.quaternion));
+      armPose(r, i, s, k, chest);
     }
     for (const b of fingers) {
-      const s = b.name.endsWith('_l') ? 1 : -1, p = bindQ.get(b.parent!)!, grip = r.arms[s > 0 ? 1 : 0].grip, curl = E(0, 0, -s * (b.name.startsWith('thumb') ? (grip ? 0.3 : 0.12) : grip ? 0.95 : 0.3));
+      const s = b.name.endsWith('_l') ? 1 : -1, p = bindQ.get(b.parent!)!, arm = r.arms[s > 0 ? 1 : 0], bend = arm.grip ? 0.95 : arm.kind === 'cross' ? 0.55 : 0.3, curl = E(0, 0, -s * (b.name.startsWith('thumb') ? (arm.grip ? 0.3 : 0.12) : bend));
       b.quaternion.copy(p.clone().invert().multiply(curl).multiply(bindQ.get(b)!));
     }
     face(f, blink);
     group.updateMatrixWorld(true);
   }
   return {
-    group, pose, play, stroll, strollSpeed, follow, bone,
+    group, pose, play, stroll, strollSpeed, follow, bone, landmarks,
     /** where his face is, for a camera */
     headAt: (to: THREE.Vector3) => head.getWorldPosition(to).add(V(0, 0.085, 0.02)),
     dispose() { group.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh) m.geometry.dispose(); }); },
