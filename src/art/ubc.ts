@@ -105,11 +105,16 @@ function skinned(tris: Tri[], colours: THREE.Color[]) {
 }
 
 /** the ink line: the same vertices (so it follows any change to them), pushed out along normals that are smooth across seams */
-function inkFor(m: THREE.SkinnedMesh) {
+function inkFor(m: THREE.SkinnedMesh, leave?: (p: THREE.Vector3) => boolean) {
   const src = m.geometry, pos = src.getAttribute('position'), nor = src.getAttribute('normal'), sum = new Map<string, THREE.Vector3>(), keys: string[] = [];
   for (let i = 0; i < pos.count; i++) { const k = keyOf(V().fromBufferAttribute(pos, i)); keys.push(k); (sum.get(k) ?? sum.set(k, V()).get(k)!).add(V().fromBufferAttribute(nor, i)); }
   const n = new Float32Array(pos.count * 3); keys.forEach((k, i) => { const v = sum.get(k)!.clone().normalize(); n.set([v.x, v.y, v.z], i * 3); });
   const g = new THREE.BufferGeometry(); g.setAttribute('position', pos); g.setAttribute('normal', new THREE.BufferAttribute(n, 3)); g.setAttribute('skinIndex', src.getAttribute('skinIndex')); g.setAttribute('skinWeight', src.getAttribute('skinWeight')); g.setIndex(src.getIndex());
+  if (leave) { // no ink where asked: the hull's inner side would show as black seams inside an open mouth
+    const ix = src.getIndex()!.array, keep: number[] = [];
+    for (let i = 0; i < ix.length; i += 3) if (![0, 1, 2].some((k) => leave(V().fromBufferAttribute(pos, ix[i + k])))) keep.push(ix[i], ix[i + 1], ix[i + 2]);
+    g.setIndex(keep);
+  }
   const hull = new THREE.SkinnedMesh(g, characterSkinOutline); hull.userData.outline = true; hull.frustumCulled = false; hull.bind(m.skeleton, m.bindMatrix); m.parent!.add(hull);
 }
 
@@ -229,7 +234,7 @@ function shoeGeo() {
 // ---------------------------------------------------------------- the face
 /** where the eyes and the line of the mouth are on each body */
 interface Marks { ex: number; ey: number; ez: number; size: number; slit: number; corner: number; dip: number /* how far the line between the lips drops towards the corners */; dark: [number, number, number] /* the inside of the mouth: below and above that line, and no further forward than */ }
-const MARKS: Record<Who, Marks> = { male: { ex: 0.0338, ey: 1.6986, ez: 0.0659, size: 1, slit: 1.6238, corner: 0.027, dip: 0, dark: [0.005, 0.0058, 0.078] }, female: { ex: 0.0345, ey: 1.656, ez: 0.0591, size: 1.1, slit: 1.58235, corner: 0.0235, dip: 0.0009, dark: [0.0019, 0.0019, 0.074] } };
+const MARKS: Record<Who, Marks> = { male: { ex: 0.0338, ey: 1.6986, ez: 0.0659, size: 1, slit: 1.62395, corner: 0.027, dip: 0, dark: [0.005, 0.0058, 0.078] }, female: { ex: 0.0345, ey: 1.656, ez: 0.0591, size: 1.1, slit: 1.58235, corner: 0.0235, dip: 0.0009, dark: [0.0019, 0.0019, 0.074] } };
 
 /** which vertices belong together (positions that coincide count as joined) */
 function islands(g: THREE.BufferGeometry) {
@@ -240,10 +245,15 @@ function islands(g: THREE.BufferGeometry) {
   return of.map(root);
 }
 
+/** how far the jaw swings when the mouth is wide open (radians) */
+const JAW = 0.17;
 /** the line between the lips at this point across the face */
 const lipLine = (m: Marks, x: number) => m.slit - m.dip * (Math.min(Math.abs(x), 0.022) / 0.022) ** 2;
 
-/** her lips are joined across the front in places, so the mouth could not open: cut every face that crosses the line between them */
+/**
+ * The free model's lips are joined across the front, so the mouth cannot open: every face crossing the line between them is cut there,
+ * and the shallow slit behind them is taken out, leaving a true opening (mouthInside() goes behind it).
+ */
 function partLips(body: THREE.Mesh, m: Marks) {
   const g = body.geometry, names = Object.keys(g.attributes), src = names.map((n) => g.getAttribute(n) as THREE.BufferAttribute);
   const data = src.map((a) => Array.from({ length: a.count * a.itemSize }, (_, i) => a.getComponent((i / a.itemSize) | 0, i % a.itemSize)));
@@ -258,12 +268,14 @@ function partLips(body: THREE.Mesh, m: Marks) {
       const n = at.itemSize, nearer = t < 0.5 ? a : b;
       for (let c = 0; c < n; c++) data[k].push(names[k].startsWith('skin') ? data[k][nearer * n + c] : data[k][a * n + c] * (1 - t) + data[k][b * n + c] * t);
     });
-    const P = data[names.indexOf('position')]; P[v * 3 + 1] = lipLine(m, P[v * 3]) + side * 0.00004;
+    const P = data[names.indexOf('position')]; P[v * 3 + 1] = lipLine(m, P[v * 3]) + side * 0.00001;
     return v;
   };
   for (let i = 0; i < ix.length; i += 3) {
     const t = [ix[i], ix[i + 1], ix[i + 2]], s = t.map((v) => over(v) >= 0);
-    const at = t.every((v) => Math.abs(pos.getX(v)) <= m.corner + 0.001 && Math.abs(over(v)) < 0.01 && pos.getZ(v) > 0.075);
+    // the slit's own floor, roof and back wall are bare skin colour: taken out, so only the lips and the hollow behind them show
+    if (t.every((v) => Math.abs(pos.getX(v)) <= m.corner + 0.0008 && Math.abs(over(v)) < 0.0035 && pos.getZ(v) > 0.05) && t.some((v) => pos.getZ(v) < 0.072)) continue;
+    const at = Math.abs(pos.getX(t[0]) + pos.getX(t[1]) + pos.getX(t[2])) / 3 <= m.corner + 0.001 && t.every((v) => Math.abs(over(v)) < 0.01 && pos.getZ(v) > 0.05);
     if (!at || s.every((x) => x === s[0])) { out.push(...t); continue; }
     const l = [0, 1, 2].find((k) => s[k] !== s[(k + 1) % 3] && s[k] !== s[(k + 2) % 3])!, a = t[l], b = t[(l + 1) % 3], c = t[(l + 2) % 3], here = s[l] ? 1 : -1, there = -here as 1 | -1;
     out.push(a, cut(a, b, here), cut(a, c, here), cut(a, b, there), b, c, cut(a, b, there), c, cut(a, c, there));
@@ -272,14 +284,37 @@ function partLips(body: THREE.Mesh, m: Marks) {
   g.setIndex(out);
 }
 
+/**
+ * What is seen through the open mouth: a dark hollow, a plain band of teeth above and below, and a tongue. The free model has none of it.
+ * Everything is placed in the body's own space; the lower teeth and tongue swing with the jaw.
+ */
+function mouthInside(m: Marks) {
+  const group = new THREE.Group(), jaw = new THREE.Group(), hinge = V(0, m.slit + 0.041, 0.012), front = m.ez + 0.0015;
+  const hollow = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14, Math.PI, Math.PI).scale(m.corner + 0.006, 0.026, 0.03), new THREE.MeshBasicMaterial({ color: '#2a0a0d', side: THREE.DoubleSide }));
+  hollow.position.set(0, m.slit - 0.007, front - 0.001); group.add(hollow);
+  /** a band bent round like a row of teeth, from height y0 to y1 */
+  const band = (y0: number, y1: number, z: number, edge: 1 | -1 /* which edge shows: the bottom one (1) or the top one (-1) */) => {
+    const w = m.corner * 0.72, g = new THREE.PlaneGeometry(2 * w, y1 - y0, 12, 1), p = g.getAttribute('position');
+    for (let i = 0; i < p.count; i++) { const u = p.getX(i) / w; const bites = p.getY(i) * edge < 0; p.setXYZ(i, p.getX(i), (y0 + y1) / 2 + p.getY(i) + (bites ? edge * u ** 4 * (y1 - y0) * 0.75 : 0), z - 0.012 * u * u); }
+    g.computeVertexNormals(); return g;
+  };
+  const enamel = new THREE.MeshBasicMaterial({ color: '#c9bfb1', side: THREE.DoubleSide });
+  group.add(new THREE.Mesh(band(m.slit - 0.0036, m.slit + 0.004, front - 0.0015, 1), enamel));
+  const lower = new THREE.Mesh(band(m.slit - 0.008, m.slit - 0.0016, front - 0.0035, -1), enamel); lower.geometry.translate(-hinge.x, -hinge.y, -hinge.z); jaw.add(lower);
+  const tongue = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10).scale(m.corner * 0.62, 0.0048, 0.014), new THREE.MeshBasicMaterial({ color: '#7d2f38' }));
+  tongue.position.set(0, m.slit - 0.0078, front - 0.016).sub(hinge); jaw.add(tongue);
+  jaw.position.copy(hinge); group.add(jaw);
+  return { group, set(open: number) { group.visible = open > 0.015; jaw.rotation.x = open * JAW; } };
+}
+
 /** how the lips and jaw carry a point near the mouth: used by the skin, and by a beard over it */
 function mouth(k_: Marks, f: FaceParams, x: number, y: number, z: number): [number, number, number] {
   const SLIT = lipLine(k_, x);
   if (z <= 0.02 || y <= SLIT - 0.094 || y >= SLIT + 0.014) return [x, y, z];
-  const x0 = x, y0 = y, s = x > 0 ? 1 : -1, jaw = f.open * 0.2, smile = f.curve, hy = SLIT + 0.041, hz = 0.012;
+  const x0 = x, y0 = y, s = x > 0 ? 1 : -1, jaw = f.open * JAW, smile = f.curve, hy = SLIT + 0.041, hz = 0.012;
   // the jaw: everything below the lips swings down about the hinge by the ears
   if (y0 < SLIT && jaw) {
-    const k = (1 - sm(0.018, 0.05, Math.abs(x0))) * sm(SLIT - 0.089, SLIT - 0.032, y0) * sm(0.03, 0.07, z) * (k_.dip ? 1 - Math.min(1, Math.abs(x0) / (k_.corner + 0.002)) ** 2.4 * (1 - sm(0.004, 0.035, SLIT - y0)) : 1) /* her lips are cut apart, so they must close again at the corners */, a = jaw * k, c = Math.cos(a), sn = Math.sin(a), dy = y - hy, dz = z - hz;
+    const k = (1 - sm(0.018, 0.05, Math.abs(x0))) * sm(SLIT - 0.089, SLIT - 0.032, y0) * sm(0.03, 0.07, z) * (1 - Math.min(1, Math.abs(x0) / (k_.corner + 0.001)) ** 2.4 * (1 - sm(0.004, 0.035, SLIT - y0))) /* the lips are cut apart, so they must close again at the corners */, a = jaw * k, c = Math.cos(a), sn = Math.sin(a), dy = y - hy, dz = z - hz;
     y = hy + dy * c - dz * sn; z = hz + dy * sn + dz * c;
   }
   // the corners of the mouth: up and out to smile, down to frown, one side more for a smirk
@@ -363,7 +398,7 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
   body.material = toon({ color: opt.skin === 'dark' ? new THREE.Color(0.66, 0.6, 0.58) : new THREE.Color(1.16, 1.14, 1.13), map: opt.skin === 'dark' ? pack.tex.dark : pack.tex.light, vertexColors: true, spec: 0, rim: 0.05 });
   eyes.material = toon({ color: '#ffffff', map: pack.tex.eye, spec: 0.25, rim: 0 }); brows.material = hairMat(her ? pack.tex.hair2 : pack.tex.hair); eyes.castShadow = false; brows.castShadow = false;
   jawToHead(body, marks.slit); allToHead(brows); allToHead(eyes);
-  if (her) partLips(body, marks);
+  partLips(body, marks);
 
   group.updateMatrixWorld(true);
   const bones = new Map<string, THREE.Object3D>(), bindQ = new Map<THREE.Object3D, THREE.Quaternion>(), bindP = new Map<THREE.Object3D, THREE.Vector3>();
@@ -380,7 +415,7 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
   };
   for (const n of [...Object.values(UBC_HAIR), 'Hair_Beard']) { const m = meshes.get(n); if (!m) continue; if (n === UBC_HAIR[opt.hair] || (n === 'Hair_Beard' && opt.beard)) hang(n); else m.removeFromParent(); }
 
-  dress(body, opt, (n) => bindP.get(bone(n))!); inkFor(body);
+  dress(body, opt, (n) => bindP.get(bone(n))!); inkFor(body, (p) => p.z > 0.05 && Math.abs(p.x) < marks.corner + 0.007 && Math.abs(p.y - marks.slit) < 0.008);
   const casual = opt.outfit === 'casual', fit = her ? 0.9 : 1;
   // shoes: a soft last on each foot bone, so no toes show
   const shoeM = toon({ color: casual ? new THREE.Color(opt.shoes) : new THREE.Color(opt.trim).multiplyScalar(0.55), spec: 0 }), soleM = toon({ color: casual ? '#8d8f96' : '#3a3f4e', spec: 0 });
@@ -389,7 +424,9 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
     const add = (g: THREE.BufferGeometry, m: THREE.Material, y: number, z: number) => { g.translate(x, y, z); g.applyMatrix4(inv); const mesh = new THREE.Mesh(g, m); mesh.castShadow = true; foot.add(mesh); const hull = new THREE.Mesh(g, characterOutline); hull.userData.outline = true; mesh.add(hull); };
     add(shoeGeo().scale(fit, 1, fit), shoeM, 0.05, -0.012); add(shoeGeo().scale(1.04 * fit, 0.22, 1.02 * fit), soleM, 0.011, -0.012);
   }
-  const face = faceRig(marks, body, brows, eyes, beard);
+  const rig = faceRig(marks, body, brows, eyes, beard), inside = mouthInside(marks);
+  toHead.decompose(inside.group.position, inside.group.quaternion, inside.group.scale); head.add(inside.group);
+  const face = (f: FaceParams, blink: number) => { rig(f, blink); inside.set(f.open); };
 
   // ---- posing: every bone is turned in the figure's own space, parents first
   const world = new Map<THREE.Object3D, THREE.Quaternion>();
