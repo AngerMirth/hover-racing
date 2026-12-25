@@ -29,6 +29,7 @@ export interface CarState {
   steer: number; throttle: number; ride: RideHeight; target: number; ground: number; index: number; s: number; lat: number;
   pending: RideHeight; arm: number;       // requested height, and time left before it engages
   launch: number;                         // seconds after the lights go out before this driver reacts (the player is human: 0)
+  tether?: number;                        // testing only (the rival-only run): extra performance, so that a rival left behind catches back up
   boost: number;                          // race controller assistance now applied (0..ASSIST.cap): a share of extra performance for a car far behind the field
   hit: number; latPrev: number; level: number; tainted: boolean; bestClean: number; // seconds since contact; last |lat|; driver skill level 0..1 (pace.ts); this lap was assisted/penalised/not human; best untainted lap
   outside: number; strikes: number; malus: number; penalty: number; // track limits: seconds beyond the line, infringements so far, seconds of malus left, and the malus now applied (0..1)
@@ -119,7 +120,7 @@ function assist(r: RaceState, dt: number) {
     if (c.boost > 0 && before === 0) r.events.push({ time: r.time, kind: 'assist', cars: [c.id], detail: 'on' });
     if (c.boost === 0 && before > 0) r.events.push({ time: r.time, kind: 'assist', cars: [c.id], detail: 'off' });
     limits(r, c, dt);
-    const b = c.boost, m = 1 - LIMITS.cut * c.penalty, k = c.stats;
+    const b = Math.max(c.boost, c.tether ?? 0), m = 1 - LIMITS.cut * c.penalty, k = c.stats;
     c.eff = b === 0 && m === 1 ? k : { ...k, thrust: k.thrust * (1 + b) * m, topSpeed: k.topSpeed * (1 + 0.6 * b) * m, grip: k.grip * (1 + b) * m, brake: k.brake * (1 + b) * m };
   }
 }

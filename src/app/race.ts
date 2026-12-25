@@ -58,7 +58,7 @@ export interface RaceScript {
   dispose(): void;
 }
 
-export interface RaceOptions { story?: RaceScript; /** open with the short fly-by of the circuit before the lights (skippable) */ intro?: boolean; /** a pre-race card is up (shown by the caller at time `at`): hold the race under it */ card?: { at: number }; layout?: Layout; index?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage; sim?: RaceState }): string }; /** a qualifying lap: the field is the player's car alone, one flying lap from a rolling start; `onLap` gets the time (seconds) and returns a line for the results panel */ qualifying?: { onLap(time: number, repairs: number, dmg: Damage): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
+export interface RaceOptions { /** testing only: this driver is held near the player, ahead or behind */ duel?: string; story?: RaceScript; /** open with the short fly-by of the circuit before the lights (skippable) */ intro?: boolean; /** a pre-race card is up (shown by the caller at time `at`): hold the race under it */ card?: { at: number }; layout?: Layout; index?: number; laps?: number; seed?: number; field?: ReturnType<typeof makeField>; /** a championship round: the field is the season's persistent grid, the result is final and goes to `onRace` (which returns a line for the results panel) */ season?: { onRace(r: { order: string[]; dnf: string[]; repairs?: { cost: number; pits: number }; dmg?: Damage; sim?: RaceState }): string }; /** a qualifying lap: the field is the player's car alone, one flying lap from a rolling start; `onLap` gets the time (seconds) and returns a line for the results panel */ qualifying?: { onLap(time: number, repairs: number, dmg: Damage): string }; /** the quality tier changed (the render scale may need updating) */ onQuality?(): void; onResult?(r: { bestClean: number; build: CarBuild; track: Track }): void; renderer: THREE.WebGLRenderer; environment: THREE.Texture | null; build: CarBuild; driver: DriverProfile; ride: RideHeight; ai: boolean; approach: Approach; read(): { steer: number; throttle: number } }
 
 /** Camera modes. Race Cam is the primary elevated view; Follow Cam is closer to a traditional racing view. */
 const CAMS = {
@@ -181,6 +181,16 @@ export function startRace(o: RaceOptions) {
     });
     if (ai) ride = cmds[pi].ride; // taking back control keeps the height the AI was using
     story?.command(cmds); if (story?.holds()) return;
+    // the rival-only test run: they race normally when close; left behind they are helped back, well ahead they wait for you
+    if (o.duel) {
+      const i = race.cars.findIndex((c) => c.id === o.duel), them = race.cars[i];
+      if (them && !them.finished && !car.finished) {
+        const gap = them.progress - car.progress;
+        them.tether = Math.max(0, Math.min(0.9, (-7 - gap) * 0.035));
+        const to = Math.max(18, Math.hypot(car.vx, car.vz) - Math.min(18, (gap - 14) * 0.55)), v = Math.hypot(them.vx, them.vz);
+        if (gap > 14 && v > to) cmds[i].throttle = Math.min(cmds[i].throttle, v > to + 3 ? -0.8 : 0);
+      }
+    }
     prev = race.cars.map(pose); step(race, cmds);
     // start lights: five come on one by one, then all go out after a hold that varies from race to race
     const lit = race.countdown <= 0 ? 0 : Math.min(5, Math.floor((startTotal - race.countdown) / 0.5) + 1);
@@ -339,6 +349,7 @@ export function startRace(o: RaceOptions) {
     /** ask for a pit stop at the next pit entry (or take the request back) */
     togglePit() { if (story) return; if (ai) { say('THE AI DECIDES WHEN TO PIT'); return; } if (car.pit || car.finished || o.qualifying) return; pitReq = !pitReq; say(pitReq ? 'BOX THIS LAP  ·  TAKE THE PIT ENTRY' : 'STAYING OUT', 1.4); },
     cycleRide(next: (r: RideHeight) => RideHeight) { if (!ai && !story) ride = next(ride); },
+    state() { return race; },
     setAi(v: boolean) { if (story) return; ai = v; controls(); say(v ? `AI DRIVING  ·  ${approach.toUpperCase()}` : 'YOU HAVE CONTROL'); },
     setApproach(a: Approach) { approach = a; controls(); say(a.toUpperCase()); },
     pause(v: boolean) { audio?.pause(v); },

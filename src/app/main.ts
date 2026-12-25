@@ -60,7 +60,8 @@ import { readCloud, readLocal, write } from './store.ts';
 import { ensureWorld } from '../world/save.ts';
 import { HEAVY, noteClashes } from '../world/rival.ts';
 import { createPhone } from './phone.ts';
-import { afterRace } from '../world/calls.ts';
+import { EXCHANGES, afterRace } from '../world/calls.ts';
+import { bondOf } from '../world/people.ts';
 import { incidents, worst } from '../race/judge.ts';
 import * as cheats from '../world/cheats.ts';
 import { addRepairs, ensureAssets, ensureEcon, nextBill, settleTerms, syncMoney, accessOf, crewOf, payDay, raceFacts, reportLine, moneyWarnings, endingDeals } from '../world/finance.ts';
@@ -579,6 +580,23 @@ async function start() {
   }
 
   // ---- test track
+  // Testing only: a run with nobody but the rival. It counts as time spent together, so they remember it and may ring.
+  let duelOn = false, duels = 0;
+  function rivalPair(circuit: string) {
+    const w = save.world!, me = save.career.driver.id, lid = playerLeague(w);
+    const f = fieldFromWorld(w, lid, (Date.now() & 0x7fffffff) || 1, clone(build()), save.career.adapt?.index ?? 0, 1, [me, w.rivalId!], circuit); // you start just ahead, so they are the one attacking
+    const field = f.field.slice(0, 2), ids = field.map((x) => x.driver.id);
+    return { field, entry: { ...f.entry, cars: f.entry.cars.slice(0, 2), drivers: f.entry.drivers.slice(0, 2), relations: f.entry.relations!.filter((r) => ids.includes(r.from)) } };
+  }
+  /** What the rival makes of the run just driven (once, on leaving or restarting it). */
+  function afterDuel() {
+    const sim = duelOn ? race?.state() : null; if (!sim || sim.time < 20) return; // left straight away: nothing happened
+    duelOn = false;
+    const w = save.world!, me = save.career.driver.id, rid = w.rivalId!, said = bondOf(w, rid).said, place = (id: string) => sim.finishOrder.indexOf(id) + 1 || null;
+    for (const topic of new Set(EXCHANGES.map((e) => e.topic))) { const all = EXCHANGES.filter((e) => e.topic === topic).map((e) => e.id); if (all.every((id) => said.includes(id))) for (const id of all) said.splice(said.indexOf(id), 1); } // testing may hear them again
+    afterRace(w, { circuit: (CIRCUITS[testCircuit] ?? KESTREL).name, round: `Test run ${++duels}`, together: { incident: worst(incidents(sim.events, me, rid)), watched: sim.watched, place: place(me), theirPlace: place(rid) } });
+    markDirty();
+  }
   let lastAi = false, testCircuit = 0, raceWhere: [WhereKind, string, string] = ['race', '', 'Race'];
   let seasonRace = false, starting = 0;
   /** The card before a championship session: the circuit, the championship as it stands, and the points on offer. */
@@ -593,14 +611,15 @@ async function start() {
     $('rc-note').textContent = qual ? 'Qualifying sets the grid. Points are scored in the race.' : '';
     $('rc-skip').textContent = 'Getting the circuit ready…'; const card = $('racecard'); card.classList.remove('ready', 'plain'); card.hidden = false;
   }
-  function go(ai: boolean, round = false, qual = false, practice = false) {
-    race?.dispose(); lastAi = ai; setPause(false); seasonRace = round; qualiOpen = qual && !practice; $('again').hidden = round; $('leave').textContent = practice ? 'Leave' : qual ? 'Back to the garage' : round ? 'Continue' : 'Leave the track'; $('quit').textContent = qual ? 'Abandon the lap (no time)' : 'Leave the track'; $('results').querySelector('strong')!.textContent = 'Run complete';
+  function go(ai: boolean, round = false, qual = false, practice = false, duel = false) {
+    afterDuel(); race?.dispose(); lastAi = ai; duelOn = duel; setPause(false); seasonRace = round; qualiOpen = qual && !practice; $('again').hidden = round; $('leave').textContent = practice ? 'Leave' : qual ? 'Back to the garage' : round ? 'Continue' : 'Leave the track'; $('quit').textContent = qual ? 'Abandon the lap (no time)' : 'Leave the track'; $('results').querySelector('strong')!.textContent = 'Run complete';
     const rd = round ? seasonRound() : null, solo = qual && rd ? (() => { const me = rd.field.field.find((f) => f.name === 'You')!; return { entry: { cars: [me.entry], drivers: [me.driver], relations: [] }, field: [me] }; })() : null;
     $('race').hidden = false; $('racecanvas').append(el);
     raceWhere = [qual ? 'quali' : 'race', (rd ? rd.layout : CIRCUITS[testCircuit] ?? KESTREL).name, practice ? (qual ? 'Practice qualifying' : 'Practice race') : qual ? 'Qualifying' : round ? 'Race' : 'Test run'];
     const intro = !(window as unknown as { __hover?: { noIntro?: boolean } }).__hover?.noIntro, carded = intro && !!rd;
+    const pair = duel ? rivalPair((CIRCUITS[testCircuit] ?? KESTREL).id) : null; if (pair) raceWhere[2] = 'Rival only';
     const start = (at?: number) => {
-      race = startRace({ intro, ...(at ? { card: { at } } : {}), onQuality: () => sizeRace(), index: rd ? rd.index : save.career.adapt?.index ?? 0, onResult: ({ bestClean, build, track }) => { if (practice) return; const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: rd ? rd.layout : CIRCUITS[testCircuit] ?? KESTREL, ...(rd ? { laps: rd.laps, seed: rd.seed, field: solo ?? rd.field, season: qual || practice ? undefined : rd.season } : {}), ...(qual ? { qualifying: { onLap: (t: number, cost: number, dmg: Damage) => { if (practice) return 'Practice lap: nothing is recorded.'; noteRepair(dmg); return recordQuali(t, cost); } } } : {}), renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
+      race = startRace({ ...(pair ? { field: pair, duel: save.world!.rivalId! } : {}), intro, ...(at ? { card: { at } } : {}), onQuality: () => sizeRace(), index: rd ? rd.index : save.career.adapt?.index ?? 0, onResult: ({ bestClean, build, track }) => { if (practice) return; const idx = save.career.adapt?.index ?? 0, next = updateIndex(idx, paceIndex(parLap(track, build), bestClean)); if (next !== idx) { save.career.adapt = { index: next }; markDirty(); } }, layout: rd ? rd.layout : CIRCUITS[testCircuit] ?? KESTREL, ...(rd ? { laps: rd.laps, seed: rd.seed, field: solo ?? rd.field, season: qual || practice ? undefined : rd.season } : {}), ...(qual ? { qualifying: { onLap: (t: number, cost: number, dmg: Damage) => { if (practice) return 'Practice lap: nothing is recorded.'; noteRepair(dmg); return recordQuali(t, cost); } } } : {}), renderer, environment: scene.environment, build: clone(build()), driver: save.career.driver, ride: save.settings.rideHeight, ai, approach: 'balanced', read: input.read });
       (window as unknown as { __hover: { race?: unknown } }).__hover.race = race; sizeRace();
     };
     if (!carded) { $('racecard').hidden = true; start(); return; }
@@ -642,11 +661,11 @@ async function start() {
   }
   /** wherever this save had got to in the opening */
   const resumeStory = () => { if (save.story?.step === 'setup') openSetup(); else if (save.story?.step === 'race') startStory(); };
-  function leave() { if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(); if (was) shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); if (was && pendingAfter) { const p = pendingAfter; pendingAfter = null; openAfter(p.f, p.dmg); } else { checkFolded(); if (was) ringAfter(); } }
+  function leave() { const duelled = duelOn; afterDuel(); duelOn = false; if (qualiOpen) { qualiOpen = false; if (race) noteRepair(race.damage()); recordQuali(null, race?.repairCost() ?? 0); } race?.dispose(); race = null; $('race').hidden = true; setPause(false); const was = seasonRace; seasonRace = false; show(); if (was) shop.newVisit((Math.random() * 1e9) | 0, t); modeUi(); if (was && pendingAfter) { const p = pendingAfter; pendingAfter = null; openAfter(p.f, p.dmg); } else { checkFolded(); if (was || duelled) ringAfter(); } }
   function sizeRace() { if (!race) return; const w = $('racecanvas'); renderer.setPixelRatio(renderScale()); renderer.setSize(w.clientWidth, w.clientHeight, false); syncOutline(renderer); }
   new ResizeObserver(sizeRace).observe($('racecanvas'));
   const press = (id: string, f: () => void) => ($(id).onclick = () => { f(); $(id).blur(); });
-  press('pitbtn', () => race?.togglePit()); press('again', () => go(lastAi)); press('leave', leave); press('quit', () => { if (story) return endStory(); if (race?.playerHome()) { setPause(false); race.closeOut(); } else leave(); });
+  press('pitbtn', () => race?.togglePit()); press('again', () => go(lastAi, false, false, duelOn, duelOn)); press('leave', leave); press('quit', () => { if (story) return endStory(); if (race?.playerHome()) { setPause(false); race.closeOut(); } else leave(); });
   press('who-you', () => race?.setAi(false)); press('who-ai', () => race?.setAi(true)); press('mute', () => (race ? race.mute() : setPref('sound', !prefs.sound))); press('view', () => race?.cycleView()); press('anime', () => (race ? race.toggleAnime() : setPref('anime', !prefs.anime))); press('blur', () => (race ? race.toggleBlur() : setPref('blur', !prefs.blur))); press('racepause', () => setPause(true));
   document.querySelectorAll<HTMLButtonElement>('#approaches button').forEach((b) => (b.onclick = () => { race?.setApproach(b.dataset.a as 'balanced'); b.blur(); }));
   const stands = new THREE.Group(); scene.add(stands);
@@ -763,12 +782,16 @@ async function start() {
   }
   const practice = (qual: boolean) => { clearScreen(); if (!nextRound(save.world!)) { dbgNote('The season is over: there is no next round.'); return; } show(); go(false, true, qual, true); };
   const testRun = (circuit: number, ai = false) => { clearScreen(); show(); modeUi(); testCircuit = circuit; go(ai); };
+  const rivalRun = (circuit: number) => {
+    const w = save.world!; if (!w.rivalId || !currentSeason(w).grids[playerLeague(w)].includes(w.rivalId)) { dbgNote('Your rival is not in your league just now.'); return; }
+    clearScreen(); show(); modeUi(); testCircuit = circuit; go(false, false, false, true, true);
+  };
   const CALLS: [string, Parameters<typeof cheats.rivalCall>[1]][] = [['You hit them', 'blame'], ['Nobody sure', 'unsure'], ['They hit you', 'sorry'], ['Clean fight', 'clean'], ['They beat you', 'gloat'], ['You beat them', 'sore'], ['Quiet week', 'quiet']];
   const PLACES: [string, [string, () => void][]][] = [
     ['HQ', [['Whole HQ', toHq], ['Garage', () => toRoom('garage')], ['Staff room', () => toRoom('staff')], ['Inventory', () => toRoom('inventory')], ['Office', () => toRoom('office')], ['R&D lab', () => toRoom('lab')], ['Home', () => { toHq(); setHome(true); }]]],
     ['Garage screens', [['Configure car', () => { toGarage(); openPanel('configure'); }], ['Standings', () => { toGarage(); openStandings(); }]]],
     ['Race weekend', [['Trackside garage', () => toTrack()], ['Practice qualifying', () => practice(true)], ['Practice race', () => practice(false)], ['After a race: podium', () => sampleAfter(2)], ['After a race: garage', () => sampleAfter(7)]]],
-    ['Test runs', [['Drive: Kestrel Ridge', () => testRun(0)], ['Drive: Proving Loop', () => testRun(1)], ['AI drives: Kestrel', () => testRun(0, true)], ['AI drives: Proving', () => testRun(1, true)]]],
+    ['Test runs', [['Drive: Kestrel Ridge', () => testRun(0)], ['Drive: Proving Loop', () => testRun(1)], ['AI drives: Kestrel', () => testRun(0, true)], ['AI drives: Proving', () => testRun(1, true)], ['Rival only: Proving Loop', () => rivalRun(1)], ['Rival only: Kestrel', () => rivalRun(0)]]],
     ['The opening', [['Create driver and rival', openSetup], ['Opening race', () => startStory()], ['Crash cut-scene', () => startStory(true)]]],
     ['Rival calls', CALLS.map(([label, topic]): [string, () => void] => [label, () => { if (!save.world) return; toHq(); const said = cheats.rivalCall(save, topic); markDirty(); ringMark(); if (phone.waiting()) phone.open(); else { dbgOpen(true); dbgNote(said); } }])],
     ['Other', [['Handbook', () => { dbgOpen(false); book.open(); }]]],
