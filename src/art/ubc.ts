@@ -234,7 +234,7 @@ function shoeGeo() {
 // ---------------------------------------------------------------- the face
 /** where the eyes and the line of the mouth are on each body */
 interface Marks { ex: number; ey: number; ez: number; size: number; slit: number; corner: number; teeth: number /* how far forward the front teeth stand */; dip: number /* how far the line between the lips drops towards the corners */; dark: [number, number, number] /* the inside of the mouth: below and above that line, and no further forward than */ }
-const MARKS: Record<Who, Marks> = { male: { ex: 0.0338, ey: 1.6986, ez: 0.0659, size: 1, slit: 1.62395, corner: 0.027, teeth: 0.079, dip: 0, dark: [0.005, 0.0058, 0.078] }, female: { ex: 0.0345, ey: 1.656, ez: 0.0591, size: 1.1, slit: 1.58235, corner: 0.0235, teeth: 0.0755, dip: 0.0009, dark: [0.0019, 0.0019, 0.074] } };
+const MARKS: Record<Who, Marks> = { male: { ex: 0.0338, ey: 1.6986, ez: 0.0659, size: 1, slit: 1.62395, corner: 0.027, teeth: 0.079, dip: 0, dark: [0.005, 0.0058, 0.078] }, female: { ex: 0.0345, ey: 1.656, ez: 0.0591, size: 1.1, slit: 1.58420, corner: 0.0235, teeth: 0.0755, dip: 0.0009, dark: [0.0019, 0.0019, 0.074] } };
 
 /** which vertices belong together (positions that coincide count as joined) */
 function islands(g: THREE.BufferGeometry) {
@@ -329,7 +329,7 @@ function teeth(): THREE.CanvasTexture[] {
     g.fillStyle = under; g.fillRect(0, 0, W, H * 0.5);
     // toward the corners they fall into shadow
     const side = g.createLinearGradient(0, 0, W, 0), dark = (a: number) => `rgba(66,28,28,${a})`;
-    side.addColorStop(0, dark(0.78)); side.addColorStop(0.18, dark(0.28)); side.addColorStop(0.34, dark(0)); side.addColorStop(0.66, dark(0)); side.addColorStop(0.82, dark(0.28)); side.addColorStop(1, dark(0.78));
+    side.addColorStop(0, dark(0.92)); side.addColorStop(0.18, dark(0.5)); side.addColorStop(0.38, dark(0)); side.addColorStop(0.62, dark(0)); side.addColorStop(0.82, dark(0.5)); side.addColorStop(1, dark(0.92));
     g.fillStyle = side; g.fillRect(0, 0, W, H);
     if (lower) { g.fillStyle = dark(0.18); g.fillRect(0, 0, W, H); }
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
@@ -346,8 +346,8 @@ function mouthInside(m: Marks, body: THREE.Mesh, edges: Edges) {
   const hollow = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16).scale(m.corner * 0.98, 0.022, 0.018), new THREE.MeshBasicMaterial({ color: '#3a1216', side: THREE.BackSide }));
   hollow.position.set(0, m.slit - 0.007, m.teeth - 0.0115); group.add(hollow);
   const COLS = 16;
-  const [upper, lower] = teeth().map((map) => {
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, COLS, 1), new THREE.MeshBasicMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide })); mesh.frustumCulled = false; group.add(mesh);
+  const [upper, lower] = teeth().map((map, i) => {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, COLS, 1), new THREE.MeshBasicMaterial({ map, color: i ? '#b9ada8' : '#ddd2cc', alphaTest: 0.5, side: THREE.DoubleSide })); mesh.frustumCulled = false; group.add(mesh);
     return mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
   });
   const tongue = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10).scale(m.corner * 0.62, 0.0048, 0.014), new THREE.MeshBasicMaterial({ color: '#8f3f47' }));
@@ -366,14 +366,15 @@ function mouthInside(m: Marks, body: THREE.Mesh, edges: Edges) {
     const bare = f.bare ?? 0, open = gape(f);
     group.visible = open > 0.015 || bare > 0.05; if (!group.visible) return;
     jaw.rotation.x = open * JAW;
-    const round = f.round ?? 0, wide = f.wide ?? 0, half = m.corner * 0.84 * (1 - 0.36 * round + 0.08 * wide);
+    const round = f.round ?? 0, wide = f.wide ?? 0, half = m.corner * 0.8 * (1 - 0.36 * round + 0.08 * wide);
     hollow.scale.x = 1 - 0.3 * round; // the cheeks come in with rounded lips, and the hollow must stay inside them
     for (let c = 0; c <= COLS; c++) {
       const u = (c / COLS) * 2 - 1, x = u * half, [yu, zu] = along(edges.up, x), [yl, zl] = along(edges.low, x), depth = 0.0062 + 0.002 * u * u;
-      const show = 0.0052 * (1 - 0.3 * u ** 4) * (1 - 0.45 * round), top = yu + 0.0022 + 0.0014 * round, meet = (yu + yl) / 2;
+      // little shows when talking, more in a smile; the middle teeth hang lowest
+      const show = (0.0027 + 0.0022 * Math.max(0, f.curve) + 0.0008 * wide) * (1 - 0.62 * u * u) * Math.max(0, 1 - 1.1 * round), top = yu + 0.0022 + 0.0022 * round, meet = (yu + yl) / 2;
       const bite = top - 0.0022 - show + (meet - (yu - show)) * bare; // where the upper teeth end: clenched, they meet the lower ones half way
       upper.setXYZ(c, x, top, zu - depth); upper.setXYZ(c + COLS + 1, x, bite, zu - depth);
-      const peek = yl + 0.0004 + (meet - yl - 0.0006) * bare;
+      const peek = yl - 0.0013 + 0.0007 * wide + (meet - yl + 0.0011) * bare; // tucked behind the lower lip unless bared
       lower.setXYZ(c, x, peek, zl - depth - 0.0012); lower.setXYZ(c + COLS + 1, x, Math.min(peek, yl) - 0.0045, zl - depth - 0.0012);
     }
     upper.needsUpdate = lower.needsUpdate = true;
@@ -395,9 +396,12 @@ function mouth(k_: Marks, f: FaceParams, x: number, y: number, z: number): [numb
   const curve = f.curve, arc = Math.min(1.25, u * u) - 0.28;
   Y += (curve * 0.0072 * arc + f.smirk * side * 0.0062 * Math.min(1.2, u * u)) * bend;
   X *= 1 + 0.11 * Math.max(0, f.curve) * bend; Z -= 0.0012 * Math.abs(curve) * Math.min(1, u * u) * bend;
+  // an open mouth lifts the middle of the upper lip into a shallow arch, not a ruled line
+  const span = Math.max(0, 1 - (u / PART) ** 2);
+  if (gape(f) && dy >= 0) Y += 0.0012 * Math.min(1, gape(f) * 3) * span * Math.exp(-((dy / 0.011) ** 2)) * front;
   // bared teeth: the lips draw apart from them without the jaw dropping
   const bare = f.bare ?? 0;
-  if (bare) Y += (dy >= 0 ? 0.003 : -0.0036) * bare * Math.max(0, 1 - Math.min(1, u) ** 4) * Math.exp(-((dy / 0.012) ** 2)) * front;
+  if (bare) Y += (dy >= 0 ? 0.003 : -0.0036) * bare * Math.max(0, 1 - Math.min(1, u / 0.95) ** 4) * Math.exp(-((dy / 0.012) ** 2)) * front;
   // the lips gather and push forward for "oh" and "oo", and draw out for "ee"
   const round = f.round ?? 0, wide = f.wide ?? 0;
   if (round || wide) {
@@ -407,11 +411,13 @@ function mouth(k_: Marks, f: FaceParams, x: number, y: number, z: number): [numb
   }
   return [X, Y, Z];
 }
+/** how much of the mouth's width opens */
+const PART = 0.9;
 function jawOpen(k_: Marks, f: FaceParams, SLIT: number, x: number, y: number, z: number): [number, number, number] {
   const x0 = x, y0 = y, jaw = gape(f) * JAW, hy = SLIT + 0.041, hz = 0.012;
   // the jaw: everything below the lips swings down about the hinge by the ears
   if (z > 0.02 && y0 > SLIT - 0.094 && y0 < SLIT && jaw) {
-    const k = (1 - sm(0.018, 0.05, Math.abs(x0))) * sm(SLIT - 0.089, SLIT - 0.032, y0) * sm(0.03, 0.07, z) * (1 - Math.min(1, Math.abs(x0) / (k_.corner + 0.001)) ** 2.4 * (1 - sm(0.004, 0.035, SLIT - y0))) /* the lips are cut apart, so they must close again at the corners */, a = jaw * k, c = Math.cos(a), sn = Math.sin(a), dy = y - hy, dz = z - hz;
+    const k = (1 - sm(0.018, 0.05, Math.abs(x0))) * sm(SLIT - 0.089, SLIT - 0.032, y0) * sm(0.03, 0.07, z) * (1 - Math.min(1, Math.abs(x0) / (k_.corner * PART)) ** 2 * (1 - sm(0.004, 0.035, SLIT - y0))) /* the opening is an almond: the lips stay together toward the corners */, a = jaw * k, c = Math.cos(a), sn = Math.sin(a), dy = y - hy, dz = z - hz;
     y = hy + dy * c - dz * sn; z = hz + dy * sn + dz * c;
   }
   return [x, y, z];
@@ -508,7 +514,7 @@ export function createUbc(pack: Pack, o: UbcOptions = {}) {
   };
   for (const n of [...Object.values(UBC_HAIR), 'Hair_Beard']) { const m = meshes.get(n); if (!m) continue; if (n === UBC_HAIR[opt.hair] || (n === 'Hair_Beard' && opt.beard)) hang(n); else m.removeFromParent(); }
 
-  dress(body, opt, (n) => bindP.get(bone(n))!); inkFor(body, (p) => p.z > 0.05 && Math.abs(p.x) < marks.corner + 0.007 && Math.abs(p.y - marks.slit) < 0.008);
+  dress(body, opt, (n) => bindP.get(bone(n))!); inkFor(body, (p) => p.z > 0.05 && Math.abs(p.x) < marks.corner + 0.011 && Math.abs(p.y - marks.slit) < 0.012);
   const casual = opt.outfit === 'casual', fit = her ? 0.9 : 1;
   // shoes: a soft last on each foot bone, so no toes show
   const shoeM = toon({ color: casual ? new THREE.Color(opt.shoes) : new THREE.Color(opt.trim).multiplyScalar(0.55), spec: 0 }), soleM = toon({ color: casual ? '#8d8f96' : '#3a3f4e', spec: 0 });
